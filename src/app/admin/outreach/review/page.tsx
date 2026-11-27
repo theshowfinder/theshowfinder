@@ -35,7 +35,8 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
   // Suggested removals (pre-ticked, listed first): likely chains, things that aren't a bar/restaurant/cafe/pub/hotel,
   // and emails that aren't on the business's own website domain. Chris unticks anything worth keeping.
   const root = (h: string) => h.split('.').slice(-3).join('.').replace(/^[^.]+\.(?=[^.]+\.(co|org|ltd|plc|ac)\.uk$)/, '').replace(/^[^.]+\.(?=[^.]+\.(com|net|uk|org|pub|bar|co)$)/, '')
-  const NOT_HOSPITALITY = /\b(church|cathedral|chapel|university|college|school|academy|museum|gallery|theatre|cinema|council|trust|charity|foundation|society|gym|fitness|yoga|salon|barbers?|hair|nails?|beauty|spa\b|jewel\w*|clinic|dental|pharmacy|bank|estates?|solicitors?|apartments?|aparthotel|hostel|student|bowling|golf|escape|bouldering|climbing|tours?|cookery|market|library|studios?|centre|center|club house|nursery|church hall|community|garage|cars?\b)/i
+  const NOT_HOSPITALITY = /\b(church|cathedral|chapel|university|college|school|academy|museum|theatre|cinema|council|trust|charity|foundation|gym|fitness|yoga|salon|barbers?|hair|nails?|beauty|spa|jewel\w*|clinic|dental|pharmacy|bank|estates?|solicitors?|apartments?|aparthotels?|hostel|student|bowling|golf|escape|bouldering|climbing|tours?|cookery|library|nursery|garage)\b/i
+  const FOOD_WORDS = /\b(caf[eé]|kitchen|bar|taproom|tap|restaurant|pub|inn|bistro|grill|diner|tavern|brewery|eatery|deli)\b/i
   const FREE = /@(gmail|googlemail|hotmail|outlook|live|yahoo|icloud|aol|btinternet|btconnect|talktalk|sky)\./i
   const why = (r: Row): string[] => {
     const out: string[] = []
