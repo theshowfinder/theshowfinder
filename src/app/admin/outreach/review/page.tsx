@@ -32,6 +32,23 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
   const cities = [...cityCounts.entries()].sort((a, b) => b[1] - a[1])
   const link = (p: Record<string, string | undefined>) => `/admin/outreach/review?${new URLSearchParams(Object.entries({ status, city: sp.city, ...p }).filter(([, v]) => v) as [string, string][]).toString()}`
   const host = (u: string | null) => { try { return u ? new URL(u).hostname.replace(/^www\./, '') : '' } catch { return '' } }
+  // Suggested removals (pre-ticked, listed first): likely chains, things that aren't a bar/restaurant/cafe/pub/hotel,
+  // and emails that aren't on the business's own website domain. Chris unticks anything worth keeping.
+  const root = (h: string) => h.split('.').slice(-3).join('.').replace(/^[^.]+\.(?=[^.]+\.(co|org|ltd|plc|ac)\.uk$)/, '').replace(/^[^.]+\.(?=[^.]+\.(com|net|uk|org|pub|bar|co)$)/, '')
+  const NOT_HOSPITALITY = /\b(church|cathedral|chapel|university|college|school|academy|museum|gallery|theatre|cinema|council|trust|charity|foundation|society|gym|fitness|yoga|salon|barbers?|hair|nails?|beauty|spa\b|jewel\w*|clinic|dental|pharmacy|bank|estates?|solicitors?|apartments?|aparthotel|hostel|student|bowling|golf|escape|bouldering|climbing|tours?|cookery|market|library|studios?|centre|center|club house|nursery|church hall|community|garage|cars?\b)/i
+  const FREE = /@(gmail|googlemail|hotmail|outlook|live|yahoo|icloud|aol|btinternet|btconnect|talktalk|sky)\./i
+  const why = (r: Row): string[] => {
+    const out: string[] = []
+    if (looksLikeChain({ name: r.business_name, website: r.website, email: r.email })) out.push('chain?')
+    if (NOT_HOSPITALITY.test(r.business_name) && !FOOD_WORDS.test(r.business_name)) out.push('not a bar/restaurant?')
+    const site = host(r.website), dom = (r.email.split('@')[1] ?? '').toLowerCase()
+    if (site && dom && !FREE.test(r.email) && root(site) !== root(dom) && !site.endsWith(dom) && !dom.endsWith(root(site))) out.push(`email isn't on ${site}`)
+    if (/^(people|news|members?|faqs?|website|it|admin|support|sales|marketing|jobs|careers|hr|press|accounts)@/i.test(r.email)) out.push('wrong inbox')
+    return out
+  }
+  const flagged = new Map(rows.map(r => [r.id, why(r)]))
+  rows.sort((a, b) => Number((flagged.get(b.id) ?? []).length > 0) - Number((flagged.get(a.id) ?? []).length > 0))
+  const suggested = rows.filter(r => (flagged.get(r.id) ?? []).length).length
 
   return (
     <div className="min-h-screen bg-slate-50">
@@ -40,7 +57,7 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
           <h1 className="text-xl font-extrabold text-slate-900">Quick review</h1>
           <Link href="/admin/outreach" className="text-sm font-semibold text-blue-700">← Outreach</Link>
         </div>
-        <p className="text-sm text-slate-600">Tick anything that isn&apos;t a fit (a chain, the wrong kind of business, a wrong or personal email) and press <b>Remove ticked</b>. Removed businesses are never emailed and are kept as a record.</p>
+        <p className="text-sm text-slate-600">Ones that look wrong are <b>already ticked</b> and listed first (with the reason in yellow). Untick any worth keeping, tick anything else that isn&apos;t a fit, and press <b>Remove ticked</b>. Removed businesses are never emailed and are kept as a record.</p>
         {sp.msg && <div className={`rounded-xl border px-4 py-3 text-sm font-semibold ${sp.ok === '1' ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-red-50 border-red-200 text-red-800'}`}>{sp.msg}</div>}
 
         <div className="flex flex-wrap gap-2 text-sm">
@@ -62,7 +79,7 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
           <div className="sticky top-0 z-10 flex flex-wrap items-center gap-2 bg-slate-50 py-2">
             <PendingButton formAction={removeSelectedAction} pendingLabel="Removing…" className="rounded-lg bg-red-600 text-white font-bold text-sm px-4 py-2">Remove ticked</PendingButton>
             {status === 'to_check' && <PendingButton formAction={approveSelectedAction} pendingLabel="Approving…" className="rounded-lg bg-green-700 text-white font-bold text-sm px-4 py-2">Approve ticked</PendingButton>}
-            <span className="text-sm text-slate-500">{rows.length} shown{rows.length === 400 ? ' (first 400: pick a city to see the rest)' : ''}</span>
+            <span className="text-sm text-slate-500">{suggested ? <><b className="text-red-700">{suggested} pre-ticked</b> as likely not a fit (untick any to keep) · </> : null}{rows.length} shown{rows.length === 400 ? ' (first 400: pick a city to see the rest)' : ''}</span>
           </div>
           <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
             <table className="w-full text-sm">
@@ -71,12 +88,12 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
               </thead>
               <tbody>
                 {rows.map(r => {
-                  const chain = looksLikeChain({ name: r.business_name, website: r.website, email: r.email })
+                  const reasons = flagged.get(r.id) ?? []
                   return (
                     <tr key={r.id} className="border-t border-slate-100 align-top hover:bg-amber-50 has-[:checked]:bg-red-50">
-                      <td className="p-2"><input type="checkbox" name="id" value={r.id} className="h-5 w-5" aria-label={`Select ${r.business_name}`} /></td>
+                      <td className="p-2"><input type="checkbox" name="id" value={r.id} defaultChecked={reasons.length > 0} className="h-5 w-5" aria-label={`Select ${r.business_name}`} /></td>
                       <td className="p-2">
-                        <span className="font-bold text-slate-900">{r.business_name}</span>{chain && <span className="ml-1 rounded bg-amber-200 px-1 text-[10px] font-bold text-amber-900">CHAIN?</span>}
+                        <span className="font-bold text-slate-900">{r.business_name}</span>{reasons.map(x => <span key={x} className="ml-1 rounded bg-amber-200 px-1 text-[10px] font-bold uppercase text-amber-900">{x}</span>)}
                         <div className="text-xs text-slate-500">{r.category} · {r.city}{r.website ? <> · <a href={r.website} target="_blank" rel="noreferrer" className="text-blue-600">{host(r.website)}</a></> : null}</div>
                       </td>
                       <td className="p-2 break-all text-slate-700">{r.email}</td>
