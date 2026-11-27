@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { requireAdmin } from '@/lib/admin-auth'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { looksLikeChain } from '@/lib/outreach'
+import { advertEmailProblem } from '@/lib/outreachFind'
 import PendingButton from '@/components/admin/PendingButton'
 import { removeSelectedAction, approveSelectedAction } from '../actions'
 
@@ -45,11 +46,20 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
     const site = host(r.website), dom = (r.email.split('@')[1] ?? '').toLowerCase()
     if (site && dom && !FREE.test(r.email) && root(site) !== root(dom) && !site.endsWith(dom) && !dom.endsWith(root(site))) out.push(`email isn't on ${site}`)
     if (/^(people|news|members?|faqs?|website|it|admin|support|sales|marketing|jobs|careers|hr|press|accounts)@/i.test(r.email)) out.push('wrong inbox')
+    const problem = advertEmailProblem(r.email)
+    if (problem === 'booking inbox') out.push('bookings inbox')
+    else if (problem && !out.includes('chain?')) out.push(problem)
+    // The company named on their website is a group ("Red Carnation Hotel Group Ltd"): head office decides, not the branch.
+    if (/names:[^|\]]*\b(group|holdings|hotels? (ltd|limited|plc)|collection|leisure|inns? (ltd|limited))\b/i.test(r.notes ?? '') || /^\[chain\/group\]/.test(r.notes ?? '')) { if (!out.includes('chain?')) out.push('part of a group') }
+    if (r.category === 'Hotel') out.push('hotel')
     return out
   }
   const flagged = new Map(rows.map(r => [r.id, why(r)]))
-  rows.sort((a, b) => Number((flagged.get(b.id) ?? []).length > 0) - Number((flagged.get(a.id) ?? []).length > 0))
-  const suggested = rows.filter(r => (flagged.get(r.id) ?? []).length).length
+  // "hotel" on its own is only a label (an independent hotel bar can be a good fit); every other reason pre-ticks.
+  const SOFT = new Set(['hotel'])
+  const strong = (id: string) => (flagged.get(id) ?? []).some(x => !SOFT.has(x))
+  rows.sort((a, b) => Number(strong(b.id)) - Number(strong(a.id)))
+  const suggested = rows.filter(r => strong(r.id)).length
 
   return (
     <div className="min-h-screen bg-slate-50">
@@ -92,7 +102,7 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
                   const reasons = flagged.get(r.id) ?? []
                   return (
                     <tr key={r.id} className="border-t border-slate-100 align-top hover:bg-amber-50 has-[:checked]:bg-red-50">
-                      <td className="p-2"><input type="checkbox" name="id" value={r.id} defaultChecked={reasons.length > 0} className="h-5 w-5" aria-label={`Select ${r.business_name}`} /></td>
+                      <td className="p-2"><input type="checkbox" name="id" value={r.id} defaultChecked={reasons.some(x => !SOFT.has(x))} className="h-5 w-5" aria-label={`Select ${r.business_name}`} /></td>
                       <td className="p-2">
                         <span className="font-bold text-slate-900">{r.business_name}</span>{reasons.map(x => <span key={x} className="ml-1 rounded bg-amber-200 px-1 text-[10px] font-bold uppercase text-amber-900">{x}</span>)}
                         <div className="text-xs text-slate-500">{r.category} · {r.city}{r.website ? <> · <a href={r.website} target="_blank" rel="noreferrer" className="text-blue-600">{host(r.website)}</a></> : null}</div>
