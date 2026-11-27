@@ -1,6 +1,6 @@
 // Reading a business's own website for a contact email and confirming its company with Companies House.
 // Shared by the advertiser finder (cron outreach-find) and the organiser finder (cron organiser-find).
-import { extractEmails, pickEmail, extractCompanyNumbers, extractCompanyNames, normCompanyName, isEmailableCompany, usefulLinks } from '@/lib/outreachFind'
+import { extractEmails, pickEmail, emailContexts, extractCompanyNumbers, extractCompanyNames, normCompanyName, isEmailableCompany, usefulLinks } from '@/lib/outreachFind'
 
 type Loose = any // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -64,7 +64,8 @@ export async function readSiteContact(website: string, city: string, ua: string)
   }
   const html = pages.join('\n')
   const text = htmlText(html)
-  const email = pickEmail(extractEmails(html), website, city)
+  const found = extractEmails(html)
+  const email = pickEmail(found, website, city, null, emailContexts(html, found))
   const companyNumbers = extractCompanyNumbers(text), companyNames = extractCompanyNames(text)
   const company = email && process.env.COMPANIES_HOUSE_API_KEY ? await verifyCompany(companyNumbers, companyNames, text) : null
   const phone = html.match(/href="tel:([+\d\s()-]{9,20})"/i)?.[1]?.replace(/\s+/g, ' ').trim() ?? null

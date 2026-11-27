@@ -3,11 +3,18 @@
 
 // Anywhere in the name: "thgdpr@", "dataprotection@", "group-privacy@" are legal inboxes, never for a sales email.
 const BAD_ANYWHERE = /gdpr|privacy|data\.?protection|dpo\b|unsubscribe|no-?reply|donotreply|recruit|careers/i
-const BAD_LOCAL = /^(no-?reply|donotreply|privacy|dpo|gdpr|data|careers?|jobs?|recruit\w*|press|media|pr|accounts?|invoices?|finance|payroll|hr|legal|complaints|webmaster|admin|support|abuse|sales?|marketing|newsletter|unsubscribe|test|example|name|email|your|user|shop|store|feedback|vouchers?|gifts?|giftcards?|orders?|deliver\w*|people|news|membersupport|members|faqs?|website|web|it|tech)$/i
+// 27 Nov 2026: marketing@, sales@, press@, media@ and pr@ are no longer excluded: for an advertising pitch they are the
+// right team (Chris: "emails sometimes aren't going to the right place").
+const BAD_LOCAL = /^(no-?reply|donotreply|privacy|dpo|gddata|careers?|jobs?|recruit\w*|pr|accounts?|invoices?|finance|payroll|hr|legal|complaints|webmaster|admin|support|abuse|newsletter|unsubscribe|test|example|name|email|your|user|shop|store|feedback|vouchers?|gifts?|giftcards?|orders?|deliver\w*|people|news|membersupport|members|faqs?|website|web|it|tech)$/i
 // Place names that, in a chain's inbox ("yorkbookings@"), mean another branch.
 const PLACES = ['aberdeen', 'ancoats', 'bath', 'belfast', 'birmingham', 'blackpool', 'bournemouth', 'bradford', 'brighton', 'bristol', 'brixton', 'cambridge', 'camden', 'canarywharf', 'cardiff', 'chester', 'clapham', 'covent', 'coventry', 'derby', 'dublin', 'edinburgh', 'exeter', 'glasgow', 'harrogate', 'hull', 'ipswich', 'islington', 'kingscross', 'leeds', 'leicester', 'liverpool', 'london', 'manchester', 'middlesbrough', 'miltonkeynes', 'newcastle', 'northernquarter', 'norwich', 'nottingham', 'oxford', 'plymouth', 'portsmouth', 'reading', 'scarborough', 'sheffield', 'shoreditch', 'soho', 'southampton', 'spinningfields', 'stokeontrent', 'sunderland', 'swansea', 'wolverhampton', 'york']
 const FREE_MAIL = /^(gmail|googlemail|hotmail|outlook|live|yahoo|icloud|me|aol|btinternet|btconnect|talktalk|sky|virginmedia|ntlworld)\.(com|co\.uk|net)$/
-const GOOD_LOCAL = ['info', 'hello', 'enquiries', 'enquiry', 'bookings', 'booking', 'reservations', 'events', 'contact', 'manager', 'managers', 'office', 'reception']
+// Who should get an advertising email, best first (27 Nov 2026). Bookings, reservations, front desk, guest services,
+// HR and accounts are never used: whoever reads them can't say yes to advertising.
+const ROLE_MARKETING = /marketing|partnership|partners?\b|collab|advertis|press|media|\bpr\b|brand|commercial|sales/i
+const ROLE_GENERAL = /^(info|hello|enquir\w*|contact|general|hi|office|team|mail|hey|ask)$/i
+const ROLE_OWNER = /^(manager|managers|gm|owner|owners|director)$/i
+const LABEL_NEVER = /reservation|booking|\brooms?\b|people\s*(&|and)\s*culture|human resources|\bhr\b|careers|recruit|\bjobs?\b|accounts|invoic|guest (experience|services|relations)|lost property|complaint|website by|designed by|powered by|web design/i
 
 /** Cloudflare hides emails as data-cfemail="hex"; this turns them back into addresses. */
 export function decodeCfEmail(hex: string): string {
@@ -30,22 +37,54 @@ export function extractEmails(html: string): string[] {
 const hostOf = (url: string) => { try { return new URL(url).hostname.replace(/^www\./, '') } catch { return '' } }
 const rootOf = (host: string) => host.split('.').slice(-3).join('.').replace(/^[^.]+\.(?=[^.]+\.(co|org|ltd|plc)\.uk$)/, '')
 
+/** The words just before each address on the page ("Sales Team Email:", "Group Reservations"), lower-cased. Takes
+ *  the page HTML: an address that is only in a mailto link is written out where the link is, so it has a label too. */
+export function emailContexts(html: string, emails: string[]): Map<string, string> {
+  const t = html.replace(/<(script|style)[\s\S]*?<\/\1>/gi, ' ')
+    .replace(/<a\b[^>]*href="mailto:([^"?]+)[^"]*"[^>]*>/gi, (_, m) => { try { return ` ${decodeURIComponent(m)} ` } catch { return ` ${m} ` } })
+    .replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').toLowerCase()
+  const out = new Map<string, string>()
+  for (const e of emails) {
+    const labels: string[] = []
+    let at = t.indexOf(e)
+    while (at !== -1 && labels.length < 3) { labels.push(t.slice(Math.max(0, at - 90), at)); at = t.indexOf(e, at + e.length) }
+    if (labels.length) out.set(e, labels.join(' | '))
+  }
+  return out
+}
+
 /**
- * The best address to write to: on the business's own domain (or given in OpenStreetMap), a general inbox rather than
- * a person or department, and for a chain the one for this city ("manchesterbookings@…"). Null when there is none.
+ * The best address for an ADVERTISING pitch (27 Nov 2026): marketing / partnerships / sales first, then the general
+ * inbox, then a manager or owner, then anyone else. Uses the label printed next to each address on the site when
+ * there is one (from emailContexts). Bookings, reservations, front desk, guest services, HR and accounts inboxes
+ * are never chosen. Addresses must be on the business's own domain, except a marketing/sales/partnerships address
+ * the site itself labels as such (a hotel group's central team, e.g. uksales@rchmail.com on 100princes-street.com).
+ * For a chain, this city's address if there is one, and never another city's. Null when there is none.
  */
-export function pickEmail(emails: string[], website: string, city: string, osmEmail?: string | null): string | null {
+export function pickEmail(emails: string[], website: string, city: string, osmEmail?: string | null, contexts?: Map<string, string>): string | null {
   const site = rootOf(hostOf(website))
   const citySlug = city.toLowerCase().replace(/[^a-z]/g, '')
+  const label = (e: string) => contexts?.get(e) ?? ''
+  const tier = (e: string) => {
+    const l = e.split('@')[0], lab = label(e).slice(-45)
+    if (ROLE_MARKETING.test(l) || ROLE_MARKETING.test(lab)) return 0
+    if (ROLE_GENERAL.test(l) || /general enquir|enquiries|contact us|get in touch/.test(lab)) return 1
+    if (ROLE_OWNER.test(l) || /general manager|owner/.test(lab)) return 2
+    if (/^events?$/.test(l)) return 4
+    return 3
+  }
   const ok = [...new Set([...(osmEmail ? [osmEmail.toLowerCase().trim()] : []), ...emails])].filter(e => {
     const [local, domain] = e.split('@')
     if (!local || !domain || BAD_LOCAL.test(local) || BAD_ANYWHERE.test(local)) return false
+    if (BOOKING_INBOX.test(local) || LABEL_NEVER.test(label(e).slice(-45))) return false
     const ownDomain = Boolean(site && (domain === site || domain.endsWith('.' + site) || site.endsWith(domain)))
     // 26 Nov 2026: the OpenStreetMap address used to be taken on trust whatever its domain, and was often stale or
     // another business's (Brunel Raj's was a jewellery shop's). Now it must be on the business's own web domain, or a
     // personal mailbox (gmail etc.) that a small business owner put on the map themselves.
     if (osmEmail && e === osmEmail.toLowerCase().trim()) return ownDomain || FREE_MAIL.test(domain)
-    return ownDomain
+    if (ownDomain) return true
+    // Another domain only for a central marketing / sales / partnerships team the site labels as such.
+    return Boolean(contexts) && ROLE_MARKETING.test(label(e).slice(-45)) && !FREE_MAIL.test(domain)
   })
   if (ok.length === 0) return null
   // A chain lists every branch: keep this city's addresses if there are any, and never another city's.
@@ -54,8 +93,7 @@ export function pickEmail(emails: string[], website: string, city: string, osmEm
   const notOtherBranch = ok.filter(e => !PLACES.some(pl => pl !== citySlug && local(e).includes(pl)))
   const pool = forCity.length ? forCity : notOtherBranch
   if (pool.length === 0) return null
-  const score = (e: string) => { const l = e.split('@')[0]; const i = GOOD_LOCAL.findIndex(g => l === g || l.startsWith(g)); return i === -1 ? 50 : i }
-  return pool.sort((a, b) => score(a) - score(b) || a.length - b.length)[0]
+  return pool.sort((a, b) => tier(a) - tier(b) || a.length - b.length)[0]
 }
 
 // ── Who an ADVERTISING email should never go to (Chris, 20 Nov 2026: "a lot going to emails to book a table") ──

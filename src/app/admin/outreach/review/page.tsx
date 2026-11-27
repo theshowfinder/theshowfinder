@@ -45,7 +45,7 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
     if (NOT_HOSPITALITY.test(r.business_name) && !FOOD_WORDS.test(r.business_name)) out.push('not a bar/restaurant?')
     const site = host(r.website), dom = (r.email.split('@')[1] ?? '').toLowerCase()
     if (site && dom && !FREE.test(r.email) && root(site) !== root(dom) && !site.endsWith(dom) && !dom.endsWith(root(site))) out.push(`email isn't on ${site}`)
-    if (/^(people|news|members?|faqs?|website|it|admin|support|sales|marketing|jobs|careers|hr|press|accounts)@/i.test(r.email)) out.push('wrong inbox')
+    if (/^(people|news|members?|faqs?|website|it|admin|support|jobs|careers|hr|accounts)@/i.test(r.email)) out.push('wrong inbox')
     const problem = advertEmailProblem(r.email)
     if (problem === 'booking inbox') out.push('bookings inbox')
     else if (problem && !out.includes('chain?')) out.push(problem)

@@ -5,7 +5,7 @@ import { fetchAllPages } from '@/lib/pagedFetch'
 import { CITIES } from '@/lib/cities'
 import { anchorCountFor, isVenueName, looksLikeChain, looksMultiSite, spreadAcrossCities } from '@/lib/outreach'
 import {
-  extractEmails, pickEmail, advertEmailProblem, extractCompanyNumbers, extractCompanyNames,
+  extractEmails, pickEmail, emailContexts, advertEmailProblem, extractCompanyNumbers, extractCompanyNames,
   categoryFromOsm, walkLabel, metresBetween, usefulLinks,
 } from '@/lib/outreachFind'
 import { fetchHtml, htmlText, verifyCompany } from '@/lib/siteContact'
@@ -29,6 +29,7 @@ export const dynamic = 'force-dynamic'
 const PER_RUN = 80          // websites read per run at most (about 4 pages each, a few seconds per site)
 const CONCURRENCY = 10
 const READ_BUDGET_MS = 200_000
+const RECHECK_PER_RUN = 24   // approved businesses whose inbox is re-chosen each run (27 Nov 2026)
 const UA = 'TheShowFinderBot/1.0 (+https://www.theshowfinder.com/advertise; partners@theshowfinder.com)'
 type Loose = any // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -98,11 +99,48 @@ async function handleGet(request: Request) {
   }
   const params = new URL(request.url).searchParams
   const dry = params.get('dry') === '1'
+  const requestStarted = Date.now()
   const db = createAdminClient() as Loose
   const hasKey = Boolean(process.env.COMPANIES_HOUSE_API_KEY)
 
   // 1. Businesses found before the Companies House key existed: record their company where it can be confirmed.
   let reverified = 0
+  // 0. Re-choose the inbox for businesses already approved but not yet emailed (27 Nov 2026): the old rule took the
+  //    first general-looking address and even preferred bookings@, ignoring the labels on the page ("Sales Team",
+  //    "Group Reservations"). Up to RECHECK_PER_RUN a run, read once each (marked "[inbox rechecked]" in the notes).
+  let rechecked = 0, inboxChanged = 0
+  if (!dry) {
+    const { data: todo } = await db.from('outreach_prospects').select('id, email, website, city, notes')
+      .eq('status', 'approved').is('sent_via', null).not('website', 'is', null).not('notes', 'ilike', '%[inbox rechecked]%')
+      .order('created_at').limit(RECHECK_PER_RUN)
+    const { data: allEmails } = await db.from('outreach_prospects').select('email').limit(20000)
+    const taken = new Set(((allEmails ?? []) as Array<{ email: string }>).map(r => r.email.toLowerCase()))
+    let k = 0
+    await Promise.all(Array.from({ length: 6 }, async () => {
+      while (k < (todo ?? []).length) {
+        const p = (todo as Loose[])[k++]
+        const pages: string[] = []
+        const home = await fetchText(p.website)
+        if (home) { pages.push(home); for (const link of usefulLinks(home, p.website)) { const pg = await fetchText(link, 6000); if (pg) pages.push(pg) } }
+        const now = new Date().toISOString()
+        const note = `${p.notes ?? ''} [inbox rechecked]`.trim()
+        if (!home) { await db.from('outreach_prospects').update({ notes: note, updated_at: now }).eq('id', p.id); rechecked++; continue }
+        const html = pages.join('\n'), found = extractEmails(html)
+        const best = pickEmail(found, p.website, p.city, null, emailContexts(html, found))
+        if (best && best !== p.email && !taken.has(best)) {
+          taken.add(best)
+          await db.from('outreach_prospects').update({ email: best, notes: `${note} (was ${p.email})`, updated_at: now }).eq('id', p.id).eq('status', 'approved')
+          inboxChanged++
+        } else if (!best && advertEmailProblem(p.email)) {
+          // No suitable inbox anywhere on the site and the current one is a bookings desk: leave it for a person.
+          await db.from('outreach_prospects').update({ status: 'to_check', notes: `${note} No marketing or general inbox on their site; current one is a bookings desk.`, updated_at: now }).eq('id', p.id).eq('status', 'approved')
+        } else {
+          await db.from('outreach_prospects').update({ notes: note, updated_at: now }).eq('id', p.id)
+        }
+        rechecked++
+      }
+    }))
+  }
   if (hasKey && !dry) {
     const { data: parked } = await db.from('outreach_prospects').select('id, notes, company_number').eq('company_type', 'unconfirmed').like('notes', '%[unverified]%').limit(20)
     for (const p of parked ?? []) {
@@ -252,7 +290,8 @@ async function handleGet(request: Request) {
     const html = pages.join('\n')
     const text = textOf(html)
     const tags = c.tags ?? {}
-    const email = pickEmail(extractEmails(html), c.website, c.city, tags.email ?? tags['contact:email'])
+    const found = extractEmails(html)
+    const email = pickEmail(found, c.website, c.city, tags.email ?? tags['contact:email'], emailContexts(html, found))
     let result: string
     let row: Loose = null
     if (!home && !email) result = 'fetch_failed'
@@ -291,13 +330,14 @@ async function handleGet(request: Request) {
   const started = Date.now()
   let next = 0
   await Promise.all(Array.from({ length: CONCURRENCY }, async () => {
-    while (next < batch.length && Date.now() - started < READ_BUDGET_MS) await work(batch[next++])
+    // Stop starting new sites once this run is near its time limit, counting the inbox re-check and the map search too.
+    while (next < batch.length && Date.now() - started < READ_BUDGET_MS && Date.now() - requestStarted < 240_000) await work(batch[next++])
   }))
 
   const tally = results.reduce<Record<string, number>>((t, r) => ({ ...t, [r.result]: (t[r.result] ?? 0) + 1 }), {})
   return NextResponse.json({
     success: true, dry, city, mapped, mapNote, found, backlog: candidates.length, cities: [...new Set(batch.map(b => b.city))],
-    checked: next, queuedForRun: batch.length, tally, reverified, companiesHouse: hasKey, results: dry ? results : undefined,
+    checked: next, queuedForRun: batch.length, rechecked, inboxChanged, tally, reverified, companiesHouse: hasKey, results: dry ? results : undefined,
   })
 }
 

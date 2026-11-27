@@ -10,7 +10,9 @@ test('decodes Cloudflare-protected emails', () => {
 
 test('picks the general inbox on the business\'s own domain, the city one for a chain', () => {
   const emails = extractEmails('<a href="mailto:bathbookings@cosyclub.co.uk">x</a> manchesterbookings@cosyclub.co.uk privacy@cosyclub.co.uk logo@2x.png')
-  assert.equal(pickEmail(emails, 'https://www.cosyclub.co.uk/locations/manchester/', 'Manchester'), 'manchesterbookings@cosyclub.co.uk')
+  // 27 Nov 2026: a bookings inbox is never chosen for an advertising email, even a branch's own
+  assert.equal(pickEmail(emails, 'https://www.cosyclub.co.uk/locations/manchester/', 'Manchester'), null)
+  assert.equal(pickEmail(['bath@cosyclub.co.uk', 'manchester@cosyclub.co.uk'], 'https://www.cosyclub.co.uk/locations/manchester/', 'Manchester'), 'manchester@cosyclub.co.uk')
   assert.equal(pickEmail(['jane.smith@gmail.com', 'privacy@rudyspizza.co.uk', 'peterstreet@rudyspizza.co.uk', 'info@rudyspizza.co.uk'], 'https://www.rudyspizza.co.uk/peter-st', 'Manchester'), 'info@rudyspizza.co.uk')
   assert.equal(pickEmail(['someone@gmail.com'], 'https://bar.co.uk', 'Leeds'), null)
   assert.equal(pickEmail([], 'https://bar.co.uk', 'Leeds', 'Bar.Owner@gmail.com'), 'bar.owner@gmail.com')
@@ -69,4 +71,29 @@ test("emails: an OpenStreetMap address on another business's domain is not used 
   assert.equal(pickEmail([], 'https://www.spiceroutecardiff.com', 'Cardiff', 'info@spiceroute.com'), null)
   assert.equal(pickEmail([], 'https://www.thegarnet.co.uk/', 'Norwich', 'info@thegarnet.co.uk'), 'info@thegarnet.co.uk')
   assert.equal(pickEmail(['people@cherryreds.com', 'news@cherryreds.com'], 'https://www.cherryreds.com/', 'Birmingham'), null)
+})
+
+test('emails: the right team for an advertising email, using the labels on the page (27 Nov 2026)', async () => {
+  const { emailContexts } = await import('./outreachFind.ts')
+  // 100 Princes Street's contact page: bookings, guest experience, HR, central sales, influencers
+  const html = `<p>Telephone: 01312 873 100<br>Email: <a href="mailto:bookps@100princes-street.com">bookps@100princes-street.com</a></p>
+    <h3>Group Reservations</h3><p>(For bookings of 5 rooms or more)</p>
+    <h3>Guest Experience Team</h3><p>Email: guestexperiences@100princes-street.com</p>
+    <h3>People &amp; Culture</h3><p>Email: <a href="mailto:contactpandc@rchmail.com">contactpandc@rchmail.com</a></p>
+    <h3>Sales Team</h3><p>Email: <a href="mailto:uksales@rchmail.com">uksales@rchmail.com</a></p>
+    <h3>Influencer Enquiries</h3><p>Email: influencers@rchmail.com</p>`
+  const found = extractEmails(html)
+  assert.equal(pickEmail(found, 'https://www.100princes-street.com/contact', 'Edinburgh', null, emailContexts(html, found)), 'uksales@rchmail.com')
+  // marketing@ beats info@, info@ beats a person, bookings never
+  assert.equal(pickEmail(['bookings@bar.co.uk', 'jo@bar.co.uk', 'info@bar.co.uk', 'marketing@bar.co.uk'], 'https://bar.co.uk', 'Leeds'), 'marketing@bar.co.uk')
+  assert.equal(pickEmail(['bookings@bar.co.uk', 'jo@bar.co.uk', 'info@bar.co.uk'], 'https://bar.co.uk', 'Leeds'), 'info@bar.co.uk')
+  assert.equal(pickEmail(['reservations@bar.co.uk', 'reception@bar.co.uk'], 'https://bar.co.uk', 'Leeds'), null)
+  // a label wins over the address: "Reservations: jo@" is not used, "Press & partnerships: jo@" is first choice
+  const h2 = '<p>Reservations: jo@bar.co.uk</p><p>Press and partnerships: sam@bar.co.uk</p><p>info@bar.co.uk</p>'
+  const f2 = extractEmails(h2)
+  assert.equal(pickEmail(f2, 'https://bar.co.uk', 'Leeds', null, emailContexts(h2, f2)), 'sam@bar.co.uk')
+  // another domain only when the site labels it a marketing/sales team: never a web designer's address
+  const h3 = '<p>info@bar.co.uk</p><footer>Website by: hello@pixelagency.com</footer>'
+  const f3 = extractEmails(h3)
+  assert.equal(pickEmail(f3, 'https://bar.co.uk', 'Leeds', null, emailContexts(h3, f3)), 'info@bar.co.uk')
 })
