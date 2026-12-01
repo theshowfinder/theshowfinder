@@ -5,6 +5,11 @@
 
 export const SITE = 'https://www.theshowfinder.com'
 export const TICKET_OUTREACH_PER_DAY = 20
+/** Daily limit: TICKET_OUTREACH_PER_DAY in Vercel raises it (Chris, 1 Dec 2026: more volume once sending is healthy), 5 to 60. */
+export function ticketOutreachPerDay(setting: string | undefined = process.env.TICKET_OUTREACH_PER_DAY): number {
+  const n = Math.floor(Number(setting))
+  return Number.isFinite(n) && n > 0 ? Math.max(5, Math.min(60, n)) : TICKET_OUTREACH_PER_DAY
+}
 export const TICKET_FOLLOW_UP_DAYS = 7
 
 export interface TicketProspect {
@@ -43,6 +48,9 @@ export function buildTicketEmail(p: TicketProspect, step: 'first' | 'follow_up',
     '- Your event is listed free on our city and venue pages, where people look for things to do.',
     '- QR tickets by email, a door scanner on your phone and your guest list to download.',
     '- Free events cost nothing at all. No contract, no monthly fee.',
+    '- Your first event with us is boosted free: featured at the top of your city page until the night.',
+    '',
+    'Already selling somewhere else? Paste your event link into the form and it fills itself in, or just reply with the link and I\'ll list it for you.',
     '',
     `How it works: ${SITE}/sell-tickets`,
     `Set up your first event (about two minutes, your details are already filled in): ${sellLink(p)}`,
@@ -52,7 +60,9 @@ export function buildTicketEmail(p: TicketProspect, step: 'first' | 'follow_up',
     'Hi there,', '',
     `I'm Chris from TheShowFinder, a UK site where people find what's on near them${p.city ? `, including ${p.city}` : ''}.${seen}`,
     '',
-    'You can list your events on TheShowFinder free. They show on our city and venue pages, where people look for things to do, with a button to wherever you sell tickets.',
+    'You can list your events on TheShowFinder free. They show on our city and venue pages, where people look for things to do, with a button to wherever you sell tickets. Your first event is boosted free, featured at the top of your city page until the night.',
+    '',
+    'Already listed somewhere? Paste your event link into the form and it fills itself in, or just reply with the link and I\'ll list it for you.',
     '',
     `Running a free event? You can also give out free tickets through us: QR tickets by email, a door scanner on your phone and your guest list to download, all free. ${SITE}/sell-tickets/free-event-tickets`,
     '',

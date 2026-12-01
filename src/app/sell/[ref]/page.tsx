@@ -49,7 +49,7 @@ export default async function SellRefPage({ params }: { params: Promise<{ ref: s
       <section className="max-w-2xl mx-auto px-4 sm:px-6 pt-6 sm:pt-10">
         <div className="rounded-2xl bg-[#E8003D] text-white px-5 py-4">
           <p className="text-lg sm:text-xl font-extrabold leading-snug">{p?.name ? `${p.name}: ` : ''}list your next event free</p>
-          <p className="mt-1 text-sm text-white/90">About 2 minutes · no card needed · {paidLive ? 'sell tickets and keep 100% of your price' : 'free listing on your city page'}</p>
+          <p className="mt-1 text-sm text-white/90">About 2 minutes · no card needed · your first event is boosted free{paidLive ? ' · sell tickets and keep 100% of your price' : ''}</p>
         </div>
         <ul className="mt-4 grid grid-cols-2 gap-2 text-sm text-slate-700">
           <li className="rounded-xl bg-white border border-slate-200 p-3"><strong className="block">Free listing</strong>City page, venue page and search</li>

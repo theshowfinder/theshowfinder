@@ -29,6 +29,7 @@ describe('embedWidget', () => {
   })
   test('parseEmbedTarget accepts pasted URLs and paths', () => {
     assert.deepEqual(parseEmbedTarget('https://www.theshowfinder.com/artists/mr-polska-abc/'), { type: 'artist', slug: 'mr-polska-abc' })
+    assert.deepEqual(parseEmbedTarget('https://www.theshowfinder.com/promoters/disco-club'), { type: 'promoter', slug: 'disco-club' })
     assert.deepEqual(parseEmbedTarget('/venues/the-o2-london'), { type: 'venue', slug: 'the-o2-london' })
     assert.deepEqual(parseEmbedTarget('https://www.theshowfinder.com/cities/Manchester'), { type: 'city', slug: 'Manchester' })
     assert.equal(parseEmbedTarget('https://www.theshowfinder.com/events/foo'), null)

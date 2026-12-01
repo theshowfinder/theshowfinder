@@ -82,7 +82,7 @@ export async function publishSubmission(db: Db, submissionId: string): Promise<s
   }
   const { data: org } = await loose(db).from('organisers').select('*').eq('id', sub.organiser_id).maybeSingle() as { data: OrganiserRow | null }
   const venueId = await resolveVenue(db, sub.venue_name, sub.city, sub.postcode, sub.town)
-  const featured = !!sub.boost_paid_at || promoterActive(org)
+  const featured = !!sub.boost_paid_at || sub.boost === 'first_free' || promoterActive(org)
   const slug = `${slugify(sub.title) || 'event'}-${short()}`
   const { data: ev, error } = await db.from('events').insert({
     title: sub.title,
@@ -265,7 +265,7 @@ export function boostLink(submissionId: string, token: string): string {
 
 export async function emailOrganiser(to: string, subject: string, lines: string[]): Promise<void> {
   const text = lines.join('\n')
-  const html = lines.map(l => (l ? `<p style="margin:0 0 12px">${l.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/(https:\/\/\S+)/g, '<a href="$1">$1</a>')}</p>` : '')).join('')
+  const html = lines.map(l => (l ? `<p style="margin:0 0 12px">${l.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;').replace(/(https:\/\/[^\s<>]+?)(?=&quot;|[\s<>]|$)/g, '<a href="$1">$1</a>').replace(/\n/g, '<br>')}</p>` : '')).join('')
   const { error } = await resend.emails.send({ from: FROM_EMAIL, to, subject, text, html: `<div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;color:#1A1A2E;max-width:560px">${html}</div>` })
   if (error) console.error('[list-your-event] email failed', error)
 }

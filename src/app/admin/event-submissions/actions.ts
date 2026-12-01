@@ -27,10 +27,10 @@ export async function approveSubmissionAction(formData: FormData) {
     for (const sib of (sibs ?? []) as { id: string }[]) { const x = await publishSubmission(db, sib.id); if (x) otherSlugs.push(x) }
   }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { data: sub } = await (db as any).from('event_submissions').select('title, manage_token, boost_paid_at, paid_price_pence, free_capacity, organiser_id, organisers(email, name, plan, plan_status, stripe_charges_enabled)').eq('id', id).maybeSingle()
+  const { data: sub } = await (db as any).from('event_submissions').select('title, manage_token, boost, boost_paid_at, paid_price_pence, free_capacity, organiser_id, organisers(email, name, plan, plan_status, stripe_charges_enabled)').eq('id', id).maybeSingle()
   const o = sub?.organisers
   if (o?.email && slug) {
-    const boosted = !!sub.boost_paid_at || (o.plan === 'promoter' && o.plan_status === 'active')
+    const boosted = !!sub.boost_paid_at || sub.boost === 'first_free' || (o.plan === 'promoter' && o.plan_status === 'active')
     await emailOrganiser(o.email, `Your event is live: ${sub.title}`, [
       `Hi ${o.name},`,
       `Good news: "${sub.title}" is now live on TheShowFinder: ${SITE}/events/${slug}`,

@@ -144,6 +144,10 @@
       "schedule": "30 6 * * *"
     },
     {
+      "path": "/api/cron/organiser-event-report",
+      "schedule": "12 9 * * *"
+    },
+    {
       "path": "/api/cron/organiser-boosts",
       "schedule": "40 5 * * *"
     },

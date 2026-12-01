@@ -65,15 +65,15 @@ a{display:block;padding:10px 14px;color:inherit;text-decoration:none}a:hover{bac
 
 // "https://www.theshowfinder.com/artists/foo" -> { type: 'artist', slug: 'foo' }.
 // Accepts a pasted page URL so people don't have to know slugs.
-export function parseEmbedTarget(input: string): { type: 'artist' | 'venue' | 'city'; slug: string } | null {
+export function parseEmbedTarget(input: string): { type: 'artist' | 'venue' | 'city' | 'promoter'; slug: string } | null {
   let path = input.trim()
   try {
     path = new URL(path).pathname
   } catch {
     // not a full URL: treat as a path
   }
-  const m = path.replace(/\/+$/, '').match(/^\/(artists|venues|cities)\/([^/]+)/)
+  const m = path.replace(/\/+$/, '').match(/^\/(artists|venues|cities|promoters)\/([^/]+)/)
   if (!m) return null
-  const type = m[1] === 'artists' ? 'artist' : m[1] === 'venues' ? 'venue' : 'city'
+  const type = m[1] === 'artists' ? 'artist' : m[1] === 'venues' ? 'venue' : m[1] === 'promoters' ? 'promoter' : 'city'
   return { type, slug: decodeURIComponent(m[2]) }
 }

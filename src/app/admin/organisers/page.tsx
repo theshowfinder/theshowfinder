@@ -5,7 +5,7 @@ import { requireAdmin } from '@/lib/admin-auth'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { CITIES } from '@/lib/cities'
 import { setOrganiserStatusAction, approveOrganisersAction } from './actions'
-import { buildTicketEmail, TICKET_OUTREACH_PER_DAY, TICKET_FOLLOW_UP_DAYS } from '@/lib/ticketOutreach'
+import { buildTicketEmail, ticketOutreachPerDay, TICKET_FOLLOW_UP_DAYS } from '@/lib/ticketOutreach'
 import { ticketsStripeReady, ticketsTestMode } from '@/lib/ticketPayments'
 
 // People who sell event tickets, found by cron organiser-find on public event listings, with the best way to
@@ -74,7 +74,7 @@ export default async function OrganisersPage({ searchParams }: { searchParams: P
         {route === 'email' && status === 'new' && list.length > 0 && (
           <form id="approve" action={approveOrganisersAction} className="rounded-2xl border-2 border-slate-900 bg-white p-4 space-y-2">
             <p className="font-extrabold text-slate-900">Ticket-selling outreach</p>
-            <p className="text-sm text-slate-600">Tick the organisers to email, or approve everyone here with an email. They go out on weekdays 9am to 5pm, up to {TICKET_OUTREACH_PER_DAY} a day, with one follow-up after {TICKET_FOLLOW_UP_DAYS} days. {paidLive ? 'Paid tickets are live, so the email leads with selling tickets.' : 'Paid tickets are not live yet, so the email offers free listings and free tickets only; it switches to selling tickets automatically once Stripe is live.'} Open a draft below to read it.</p>
+            <p className="text-sm text-slate-600">Tick the organisers to email, or approve everyone here with an email. They go out on weekdays 9am to 5pm, up to {ticketOutreachPerDay()} a day, with one follow-up after {TICKET_FOLLOW_UP_DAYS} days. {paidLive ? 'Paid tickets are live, so the email leads with selling tickets.' : 'Paid tickets are not live yet, so the email offers free listings and free tickets only; it switches to selling tickets automatically once Stripe is live.'} Open a draft below to read it.</p>
             <div className="flex flex-wrap gap-2">
               <button className="rounded-lg bg-[#E8003D] px-4 py-2 text-sm font-extrabold text-white">Approve ticked</button>
               <button name="all" value="1" className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-bold text-slate-900">Approve all with an email</button>

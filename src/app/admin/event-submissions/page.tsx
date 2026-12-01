@@ -60,7 +60,7 @@ export default async function EventSubmissionsPage() {
           {rows.map(r => (
             <li key={r.id} className="rounded-2xl bg-white border border-slate-200 p-4 space-y-2">
               {r.review_reason && <p className="text-xs font-extrabold uppercase tracking-widest text-amber-700">{r.review_reason}</p>}
-              <p className="font-extrabold text-slate-900">{r.title}{r.series_id && <span className="ml-2 text-xs rounded-full bg-blue-100 text-blue-800 px-2 py-0.5">{seriesDates.get(r.series_id)} DATES, ONE APPROVAL</span>}{r.boost_paid_at && <span className="ml-2 text-xs rounded-full bg-green-100 text-green-800 px-2 py-0.5">BOOST PAID</span>}</p>
+              <p className="font-extrabold text-slate-900">{r.title}{r.series_id && <span className="ml-2 text-xs rounded-full bg-blue-100 text-blue-800 px-2 py-0.5">{seriesDates.get(r.series_id)} DATES, ONE APPROVAL</span>}{r.boost_paid_at && <span className="ml-2 text-xs rounded-full bg-green-100 text-green-800 px-2 py-0.5">BOOST PAID</span>}{r.boost === 'first_free' && <span className="ml-2 text-xs rounded-full bg-amber-100 text-amber-800 px-2 py-0.5">FIRST EVENT, FREE BOOST</span>}</p>
               <p className="text-sm text-slate-600">{when(r.start_date)} · {r.venue_name}, {r.town ?? r.city}{r.postcode ? ` ${r.postcode}` : ''}{r.town && r.town !== r.city ? ` (shows on ${r.city})` : ''} · {r.category}</p>
               {r.ticket_url && <p className="text-sm"><a href={r.ticket_url} target="_blank" rel="noopener noreferrer nofollow" className="underline break-all">{r.ticket_url}</a></p>}
               {r.free_capacity && <p className="text-sm font-semibold">{r.free_capacity} free tickets through TheShowFinder</p>}

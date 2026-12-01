@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react'
 import { parseEmbedTarget } from '@/lib/embedWidget'
 
 const SITE = 'https://www.theshowfinder.com'
-const PAGE_PATH = { artist: 'artists', venue: 'venues', city: 'cities' } as const
+const PAGE_PATH = { artist: 'artists', venue: 'venues', city: 'cities', promoter: 'promoters' } as const
 
 export default function WidgetGenerator() {
   const [url, setUrl] = useState('')

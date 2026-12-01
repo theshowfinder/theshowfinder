@@ -63,6 +63,22 @@ export async function GET(request: Request, { params }: { params: Promise<{ type
     return html(renderEmbedHtml({ heading: `What's on at ${venue.name}`, rows, moreUrl: utm(`/venues/${venue.slug}`), moreLabel: 'All shows', theme }))
   }
 
+  // A promoter's or venue owner's own listings ("List your event"): their upcoming events, for their own website.
+  if (type === 'promoter') {
+    const { data: org } = await (supabase as any).from('organisers').select('id, name, slug').eq('slug', slug).maybeSingle() as { data: { id: string; name: string; slug: string } | null } // eslint-disable-line @typescript-eslint/no-explicit-any
+    if (!org) return html(renderEmbedHtml({ heading: 'Upcoming events', rows: [], moreUrl: BASE, moreLabel: 'TheShowFinder', theme }), 404)
+    const { data } = await supabase
+      .from('events')
+      .select('slug, title, start_date, venue:venues(name, city)')
+      .eq('organiser_id' as never, org.id as never)
+      .gte('start_date', nowISO)
+      .in('status', LIVE_EVENT_STATUSES)
+      .order('start_date', { ascending: true })
+      .limit(8) as unknown as { data: { slug: string; title: string; start_date: string; venue: { name: string | null; city: string | null } | null }[] | null }
+    const rows: EmbedRow[] = (data ?? []).map(e => ({ title: e.title, startDate: e.start_date, where: e.venue?.name ? `${e.venue.name}${e.venue.city ? `, ${e.venue.city}` : ''}` : null, url: utm(`/events/${e.slug}`) }))
+    return html(renderEmbedHtml({ heading: `What's on: ${org.name}`, rows, moreUrl: utm(`/promoters/${org.slug}`), moreLabel: 'All events and tickets', theme }))
+  }
+
   if (type === 'city') {
     const city = CITIES.find(c => c.name.toLowerCase() === slug.toLowerCase())
     if (!city) return html(renderEmbedHtml({ heading: 'Upcoming shows', rows: [], moreUrl: BASE, moreLabel: 'TheShowFinder', theme }), 404)

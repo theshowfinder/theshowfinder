@@ -25,7 +25,7 @@ export default function WidgetsPage() {
         <section>
           <h2 className="text-xl font-extrabold text-slate-900 mb-3">Make your widget</h2>
           <p className="text-slate-600 mb-5">
-            Open your page on TheShowFinder (an artist, venue or city page), copy the address from your browser and
+            Open your page on TheShowFinder (an artist, venue, promoter or city page), copy the address from your browser and
             paste it below.
           </p>
           <WidgetGenerator />

@@ -3,7 +3,7 @@ import { withJobRun } from '@/lib/jobRuns'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { resend } from '@/lib/resend'
 import { inSendingHours } from '@/lib/linkOutreach'
-import { buildTicketEmail, TICKET_OUTREACH_PER_DAY, TICKET_FOLLOW_UP_DAYS, SITE } from '@/lib/ticketOutreach'
+import { buildTicketEmail, ticketOutreachPerDay, TICKET_FOLLOW_UP_DAYS, SITE } from '@/lib/ticketOutreach'
 import { ticketsTestMode, ticketsStripeReady } from '@/lib/ticketPayments'
 
 export const maxDuration = 60
@@ -13,7 +13,7 @@ export const dynamic = 'force-dynamic'
 // /admin/organisers, 09:00-17:00 UK, up to TICKET_OUTREACH_PER_DAY a day (first emails + follow-ups), through Resend on
 // the outreach subdomain. Obeys the outreach brake (a spam complaint or bounces pause Resend outreach). The email only
 // offers paid ticket sales once Stripe is live. ?dry=1 lists only; ?anytime=1 ignores the hours.
-const PER_RUN = 2
+const PER_RUN = 3 // 27 runs a day (vercel.json), so up to 60 a day fits
 type Loose = any // eslint-disable-line @typescript-eslint/no-explicit-any
 const SELECT = 'id, name, city, email, sample_event, sample_venue, events_seen, unsubscribe_token, sent_at, status'
 
@@ -42,7 +42,7 @@ async function handleGet(request: Request) {
     db.from('organiser_prospects').select('id', { count: 'exact', head: true }).gte('sent_at', today),
     db.from('organiser_prospects').select('id', { count: 'exact', head: true }).gte('followed_up_at', today),
   ])
-  let room = Math.min(PER_RUN, TICKET_OUTREACH_PER_DAY - (a ?? 0) - (b ?? 0))
+  let room = Math.min(PER_RUN, ticketOutreachPerDay() - (a ?? 0) - (b ?? 0))
   const paidLive = ticketsStripeReady() && !ticketsTestMode()
   const sent: Loose[] = [], failed: Loose[] = []
   if (room <= 0) return NextResponse.json({ success: true, dry, sent, note: 'daily limit reached' })

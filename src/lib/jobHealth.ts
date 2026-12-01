@@ -32,6 +32,7 @@ export const JOB_EXPECTATIONS: Record<string, { label: string; maxHoursSinceSucc
   'festival-lineups':          { label: 'Festival line-ups',             maxHoursSinceSuccess: 30 },
   'listing-check':             { label: 'Listings check',                maxHoursSinceSuccess: 30 },
   'organiser-boosts':          { label: 'Organiser boosts',              maxHoursSinceSuccess: 30 },
+  'organiser-event-report':    { label: 'Organiser after-event emails',  maxHoursSinceSuccess: 30 },
   'ticket-accounts':           { label: 'Organiser Stripe accounts',     maxHoursSinceSuccess: 8 },
   'organiser-find':            { label: 'Organiser finder (weekdays)',   maxHoursSinceSuccess: 80 },
   'news-alerts':               { label: 'Just-announced alerts',         maxHoursSinceSuccess: 16 },

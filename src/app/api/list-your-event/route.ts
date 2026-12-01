@@ -7,6 +7,7 @@ import { getOrCreateOrganiser, publishSubmission, createOrganiserCheckout, start
 import { resend, FROM_EMAIL } from '@/lib/resend'
 import { adminAlertRecipients } from '@/lib/adminAlertRecipients'
 import { alertAdmin } from '@/lib/adminAlert'
+import { safeFetch } from '@/lib/safeFetch'
 import { parseExtraDates, shiftIsoByDates } from '@/lib/repeatDates'
 
 export const runtime = 'nodejs'
@@ -70,6 +71,22 @@ export async function POST(request: Request) {
       if (upErr) return NextResponse.json({ error: 'The photo could not be saved. Please try a smaller one, or leave it out.' }, { status: 500 })
       imageUrl = db.storage.from('event-images').getPublicUrl(path).data.publicUrl
     }
+    // A picture from their own event page ("paste your link"): copied to our storage, never hot-linked. Skipped quietly if it fails.
+    const importedImage = str(form.get('image_url')).trim()
+    if (!imageUrl && importedImage) {
+      const pic = await safeFetch(importedImage, { maxBytes: MAX_IMAGE_BYTES, accept: 'image/png,image/jpeg,image/webp' })
+      const type = 'error' in pic ? '' : pic.contentType.split(';')[0].trim().toLowerCase()
+      if (!('error' in pic) && IMAGE_TYPES.has(type)) {
+        const path = `${organiser.id}/${Date.now()}-import.${type === 'image/png' ? 'png' : type === 'image/webp' ? 'webp' : 'jpg'}`
+        const { error: upErr } = await db.storage.from('event-images').upload(path, pic.body, { contentType: type, upsert: false, cacheControl: '31536000' })
+        if (!upErr) imageUrl = db.storage.from('event-images').getPublicUrl(path).data.publicUrl
+      }
+    }
+
+    // Launch offer (Chris, 1 Dec 2026): an organiser's first event with us is boosted free. If they picked the paid
+    // Boost on their first event they are not charged for it.
+    const { count: earlier } = await loose.from('event_submissions').select('id', { count: 'exact', head: true }).eq('organiser_id', organiser.id)
+    const firstFree = (earlier ?? 0) === 0 && boost !== 'promoter' && !promoterActive(organiser)
 
     // Any UK town can list. It shows on the nearest of our city pages (Ilkeston -> Derby/Nottingham) when one is in reach.
     const place = await placeListing(s.city, s.postcode, CITIES.map(c => c.name))
@@ -85,7 +102,7 @@ export async function POST(request: Request) {
       image_url: imageUrl, review_reason: check.reason, ...(seriesId ? { series_id: seriesId } : {}),
     }
     const { data: sub, error } = await loose.from('event_submissions').insert({
-      ...row, start_date: startDateIso(s), ticket_plan: s.ticketPlan, boost: boost === 'none' ? null : boost,
+      ...row, start_date: startDateIso(s), ticket_plan: s.ticketPlan, boost: firstFree ? 'first_free' : boost === 'none' ? null : boost,
     }).select('id, manage_token').single()
     if (error || !sub) throw new Error(`could not save the event: ${error?.message}`)
     // The other dates: same listing, its own date; each ticket type's "on sale until" moves with its date.
@@ -107,7 +124,8 @@ export async function POST(request: Request) {
       await alertAdmin(`New event live: ${s.title} (${place.city})`, [
         `${s.organiserName} (${s.email}) listed "${s.title}" at ${s.venueName}, ${s.city} on ${s.date} ${s.time}${extras.length ? `, plus ${extras.length} more date${extras.length === 1 ? '' : 's'}` : ''}. It passed the checks and is live now.`,
         `Tickets: ${s.ticketUrl ? `their own link (${s.ticketUrl})` : s.paidPricePence ? `${s.paidCapacity} paid at £${(s.paidPricePence / 100).toFixed(2)} through us` : `${s.freeCapacity} free through us`}`,
-        boost !== 'none' ? `They chose: ${boost === 'boost' ? 'Boost £9.95' : 'Promoter plan £19.95/month'} (you'll get another email if they pay).` : null,
+        firstFree ? 'Their first event with us, so it is boosted free (launch offer).' : null,
+        boost !== 'none' && !firstFree ? `They chose: ${boost === 'boost' ? 'Boost £9.95' : 'Promoter plan £19.95/month'} (you'll get another email if they pay).` : null,
         '', `See it: ${SITE}/events/${slug}`, `All listings: ${SITE}/admin/event-submissions`,
       ], { replyTo: s.email })
     } else {
@@ -126,7 +144,10 @@ export async function POST(request: Request) {
       place.nearOf
         ? `It shows on our ${place.city} page (the nearest of our city pages to ${place.nearOf}), the venue page and in search${s.freeCapacity || s.paidPricePence ? '' : ', with a button straight to your ticket page'}.`
         : `Every listing shows on your city page, the venue page and in search${s.freeCapacity || s.paidPricePence ? '' : ', with a button straight to your ticket page'}.`,
-      boost === 'none' && !promoterActive(organiser)
+      firstFree
+        ? `As it's your first event with us, we've boosted it free: it's featured at the top of your city page, in "This weekend", our social posts and the weekly email, right up to the night.`
+        : '',
+      !firstFree && boost === 'none' && !promoterActive(organiser)
         ? `Want more people to see it? Boost it for £9.95 and it's featured at the top of your city page, in "This weekend", our social posts and the weekly email, right up to the night: ${boostLink(sub.id, sub.manage_token)}`
         : '',
       s.paidPricePence
@@ -141,11 +162,18 @@ export async function POST(request: Request) {
       s.freeCapacity || s.paidPricePence
         ? `Your organiser dashboard, to see sales, add ticket types and discount codes, email your ticket holders and get a ticket button for your website (keep it private): ${dashboardUrl(organiser.id)}`
         : '',
+      // Share kit (Chris, 1 Dec 2026): every share brings people (and links) back to the listing.
+      live
+        ? `Share it: post ${live} on your socials. Here's a ready-made picture to go with it: ${SITE}/api/share-image/${slug}`
+        : '',
+      live
+        ? `Put your upcoming events on your own website, kept up to date for you. Copy this code into your site:\n<iframe src="${SITE}/embed/promoter/${organiser.slug}" width="100%" height="460" style="max-width:420px;border:1px solid #e2e8f0;border-radius:12px" loading="lazy" title="Upcoming events"></iframe>\nOr add our "Featured on TheShowFinder" badge: ${SITE}/badge?city=${encodeURIComponent(place.city)}`
+        : '',
       'Any questions, just reply to this email.',
       'Chris, TheShowFinder',
     ].filter(Boolean))
 
-    if (boost !== 'none' && !(boost === 'boost' && promoterActive(organiser))) {
+    if (boost !== 'none' && !(boost === 'boost' && (promoterActive(organiser) || firstFree))) {
       const checkoutUrl = await createOrganiserCheckout({ kind: boost, submissionId: sub.id, organiserId: organiser.id, email: s.email, title: s.title, manageToken: sub.manage_token })
       return NextResponse.json({ ok: true, live: !!slug, checkoutUrl })
     }

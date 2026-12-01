@@ -63,6 +63,7 @@ import { isEventPast } from '@/lib/pastEvents'
 import { isListingAddon } from '@/lib/listingAddons'
 import { parseDoorsTime } from '@/lib/doorsTime'
 import ClaimTickets from '@/components/tickets/ClaimTickets'
+import OrganiserEventStats from '@/components/OrganiserEventStats'
 import { buildSiblingOffers, type SiblingEvent, type SiblingOffer } from '@/lib/eventOffers'
 
 // ── Types ──────────────────────────────────────────────────────────────────
@@ -715,6 +716,7 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
 
   return (
     <>
+      {isOrganiserListing && <OrganiserEventStats eventId={event.id} />}
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: jsonLdScript(eventSchema) }}

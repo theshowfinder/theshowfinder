@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, type FormEvent } from 'react'
+import { useRef, useState, type FormEvent } from 'react'
 import Link from 'next/link'
 import { CATEGORY_CHOICES, BOOST_PRICE_GBP, PROMOTER_PRICE_GBP } from '@/lib/organiserEvents'
 import TicketBuilder from './TicketBuilder'
@@ -17,6 +17,33 @@ export default function ListEventForm({ cities, initialCity, initialTicketing, i
   const [startedAt] = useState(() => String(Date.now()))
   const [date, setDate] = useState('')
   const [time, setTime] = useState('19:30')
+  const formRef = useRef<HTMLFormElement>(null)
+  const [importUrl, setImportUrl] = useState('')
+  const [importing, setImporting] = useState(false)
+  const [importMsg, setImportMsg] = useState<{ ok: boolean; text: string } | null>(null)
+  const [imageUrl, setImageUrl] = useState<string | null>(null)
+
+  // "Paste your link": fill the form from the organiser's own event page. They check it all before saving.
+  async function importFromLink() {
+    if (importing || !importUrl.trim()) return
+    setImporting(true); setImportMsg(null)
+    const res = await fetch('/api/list-your-event/import', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: importUrl }) })
+    const json = await res.json().catch(() => ({})) as { event?: Record<string, string>; found?: number; error?: string }
+    setImporting(false)
+    if (!json.event) { setImportMsg({ ok: false, text: json.error ?? 'That didn’t work. Fill the form in below instead.' }); return }
+    const e = json.event
+    const set = (name: string, value?: string) => {
+      const el = formRef.current?.elements.namedItem(name) as HTMLInputElement | HTMLTextAreaElement | null
+      if (el && value && !el.value) el.value = value
+    }
+    if (e.date) setDate(e.date)
+    if (e.time) setTime(e.time)
+    set('title', e.title); set('venue_name', e.venueName); set('city', e.city); set('postcode', e.postcode); set('description', e.description)
+    // Ticket link and price fields depend on the ticket choice, so fill them once React has drawn them.
+    setTimeout(() => { set('ticket_url', e.ticketUrl); set('price_from', e.priceFrom) }, 0)
+    if (e.imageUrl) setImageUrl(e.imageUrl)
+    setImportMsg({ ok: true, text: `We filled in ${json.found} thing${json.found === 1 ? '' : 's'} from your page. Check everything below and add anything missing.` })
+  }
 
   async function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
@@ -41,7 +68,17 @@ export default function ListEventForm({ cities, initialCity, initialTicketing, i
   )
 
   return (
-    <form onSubmit={onSubmit} className="space-y-6" encType="multipart/form-data">
+    <form ref={formRef} onSubmit={onSubmit} className="space-y-6" encType="multipart/form-data">
+      <div className="rounded-2xl border-2 border-dashed border-slate-300 bg-slate-50 p-4">
+        <label className={label} htmlFor="import_url">Already listed somewhere? Paste the link and we&rsquo;ll fill this in</label>
+        <div className="flex gap-2">
+          <input id="import_url" type="url" inputMode="url" value={importUrl} onChange={e => setImportUrl(e.target.value)}
+            onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); importFromLink() } }}
+            className={input} placeholder="Your Eventbrite, Skiddle or website event page" />
+          <button type="button" onClick={importFromLink} disabled={importing || !importUrl.trim()} className="shrink-0 min-h-[48px] px-4 rounded-xl bg-[#1A1A2E] text-white font-bold disabled:opacity-50">{importing ? 'Reading…' : 'Fill in'}</button>
+        </div>
+        {importMsg && <p role="status" className={`mt-2 text-sm font-semibold ${importMsg.ok ? 'text-green-700' : 'text-red-700'}`}>{importMsg.text}</p>}
+      </div>
       <input type="hidden" name="started_at" value={startedAt} />
       <div aria-hidden="true" className="hidden"><label>Leave this empty <input name="company_url" tabIndex={-1} autoComplete="off" /></label></div>
 
@@ -94,7 +131,16 @@ export default function ListEventForm({ cities, initialCity, initialTicketing, i
         )}
         {ticketing === 'link' && <div><label className={label} htmlFor="price_from">Tickets from (£, optional)</label><input id="price_from" name="price_from" inputMode="decimal" className={input} placeholder="e.g. 12.50, or 0 if free" /></div>}
         <div><label className={label} htmlFor="description">Tell people about it (optional)</label><textarea id="description" name="description" maxLength={1200} rows={4} className={`${input} py-3`} placeholder="Who’s playing, what to expect, dress code…" /></div>
-        <div><label className={label} htmlFor="image">Photo or poster (optional, JPG/PNG up to 5MB)</label><input id="image" name="image" type="file" accept="image/png,image/jpeg,image/webp" className="block w-full text-sm" /></div>
+        {imageUrl ? (
+          <div className="flex items-center gap-3">
+            <input type="hidden" name="image_url" value={imageUrl} />
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={imageUrl} alt="" className="h-20 w-28 rounded-lg object-cover border border-slate-200" />
+            <div className="text-sm"><p className="font-bold text-slate-800">Picture from your page</p><button type="button" onClick={() => setImageUrl(null)} className="underline text-slate-600">Use a different one</button></div>
+          </div>
+        ) : (
+          <div><label className={label} htmlFor="image">Photo or poster (optional, JPG/PNG up to 5MB)</label><input id="image" name="image" type="file" accept="image/png,image/jpeg,image/webp" className="block w-full text-sm" /></div>
+        )}
       </fieldset>
 
       <fieldset className="space-y-4">
@@ -106,6 +152,7 @@ export default function ListEventForm({ cities, initialCity, initialTicketing, i
 
       <fieldset className="space-y-3">
         <legend className="text-lg font-extrabold text-slate-900 mb-1">How many people should see it?</legend>
+        <p className="rounded-xl bg-amber-50 border border-amber-200 px-4 py-3 text-sm text-amber-900"><strong>First event with us? We boost it free.</strong> Whichever you pick, your first listing is featured until the night, and you won&rsquo;t be asked to pay.</p>
         {option('boost', 'Boost this event', `£${BOOST_PRICE_GBP.toFixed(2)}`, 'Featured at the top of your city page until the night, plus “This weekend”, our social posts and the weekly email. Most popular.')}
         {option('promoter', 'Promoter plan', `£${PROMOTER_PRICE_GBP.toFixed(2)}/month`, 'Every event you list is boosted, plus your own promoter page. For regular nights. Cancel any time.')}
         {option('none', 'Free listing', '£0', 'On your city page, the venue page and in search, with a button to your tickets.')}
@@ -118,7 +165,7 @@ export default function ListEventForm({ cities, initialCity, initialTicketing, i
 
       {error && <p role="alert" className="rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-sm font-semibold text-red-700">{error}</p>}
       <button type="submit" disabled={busy} className="w-full min-h-[56px] rounded-xl text-white text-lg font-extrabold disabled:opacity-60" style={{ backgroundColor: '#E8003D' }}>
-        {busy ? 'Saving…' : boost === 'none' ? 'List my event free' : 'Continue to payment'}
+        {busy ? 'Saving…' : boost === 'none' ? 'List my event free' : boost === 'boost' ? 'List and boost my event' : 'Continue to payment'}
       </button>
     </form>
   )
