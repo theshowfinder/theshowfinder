@@ -43,6 +43,9 @@ const FAQS: [string, string][] = [
   ['How do buyers get their tickets?', 'By email straight after they book, as QR codes. They can also open their tickets from the link in the email at any time.'],
   ['How do I check tickets on the door?', 'You get a door link. Open it on any phone, scan each QR code, and it tells you if the ticket is valid and stops it being used twice.'],
   ['Is there a contract or monthly fee?', 'No. There is no contract and no monthly fee. Listing your event is free.'],
+  ['What does a buyer pay on a cheap ticket?', 'On a £5 ticket the buyer pays ' + gbpFromPence(500 + bookingFeePence(500)) + ' and you get £5. On a £15 ticket the buyer pays ' + gbpFromPence(1500 + bookingFeePence(1500)) + ' and you get £15. The fee is shown before they pay, never added at the last step.'],
+  ['My event is already on another ticket site. Can I still list it?', 'Yes. Paste the link to your event page and the form fills itself in. You can keep selling where you are and link to it, or sell through us, or both.'],
+  ['Do you promote my event?', 'Every event is listed free on your town page, the venue page and in search. Your first event with us is featured free until the night: top of your city page, "This weekend", our social posts and the weekly email.'],
   ['What kind of events can I sell tickets for?', 'Gigs, comedy nights, club nights, theatre, family shows, talks, quizzes, community events and more, anywhere in the UK.'],
 ]
 

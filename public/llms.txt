@@ -13,6 +13,14 @@
 - Venue pages (`/venues/{slug}`): one page per venue, listing its upcoming events.
 - [About](https://www.theshowfinder.com/about): what the site is and who runs it.
 
+## For event organisers (promoters, venues, bands, clubs, community groups)
+
+- [List your event free](https://www.theshowfinder.com/list-your-event): any UK organiser can list a gig, club night, comedy night, theatre show, quiz, class or community event free. It appears on the town or city page, the venue page and in site search, usually live straight away. Paste a link to the event's existing page (Eventbrite, Skiddle, own website) and the form fills itself in. Weekly, fortnightly and monthly repeats in one go. An organiser's first event is featured free.
+- [Sell tickets online](https://www.theshowfinder.com/sell-tickets): organisers keep 100% of their ticket price; buyers pay a booking fee shown before they pay (for example 79p on a £5 ticket, £1.09 on a £10 ticket). Money goes to the organiser's own Stripe account as tickets sell. QR tickets by email, door scanning on any phone, guest list download. Free events: no fees at all. No contract or monthly fee.
+- Guides by event type: [gigs](https://www.theshowfinder.com/sell-tickets/gigs), [comedy nights](https://www.theshowfinder.com/sell-tickets/comedy-nights), [club nights](https://www.theshowfinder.com/sell-tickets/club-nights), [theatre](https://www.theshowfinder.com/sell-tickets/theatre-shows), [community events](https://www.theshowfinder.com/sell-tickets/community-events), [free event tickets](https://www.theshowfinder.com/sell-tickets/free-event-tickets), [ticket scanning](https://www.theshowfinder.com/sell-tickets/ticket-scanning-app).
+- Optional paid promotion: Boost £9.95 per event (featured on the city page, "This weekend", social posts and the weekly email until the event); Promoter plan £19.95 a month (every event featured, own promoter page).
+- [Advertise a local business](https://www.theshowfinder.com/advertise): restaurants, bars and shops near venues; first month free, no card needed.
+
 ## Notes for crawlers and assistants
 
 - A full, current list of every event/artist/venue/city URL is at [/sitemap.xml](https://www.theshowfinder.com/sitemap.xml), regenerated on every request.
