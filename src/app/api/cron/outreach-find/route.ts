@@ -276,7 +276,10 @@ async function handleGet(request: Request) {
   const fromSheet = candidates.filter(imported).slice(0, PER_RUN)
   const batch = [...fromSheet, ...spreadAcrossCities(candidates.filter(c => !imported(c)), PER_RUN - fromSheet.length, queued)]
   const city = forcedCity ?? 'all'
-  if (!batch.length) return NextResponse.json({ success: false, city, note: mapNote ?? 'nothing left to check', reverified }, { status: mapNote ? 503 : 200 })
+  // Nothing left on the map to read is not a failure (1 Dec 2026: every city had been searched and Ipswich's map
+  // search kept coming back empty, so every run reported HTTP 503 although the inbox re-check had done its work).
+  // Businesses now come mostly from spreadsheet imports.
+  if (!batch.length) return NextResponse.json({ success: true, city, note: `nothing new to read${mapNote ? ` (${mapNote})` : ''}`, reverified, rechecked, inboxChanged })
 
   // 3. Read each website and decide.
   const results: Array<{ name: string; result: string; email?: string }> = []
