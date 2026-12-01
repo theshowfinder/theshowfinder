@@ -42,8 +42,8 @@ export const NAV_LINKS: NavLink[] = [
 // Shown as a slim bar above the main header on desktop and as their own section in the mobile menu.
 // Each link's own wording is here (the header shows `label` as written), so a new link can't borrow another's name.
 export const BUSINESS_LINKS: NavLink[] = [
+  { label: 'Sell tickets with us', href: '/sell-tickets' },
   { label: 'List your event free', href: '/list-your-event' },
-  { label: 'Sell tickets',         href: '/sell-tickets' },
   { label: 'Advertise with us',    href: '/advertise' },
 ]
 

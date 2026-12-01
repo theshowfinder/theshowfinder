@@ -32,6 +32,7 @@ export const metadata: Metadata = {
 import SearchBar from '@/components/SearchBar'
 import CitiesGrid from '@/components/CitiesGrid'
 import NewsletterSignup from '@/components/NewsletterSignup'
+import SellTicketsBanner from '@/components/home/SellTicketsBanner'
 import LocationBanner from '@/components/LocationBanner'
 import LocalSpotlight from '@/components/LocalSpotlight'
 import LocalHeroCopy from '@/components/LocalHeroCopy'
@@ -468,10 +469,13 @@ export default function HomePage() {
             <span>✓ Free to use</span>
             <span>✓ Updated daily</span>
             <span>✓ {CITIES.length} UK cities</span>
-            <Link href="/list-your-event" className="text-white/80 underline underline-offset-2 hover:text-white">✓ Organisers: list your event or sell tickets free →</Link>
+            <Link href="/sell-tickets" className="text-white/80 underline underline-offset-2 hover:text-white">✓ Organisers: sell your tickets with us →</Link>
           </div>
         </div>
       </section>
+
+      {/* ── SELL TICKETS WITH US: straight under the hero so organisers see we do ticketing (Chris, 1 Dec 2026) ── */}
+      <SellTicketsBanner />
 
       {/* ── EMAIL SIGNUP: kept close to the hero without dominating the page ── */}
       <NewsletterSignup />
