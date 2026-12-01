@@ -396,3 +396,32 @@ ${esc(why)} Not for you? <a href="${unsubscribeUrl(p)}" style="color:#888888">Un
 </body></html>`
   return { subject, text, html }
 }
+
+/**
+ * A short, personal follow-up from Chris to a business that clicked through to its mock-up but hasn't signed up
+ * (1 Dec 2026). Plain text, sent from his own mailbox, with the business's personal /join link.
+ */
+export function clickerFollowUp(p: Pick<Prospect, 'business_name' | 'ref_code' | 'unsubscribe_token' | 'contact_name'>): { subject: string; text: string } {
+  const b = p.business_name.trim()
+  const hi = p.contact_name?.trim() ? `Hi ${p.contact_name.trim().split(/\s+/)[0]},` : 'Hi there,'
+  return {
+    subject: `${b}: your free listing on TheShowFinder`,
+    text: [
+      hi,
+      '',
+      `I saw you had a look at how ${b} would appear on TheShowFinder, so thank you for taking a look.`,
+      '',
+      `Just so it's clear: it's free to join and there's no card to enter. Your first month costs nothing, and at the end of it I'll send you how many people saw and clicked your listing. You only stay on (${gbp(FOUNDING_PRICES.featured)} a month, cancel any time) if it's working for you.`,
+      '',
+      `It takes about two minutes and your details are already filled in: ${SITE}/join/${p.ref_code}`,
+      '',
+      `Or if it's easier, just reply with the offer you'd like to give show-goers (a free drink, 10% off, that kind of thing) and I'll set it all up for you.`,
+      '',
+      'Best,',
+      'Chris',
+      'TheShowFinder',
+      '',
+      `Not for you? Unsubscribe: ${unsubscribeUrl(p)}`,
+    ].join('\n'),
+  }
+}

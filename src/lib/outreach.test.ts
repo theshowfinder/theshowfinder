@@ -179,3 +179,14 @@ test('founding-offer update email to businesses emailed before the offer', () =>
   assert.equal(canEmail({ ...p, status: 'no_response' }), true)
   assert.equal(canEmail({ ...p, status: 'unsubscribed' }), false)
 })
+
+test('personal follow-up to a business that clicked (1 Dec 2026)', async () => {
+  const { clickerFollowUp } = await import('./outreach.ts')
+  const m = clickerFollowUp({ business_name: 'Vaso', ref_code: 'abc123', unsubscribe_token: 'tok', contact_name: null })
+  assert.equal(m.subject, 'Vaso: your free listing on TheShowFinder')
+  assert.match(m.text, /^Hi there,/)
+  assert.match(m.text, /free to join and there's no card to enter/)
+  assert.match(m.text, /https:\/\/www\.theshowfinder\.com\/join\/abc123/)
+  assert.match(m.text, /Unsubscribe: https:\/\/www\.theshowfinder\.com\/unsubscribe\/tok/)
+  assert.match(clickerFollowUp({ business_name: 'X', ref_code: 'a', unsubscribe_token: 't', contact_name: 'Sophie Thomson' }).text, /^Hi Sophie,/)
+})

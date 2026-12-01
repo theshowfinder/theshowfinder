@@ -5,7 +5,7 @@ import { requireAdmin } from '@/lib/admin-auth'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { buildOutreachEmail, SENDABLE_COMPANY_TYPES, DAILY_LIMIT, ZOHO_DAILY_LIMIT, FOLLOW_UP_AFTER_DAYS, NO_RESPONSE_AFTER_DAYS, type Prospect } from '@/lib/outreach'
 import PendingButton from '@/components/admin/PendingButton'
-import { addProspectAction, importBusinessesAction, testMailboxesAction, approveSelectedAction, setStatusAction, setCompanyTypeAction, deleteProspectAction, resumeOutreachAction } from './actions'
+import { addProspectAction, importBusinessesAction, testMailboxesAction, sendClickerFollowUpsAction, sendTestOutreachAction, approveSelectedAction, setStatusAction, setCompanyTypeAction, deleteProspectAction, resumeOutreachAction } from './actions'
 
 // Outreach: businesses near busy venues, each emailed only after Chris ticks it. The sender (cron outreach-send)
 // sends up to DAILY_LIMIT a weekday, spread through the day, then one follow-up after FOLLOW_UP_AFTER_DAYS days.
@@ -38,6 +38,12 @@ export default async function OutreachPage({ searchParams }: { searchParams: Pro
     db.from('outreach_settings').select('resend_paused_until, zoho_paused_until, pause_reason').eq('id', 1).maybeSingle(),
   ])
   const paused = pausedChannels(brake)
+  // Businesses that clicked through to their mock-up but haven't signed up: worth a personal note (1 Dec 2026).
+  const { data: clickRows } = await db.from('outreach_prospects').select('id, business_name, city, email, status, clicked_at, notes')
+    .not('clicked_at', 'is', null).in('status', ['sent', 'followed_up', 'no_response', 'replied']).order('clicked_at', { ascending: false }).limit(60)
+  const clickers = ((clickRows ?? []) as Array<{ id: string; business_name: string; city: string; email: string; status: string; clicked_at: string; notes: string | null }>)
+    .filter(c => !/test/i.test(c.business_name) && !c.email.includes('gmail.com'))
+  const mailboxRoutes = (await import('@/lib/outreachMailboxes')).outreachMailboxes().map(m => `mbx:${m.user}`)
   const counts = new Map<string, number>()
   for (const r of (all ?? []) as Array<{ status: string }>) counts.set(r.status, (counts.get(r.status) ?? 0) + 1)
   const clicks = ((all ?? []) as Array<{ clicked_at: string | null }>).filter(r => r.clicked_at).length
@@ -58,6 +64,39 @@ export default async function OutreachPage({ searchParams }: { searchParams: Pro
           </form>
         )}
         {sp.msg && <div className={`rounded-xl border px-4 py-3 text-sm font-semibold ${sp.ok === '1' ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-red-50 border-red-200 text-red-800'}`}>{sp.msg}</div>}
+
+        {clickers.length > 0 && (
+          <section className={card}>
+            <h2 className="font-extrabold text-slate-900">Clicked but not signed up ({clickers.length})</h2>
+            <p className="text-sm text-slate-600 mt-1 mb-3">They looked at their mock-up. Tick and send a short personal note from your own mailbox (hello@) with their pre-filled sign-up link: free to join, no card, or just reply with an offer and you set it up. Each business only ever gets one.</p>
+            <form action={sendClickerFollowUpsAction} className="space-y-1">
+              {clickers.map(c => {
+                const done = /\[personal follow-up/.test(c.notes ?? '')
+                return (
+                  <label key={c.id} className={`flex items-center gap-3 text-sm ${done ? 'text-slate-400' : 'text-slate-800'}`}>
+                    <input type="checkbox" name="id" value={c.id} disabled={done} className="h-4 w-4" />
+                    <span><b>{c.business_name}</b> · {c.city} · {c.email} · clicked {day(c.clicked_at)}{done ? ' · personal note sent' : ''}</span>
+                  </label>
+                )
+              })}
+              <PendingButton pendingLabel="Sending…" className="mt-2 rounded-lg bg-rose-600 text-white font-bold text-sm px-4 py-2">Send personal follow-up to ticked</PendingButton>
+            </form>
+          </section>
+        )}
+
+        <section className={card}>
+          <h2 className="font-extrabold text-slate-900">Spam check</h2>
+          <p className="text-sm text-slate-600 mt-1 mb-3">Sends the real first outreach email (for a sample business) to one address, e.g. one from mail-tester.com, from the route you choose, to see if it lands in the inbox.</p>
+          <form action={sendTestOutreachAction} className="flex flex-wrap gap-2">
+            <input name="to" type="email" required placeholder="test-xxxx@srv1.mail-tester.com" className={`${input} max-w-xs`} />
+            <select name="route" className={`${input} max-w-xs`} defaultValue="resend">
+              <option value="resend">Resend (partners@)</option>
+              <option value="zoho">Zoho (your mailbox)</option>
+              {mailboxRoutes.map(r => <option key={r} value={r}>{r.slice(4)}</option>)}
+            </select>
+            <PendingButton pendingLabel="Sending…" className="rounded-lg bg-slate-900 text-white font-bold text-sm px-4 py-2">Send test</PendingButton>
+          </form>
+        </section>
 
         <form action={testMailboxesAction} className="flex flex-wrap items-center gap-3 text-sm text-slate-600">
           <PendingButton pendingLabel="Testing…" className="rounded-lg border border-slate-300 bg-white font-bold text-xs px-3 py-1.5">Test outreach mailboxes</PendingButton>

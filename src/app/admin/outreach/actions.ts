@@ -166,3 +166,47 @@ export async function removeSelectedAction(form: FormData) {
   const n = data?.length ?? 0
   backFrom(form, `${n} removed: they won't be emailed.${n < ids.length ? ` ${ids.length - n} skipped (already being emailed).` : ''}`, n > 0)
 }
+
+/** Personal follow-up from Chris's own mailbox to businesses that clicked through but haven't signed up (1 Dec 2026). */
+export async function sendClickerFollowUpsAction(form: FormData) {
+  await checkAuth()
+  const ids = form.getAll('id').map(String).filter(Boolean)
+  if (!ids.length) back('Tick at least one business first.', false)
+  const { clickerFollowUp } = await import('@/lib/outreach')
+  const { zohoSendPlain } = await import('@/lib/outreachSend')
+  const { data } = await db().from('outreach_prospects').select('id, business_name, email, ref_code, unsubscribe_token, contact_name, notes, status')
+    .in('id', ids).not('clicked_at', 'is', null).in('status', ['sent', 'followed_up', 'no_response', 'replied'])
+  const sent: string[] = [], failed: string[] = []
+  for (const p of (data ?? []) as Loose[]) {
+    if (/\[personal follow-up/.test(p.notes ?? '')) continue
+    const m = clickerFollowUp(p)
+    const r = await zohoSendPlain({ to: p.email, subject: m.subject, text: m.text, headers: {
+      'List-Unsubscribe': `<https://www.theshowfinder.com/unsubscribe/${p.unsubscribe_token}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' } })
+    if (r.ok) {
+      sent.push(p.business_name)
+      await db().from('outreach_prospects').update({ notes: `${p.notes ?? ''} [personal follow-up ${new Date().toISOString().slice(0, 10)}]`.trim(), updated_at: new Date().toISOString() }).eq('id', p.id)
+    } else failed.push(`${p.business_name}: ${r.error}`)
+    await new Promise(res => setTimeout(res, 3000))
+  }
+  revalidatePath('/admin/outreach')
+  back(`Personal follow-up sent to ${sent.length}${sent.length ? ` (${sent.join(', ')})` : ''}.${failed.length ? ` Failed: ${failed.join('; ')}` : ''}`, failed.length === 0 && sent.length > 0)
+}
+
+/** Deliverability check (1 Dec 2026): sends the real first outreach email, for a sample business, to one address
+ *  (e.g. a mail-tester.com address) from the chosen route, to see whether it would land in the inbox or spam. */
+export async function sendTestOutreachAction(form: FormData) {
+  await checkAuth()
+  const to = str(form, 'to').toLowerCase(), route = str(form, 'route')
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(to)) back('Enter the address to send the test to.', false)
+  const { sendOutreachEmail, sendOutreachEmailZoho, sendOutreachEmailMailbox } = await import('@/lib/outreachSend')
+  const { outreachMailboxes } = await import('@/lib/outreachMailboxes')
+  const sample = {
+    id: '00000000-0000-4000-8000-000000000000', business_name: 'The Blue Door', category: 'Restaurant', city: 'Manchester', near_venue: 'Co-op Live',
+    distance_label: 'a 5-minute walk from Co-op Live', contact_name: null, email: to, company_type: 'ltd', status: 'approved', ref_code: 'test000000',
+    unsubscribe_token: 'test-deliverability', sent_at: null, subject_variant: 'E',
+  } as unknown as import('@/lib/outreach').Prospect
+  const box = route.startsWith('mbx:') ? outreachMailboxes().find(m => `mbx:${m.user}` === route) : null
+  const r = route === 'resend' ? await sendOutreachEmail(sample, 'first') : route === 'zoho' ? await sendOutreachEmailZoho(sample, 'first')
+    : box ? await sendOutreachEmailMailbox(box, sample, 'first') : { ok: false as const, error: 'Unknown sending route' }
+  back(r.ok ? `Test outreach email sent to ${to} via ${route}.` : `Test via ${route} failed: ${r.error}`, r.ok)
+}
