@@ -3,6 +3,8 @@ import { NextResponse } from 'next/server'
 import { revalidatePath } from 'next/cache'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { resend, FROM_EMAIL } from '@/lib/resend'
+import { adminAlertRecipients } from '@/lib/adminAlertRecipients'
+import { alertAdmin } from '@/lib/adminAlert'
 import { PACKAGES, gbp, FOUNDING_OFFER_KEY, FOUNDING_TRIAL_DAYS, FOUNDING_PRICES } from '@/lib/advertisingPackages'
 import { applyBoost, setPromoterPlan, emailOrganiser, SITE } from '@/lib/organiserPublish'
 
@@ -62,7 +64,7 @@ export async function POST(request: Request) {
     if (app) {
       try {
         await resend.emails.send({
-          from: FROM_EMAIL, to: 'hello@theshowfinder.com',
+          from: FROM_EMAIL, to: adminAlertRecipients(),
           subject: `Staying on: ${app.business_name} (${app.city}, ${app.package === 'featured' ? 'Featured' : 'Standard'})`,
           text: `${app.business_name} in ${app.city} has chosen to stay on and is now paying monthly (${gbp(FOUNDING_PRICES[app.package === 'featured' ? 'featured' : 'standard'])}). Contact: ${app.email}.`,
         })
@@ -126,12 +128,15 @@ export async function POST(request: Request) {
   } else if (event.type === 'invoice.paid') {
     // First real payment after a founding free month: the business is now paying.
     if (Number(object.amount_paid ?? 0) > 0) {
-      await db.from('advertiser_applications').update({ payment_status: 'paid', updated_at: new Date().toISOString() }).eq('id', applicationId).eq('payment_status', 'trial')
+      const { data: nowPaying } = await db.from('advertiser_applications').update({ payment_status: 'paid', updated_at: new Date().toISOString() }).eq('id', applicationId).eq('payment_status', 'trial').select('business_name, city, email').maybeSingle() as unknown as { data: { business_name: string; city: string; email: string } | null }
+      if (nowPaying) await alertAdmin(`Advertiser now paying: ${nowPaying.business_name} (${nowPaying.city})`, [`${nowPaying.business_name} in ${nowPaying.city} has paid their first invoice (${gbp(Number(object.amount_paid) / 100)}) after the free month.`, `Contact: ${nowPaying.email}`])
     }
   } else if (event.type === 'invoice.payment_failed') {
-    await db.from('advertiser_applications').update({ payment_status: 'pending', updated_at: new Date().toISOString() }).eq('id', applicationId)
+    const { data: failed } = await db.from('advertiser_applications').update({ payment_status: 'pending', updated_at: new Date().toISOString() }).eq('id', applicationId).select('business_name, city, email').maybeSingle() as unknown as { data: { business_name: string; city: string; email: string } | null }
+    if (failed) await alertAdmin(`Advertiser payment failed: ${failed.business_name} (${failed.city})`, [`Stripe could not take ${failed.business_name}'s payment. Stripe will retry; you may want to email them.`, `Contact: ${failed.email}`], { replyTo: failed.email })
   } else if (event.type === 'customer.subscription.deleted') {
-    const { data: app } = await db.from('advertiser_applications').update({ payment_status: 'pending', updated_at: new Date().toISOString() }).eq('id', applicationId).select('business_id, city').maybeSingle() as unknown as { data: { business_id: string | null; city: string } | null }
+    const { data: app } = await db.from('advertiser_applications').update({ payment_status: 'pending', updated_at: new Date().toISOString() }).eq('id', applicationId).select('business_id, city, business_name, email').maybeSingle() as unknown as { data: { business_id: string | null; city: string; business_name: string; email: string } | null }
+    if (app) await alertAdmin(`Advertiser cancelled: ${app.business_name} (${app.city})`, [`${app.business_name}'s subscription has ended and their listing has been taken down.`, `Contact: ${app.email}`], { replyTo: app.email })
     // Subscription ended: take the live listing down (it can be set live again on /admin/local-businesses).
     if (app?.business_id) {
       await db.from('local_businesses').update({ status: 'cancelled', updated_at: new Date().toISOString() } as never).eq('id', app.business_id)
@@ -159,6 +164,12 @@ async function handleOrganiserPayment(type: string, object: Record<string, unkno
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const { data: sub } = submissionId ? await (db as any).from('event_submissions').select('status, title, review_reason, organisers(email, name)').eq('id', submissionId).maybeSingle() : { data: null }
       const email = sub?.organisers?.email as string | undefined
+      await alertAdmin(meta.kind === 'event_boost' ? `Boost paid (£9.95): ${sub?.title ?? 'an event'}` : `Promoter plan started (£19.95/month): ${sub?.organisers?.name ?? 'an organiser'}`, [
+        meta.kind === 'event_boost'
+          ? `${sub?.organisers?.name ?? 'An organiser'} (${email ?? 'no email'}) paid to boost "${sub?.title ?? ''}". ${sub?.status === 'approved' ? 'It is featured now.' : 'It will be featured once the listing is approved.'}`
+          : `${sub?.organisers?.name ?? 'An organiser'} (${email ?? 'no email'}) has started the Promoter plan. Every event they list is now boosted.`,
+        sub?.status && sub.status !== 'approved' ? `The listing still needs your OK: ${SITE}/admin/event-submissions` : null,
+      ], { replyTo: email })
       if (email) {
         await emailOrganiser(email, meta.kind === 'event_boost' ? `Boost confirmed: ${sub.title}` : 'Welcome to the TheShowFinder Promoter plan', [
           `Hi ${sub.organisers?.name ?? 'there'},`,
@@ -171,6 +182,7 @@ async function handleOrganiserPayment(type: string, object: Record<string, unkno
       }
     } else if (type === 'customer.subscription.deleted' && meta.kind === 'promoter_plan' && organiserId) {
       await setPromoterPlan(db, organiserId, false, { status: 'cancelled' })
+      await alertAdmin('Promoter plan cancelled', [`An organiser's Promoter plan has ended (organiser ${organiserId}).`, `${SITE}/admin/organisers`])
     } else if (type === 'invoice.payment_failed' && meta.kind === 'promoter_plan' && organiserId) {
       // Stripe retries the card for a while; the plan only ends if the subscription is cancelled.
       // eslint-disable-next-line @typescript-eslint/no-explicit-any

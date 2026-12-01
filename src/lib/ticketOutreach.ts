@@ -12,6 +12,14 @@ export interface TicketProspect {
   events_seen: number | null; unsubscribe_token: string
 }
 
+/**
+ * Their own short sign-up link (Chris, 1 Dec 2026: "a page similar to our sign up page for advertising"):
+ * theshowfinder.com/sell/<ref> opens the listing form with their name, email and city filled in, and tells Chris
+ * the first time they open it. The ref is the first 12 characters of their unsubscribe token.
+ */
+export const sellRef = (p: Pick<TicketProspect, 'unsubscribe_token'>) => p.unsubscribe_token.slice(0, 12)
+export const sellLink = (p: Pick<TicketProspect, 'unsubscribe_token'>) => `${SITE}/sell/${sellRef(p)}`
+
 const signOff = (p: TicketProspect) => ['', 'Chris', 'TheShowFinder', SITE, '', '—', `Don't want emails from us? ${SITE}/unsubscribe/${p.unsubscribe_token}`]
 
 export function buildTicketEmail(p: TicketProspect, step: 'first' | 'follow_up', paidLive: boolean): { subject: string; text: string } {
@@ -37,7 +45,7 @@ export function buildTicketEmail(p: TicketProspect, step: 'first' | 'follow_up',
     '- Free events cost nothing at all. No contract, no monthly fee.',
     '',
     `How it works: ${SITE}/sell-tickets`,
-    `Set up your first event (about two minutes): ${SITE}/list-your-event?ticketing=paid`,
+    `Set up your first event (about two minutes, your details are already filled in): ${sellLink(p)}`,
     '',
     'Any questions, just reply.',
   ] : [
@@ -48,7 +56,7 @@ export function buildTicketEmail(p: TicketProspect, step: 'first' | 'follow_up',
     '',
     `Running a free event? You can also give out free tickets through us: QR tickets by email, a door scanner on your phone and your guest list to download, all free. ${SITE}/sell-tickets/free-event-tickets`,
     '',
-    `List an event (about two minutes): ${SITE}/list-your-event`,
+    `List an event (about two minutes, your details are already filled in): ${sellLink(p)}`,
     '',
     'Any questions, just reply.',
   ]

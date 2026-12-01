@@ -5,6 +5,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { CITIES } from '@/lib/cities'
 import { BUSINESS_CATEGORIES, PACKAGES, gbp, type PackageKey } from '@/lib/advertisingPackages'
 import { resend, FROM_EMAIL } from '@/lib/resend'
+import { adminAlertRecipients } from '@/lib/adminAlertRecipients'
 
 const text = (form: FormData, key: string, max: number) => String(form.get(key) ?? '').trim().slice(0, max)
 
@@ -50,7 +51,7 @@ export async function requestListingAction(form: FormData) {
   try {
     await resend.emails.send({
       from: FROM_EMAIL,
-      to: FROM_EMAIL,
+      to: adminAlertRecipients(),
       replyTo: email,
       subject: `New advertiser: ${name} (${city}, ${PACKAGES[pkg].name})`,
       text: [

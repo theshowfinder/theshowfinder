@@ -8,7 +8,7 @@ test('paid tickets live: ticketing-first email', () => {
   const e = buildTicketEmail(p, 'first', true)
   assert.equal(e.subject, 'Selling tickets for Seed Talks: keep 100% of your price')
   assert.match(e.text, /keep 100% of your ticket price/)
-  assert.match(e.text, /list-your-event\?ticketing=paid/)
+  assert.match(e.text, /theshowfinder\.com\/sell\/tok/)
   assert.match(e.text, /unsubscribe\/tok/)
   assert.doesNotMatch(e.text, /eventbrite|skiddle|ticketsource|\d%\s*\+/i)
 })

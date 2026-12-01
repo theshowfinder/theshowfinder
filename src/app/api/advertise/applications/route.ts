@@ -6,6 +6,7 @@ import { tidyOffer, tidyPostcode } from '@/lib/businessOffers'
 import { geocodePostcode } from '@/lib/businessVouchers'
 import { AREA_RADIUS_M, FEATURED_PER_AREA, STANDARD_PER_AREA, countWithinArea } from '@/lib/localPlacements'
 import { resend, FROM_EMAIL } from '@/lib/resend'
+import { adminAlertRecipients } from '@/lib/adminAlertRecipients'
 import { gbp, foundingOfferOpen, FOUNDING_OFFER_KEY, FOUNDING_TRIAL_DAYS, FOUNDING_PRICES } from '@/lib/advertisingPackages'
 
 export const runtime = 'nodejs'
@@ -169,7 +170,7 @@ export async function POST(request: Request) {
       const pkgName = packageKey === 'featured' ? 'Featured' : 'Standard'
       await resend.emails.send({
         from: FROM_EMAIL,
-        to: 'hello@theshowfinder.com',
+        to: adminAlertRecipients(),
         replyTo: email,
         subject: `New advertiser application: ${businessName} (${city}, ${pkgName})`,
         text: [

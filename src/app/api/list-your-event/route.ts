@@ -5,6 +5,8 @@ import { validateSubmission, autoApproveCheck, MAX_SUBMISSIONS_PER_DAY, type Boo
 import { dashboardUrl } from '@/lib/organiserDashboard'
 import { getOrCreateOrganiser, publishSubmission, createOrganiserCheckout, startDateIso, emailOrganiser, boostLink, doorLink, payoutsLink, promoterActive, placeListing, SITE } from '@/lib/organiserPublish'
 import { resend, FROM_EMAIL } from '@/lib/resend'
+import { adminAlertRecipients } from '@/lib/adminAlertRecipients'
+import { alertAdmin } from '@/lib/adminAlert'
 import { parseExtraDates, shiftIsoByDates } from '@/lib/repeatDates'
 
 export const runtime = 'nodejs'
@@ -51,6 +53,9 @@ export async function POST(request: Request) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const loose = db as any
     const organiser = await getOrCreateOrganiser(db, s)
+    // Someone we emailed about selling tickets has listed: mark them so they get no more outreach emails.
+    await loose.from('organiser_prospects').update({ status: 'listed' }).ilike('email', s.email.trim().replace(/[%_\\]/g, '\\$&')).in('status', ['new', 'approved', 'contacted', 'followed_up', 'replied'])
+      .then(({ error }: { error: { message: string } | null }) => { if (error) console.error('[list-your-event] prospect update failed', error.message) })
 
     const since = new Date(Date.now() - 86_400_000).toISOString()
     const { count } = await loose.from('event_submissions').select('id', { count: 'exact', head: true }).eq('organiser_id', organiser.id).gte('created_at', since)
@@ -99,10 +104,16 @@ export async function POST(request: Request) {
     if (check.approve) {
       slug = await publishSubmission(db, sub.id)
       for (const id of extraIds) { const x = await publishSubmission(db, id); if (x) extraSlugs.push(x) }
+      await alertAdmin(`New event live: ${s.title} (${place.city})`, [
+        `${s.organiserName} (${s.email}) listed "${s.title}" at ${s.venueName}, ${s.city} on ${s.date} ${s.time}${extras.length ? `, plus ${extras.length} more date${extras.length === 1 ? '' : 's'}` : ''}. It passed the checks and is live now.`,
+        `Tickets: ${s.ticketUrl ? `their own link (${s.ticketUrl})` : s.paidPricePence ? `${s.paidCapacity} paid at £${(s.paidPricePence / 100).toFixed(2)} through us` : `${s.freeCapacity} free through us`}`,
+        boost !== 'none' ? `They chose: ${boost === 'boost' ? 'Boost £9.95' : 'Promoter plan £19.95/month'} (you'll get another email if they pay).` : null,
+        '', `See it: ${SITE}/events/${slug}`, `All listings: ${SITE}/admin/event-submissions`,
+      ], { replyTo: s.email })
     } else {
       // Needs a look: tell Chris (one email per submission, with the reason).
       await resend.emails.send({
-        from: FROM_EMAIL, to: 'hello@theshowfinder.com', subject: `Event listing to check: ${s.title}${extras.length ? ` (${extras.length + 1} dates)` : ''}`,
+        from: FROM_EMAIL, to: adminAlertRecipients(), subject: `ShowFinder: Needs your OK: ${s.title}${extras.length ? ` (${extras.length + 1} dates)` : ''}`,
         text: `${s.organiserName} (${s.email}) listed "${s.title}" at ${s.venueName}, ${s.city} (${s.postcode}, shows on ${place.city}) on ${s.date} ${s.time}.\nWhy it needs a look: ${check.reason}\nTicket link: ${s.ticketUrl ?? (s.paidPricePence ? `none (${s.paidCapacity} paid tickets at £${(s.paidPricePence / 100).toFixed(2)} through us)` : `none (${s.freeCapacity} free tickets through us)`)}\n\nApprove or reject (one tap): ${SITE}/admin/event-submissions`,
       }).catch(err => console.error('[list-your-event] admin email failed', err))
     }

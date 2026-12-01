@@ -9,7 +9,7 @@ import RepeatDates from './RepeatDates'
 const input = 'w-full min-h-[48px] px-4 rounded-xl border border-slate-300 text-base bg-white'
 const label = 'block text-sm font-bold text-slate-800 mb-1'
 
-export default function ListEventForm({ cities, initialCity, initialTicketing }: { cities: string[]; initialCity?: string; initialTicketing?: 'paid' | 'free' }) {
+export default function ListEventForm({ cities, initialCity, initialTicketing, initialName, initialEmail }: { cities: string[]; initialCity?: string; initialTicketing?: 'paid' | 'free'; initialName?: string; initialEmail?: string }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [boost, setBoost] = useState<'none' | 'boost' | 'promoter'>('boost')
@@ -99,8 +99,8 @@ export default function ListEventForm({ cities, initialCity, initialTicketing }:
 
       <fieldset className="space-y-4">
         <legend className="text-lg font-extrabold text-slate-900 mb-1">About you</legend>
-        <div><label className={label} htmlFor="organiser_name">Your name or organisation</label><input id="organiser_name" name="organiser_name" required maxLength={80} className={input} placeholder="e.g. Christmas Bliss Events" /></div>
-        <div><label className={label} htmlFor="email">Email</label><input id="email" name="email" type="email" required autoComplete="email" className={input} /></div>
+        <div><label className={label} htmlFor="organiser_name">Your name or organisation</label><input id="organiser_name" name="organiser_name" required maxLength={80} className={input} defaultValue={initialName ?? ''} placeholder="e.g. Christmas Bliss Events" /></div>
+        <div><label className={label} htmlFor="email">Email</label><input id="email" name="email" type="email" required autoComplete="email" className={input} defaultValue={initialEmail ?? ''} /></div>
         <div><label className={label} htmlFor="website">Website (optional)</label><input id="website" name="website" className={input} placeholder="yourwebsite.co.uk" /></div>
       </fieldset>
 

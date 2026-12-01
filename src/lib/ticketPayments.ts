@@ -9,6 +9,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { SITE, loadOrder, emailTickets, orderLink } from '@/lib/ticketOrders'
 import { resend, FROM_EMAIL } from '@/lib/resend'
 import { gbpFromPence } from '@/lib/tickets'
+import { alertAdmin } from '@/lib/adminAlert'
 
 type Db = ReturnType<typeof createAdminClient>
 type Loose = any // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -92,8 +93,15 @@ export async function onboardingLink(accountId: string, returnUrl: string, refre
 export async function refreshStripeAccount(db: Db, accountId: string, known?: Loose): Promise<{ chargesEnabled: boolean; payoutsEnabled: boolean }> {
   const a = known ?? await stripeTickets(`/accounts/${encodeURIComponent(accountId)}`)
   const chargesEnabled = Boolean(a?.charges_enabled), payoutsEnabled = Boolean(a?.payouts_enabled)
+  const { data: before } = await loose(db).from('organisers').select('name, email, stripe_charges_enabled').eq('stripe_account_id', accountId).maybeSingle()
   const { data: org } = await loose(db).from('organisers').update({ stripe_charges_enabled: chargesEnabled, stripe_payouts_enabled: payoutsEnabled, stripe_details_submitted: Boolean(a?.details_submitted) })
     .eq('stripe_account_id', accountId).select('id').maybeSingle()
+  if (org?.id && chargesEnabled && before && !before.stripe_charges_enabled) {
+    await alertAdmin(`Organiser ready to sell: ${before.name ?? before.email ?? 'an organiser'}`, [
+      `${before.name ?? 'An organiser'} (${before.email ?? 'no email'}) has finished Stripe set-up. Their paid tickets are on sale now.`,
+      `${SITE}/admin/organisers`,
+    ], { replyTo: before.email ?? undefined })
+  }
   if (org?.id) {
     const { data: evs } = await loose(db).from('events').select('id, slug').eq('organiser_id', org.id).gte('start_date', new Date(Date.now() - 2 * 3600_000).toISOString())
     const ids = ((evs ?? []) as Array<{ id: string }>).map(e => e.id)
@@ -151,7 +159,14 @@ export async function confirmFromSession(db: Db, session: Loose): Promise<boolea
     await topUpOrganiser(db, orderId, intent).catch(err => console.error('[tickets] fee top-up failed', err))
     const { data: o } = await loose(db).from('ticket_orders').select('id, access_token').eq('id', orderId).maybeSingle()
     const order = o ? await loadOrder(db, o.id, o.access_token) : null
-    if (order) await emailTickets(order)
+    if (order) {
+      await emailTickets(order)
+      await alertAdmin(`Ticket sale: ${order.quantity} × ${order.event.title}`, [
+        `${order.buyer_name} bought ${order.quantity} × ${order.ticketType.name} for "${order.event.title}"${order.event.venue ? ` at ${order.event.venue.name}, ${order.event.venue.city}` : ''}.`,
+        `Paid: ${gbpFromPence(order.totalPence)} (booking fees ${gbpFromPence(order.feePence)}). Organiser: ${order.organiserName ?? '-'}.`,
+        `${SITE}/admin/ticket-sales`,
+      ])
+    }
   }
   return Boolean(fresh)
 }
