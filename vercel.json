@@ -148,6 +148,10 @@
       "schedule": "12 9 * * *"
     },
     {
+      "path": "/api/cron/admin-digest",
+      "schedule": "7 8 * * *"
+    },
+    {
       "path": "/api/cron/organiser-boosts",
       "schedule": "40 5 * * *"
     },

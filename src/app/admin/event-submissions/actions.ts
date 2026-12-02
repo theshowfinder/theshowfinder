@@ -47,8 +47,10 @@ export async function approveSubmissionAction(formData: FormData) {
 export async function rejectSubmissionAction(formData: FormData) {
   await requireAdmin()
   const id = String(formData.get('id') ?? '')
-  const reason = String(formData.get('reason') ?? '').trim().slice(0, 300) || 'It did not meet our listing guidelines.'
-  if (!id) return
+  // A real reason and a ticked confirmation are required (Chris, 2 Dec 2026: a listing was rejected by mistake with the
+  // old default wording, and the organiser was emailed). No reason, no rejection.
+  const reason = String(formData.get('reason') ?? '').trim().slice(0, 300)
+  if (!id || reason.length < 10 || formData.get('confirm') !== 'yes') return
   const db = createAdminClient()
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const { data: sub } = await (db as any).from('event_submissions').update({ status: 'rejected', review_reason: reason, reviewed_at: new Date().toISOString() }).eq('id', id).select('title, boost_paid_at, organisers(email, name)').maybeSingle()

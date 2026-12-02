@@ -2,6 +2,10 @@ import Link from 'next/link'
 import { requireAdmin } from '@/lib/admin-auth'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { approveSubmissionAction, rejectSubmissionAction, giftFeatureAction } from './actions'
+import { explainHold } from '@/lib/adminTodoItems'
+
+/** A week from now: listings for events before this are marked urgent. Worked out outside render. */
+const weekFromNow = () => Date.now() + 7 * 86_400_000
 
 export const dynamic = 'force-dynamic'
 
@@ -43,6 +47,7 @@ export default async function EventSubmissionsPage() {
   const live = (liveData ?? []) as LiveRow[]
   const { count: promoters } = await loose.from('organisers').select('id', { count: 'exact', head: true }).eq('plan', 'promoter').eq('plan_status', 'active')
 
+  const soonCutoff = weekFromNow()
   return (
     <div className="min-h-screen bg-slate-50">
       <main className="max-w-4xl mx-auto px-4 py-6 space-y-4">
@@ -59,7 +64,8 @@ export default async function EventSubmissionsPage() {
         <ul className="space-y-3">
           {rows.map(r => (
             <li key={r.id} className="rounded-2xl bg-white border border-slate-200 p-4 space-y-2">
-              {r.review_reason && <p className="text-xs font-extrabold uppercase tracking-widest text-amber-700">{r.review_reason}</p>}
+              {Date.parse(r.start_date) < soonCutoff && <p className="inline-block text-xs font-extrabold rounded-full bg-red-600 text-white px-2 py-0.5">URGENT: event within a week</p>}
+              <p className="text-sm rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-amber-900"><b>Why it&rsquo;s waiting:</b> {explainHold(r.review_reason)}</p>
               <p className="font-extrabold text-slate-900">{r.title}{r.series_id && <span className="ml-2 text-xs rounded-full bg-blue-100 text-blue-800 px-2 py-0.5">{seriesDates.get(r.series_id)} DATES, ONE APPROVAL</span>}{r.boost_paid_at && <span className="ml-2 text-xs rounded-full bg-green-100 text-green-800 px-2 py-0.5">BOOST PAID</span>}{r.boost === 'first_free' && <span className="ml-2 text-xs rounded-full bg-amber-100 text-amber-800 px-2 py-0.5">FIRST EVENT, FREE BOOST</span>}</p>
               <p className="text-sm text-slate-600">{when(r.start_date)} · {r.venue_name}, {r.town ?? r.city}{r.postcode ? ` ${r.postcode}` : ''}{r.town && r.town !== r.city ? ` (shows on ${r.city})` : ''} · {r.category}</p>
               {r.ticket_url && <p className="text-sm"><a href={r.ticket_url} target="_blank" rel="noopener noreferrer nofollow" className="underline break-all">{r.ticket_url}</a></p>}
@@ -86,7 +92,13 @@ export default async function EventSubmissionsPage() {
               <p className="text-xs text-slate-500">From {r.organisers?.name} · {r.organisers?.email}{r.organisers?.website ? ` · ${r.organisers.website}` : ''}</p>
               <div className="flex flex-wrap gap-2 pt-1">
                 <form action={approveSubmissionAction}><input type="hidden" name="id" value={r.id} /><button className="min-h-[40px] px-4 rounded-xl text-sm font-bold text-white bg-green-700">Approve and publish</button></form>
-                <form action={rejectSubmissionAction} className="flex gap-2"><input type="hidden" name="id" value={r.id} /><input name="reason" placeholder="Reason (optional, sent to them)" className="min-h-[40px] px-3 rounded-xl border border-slate-300 text-sm" /><button className="min-h-[40px] px-4 rounded-xl text-sm font-bold text-white" style={{ backgroundColor: '#E8003D' }}>Reject</button></form>
+                <details className="w-full"><summary className="cursor-pointer text-sm font-semibold text-slate-500 py-2">Reject…</summary>
+                  <form action={rejectSubmissionAction} className="mt-2 space-y-2 rounded-xl border border-red-200 bg-red-50 p-3"><input type="hidden" name="id" value={r.id} />
+                    <p className="text-xs text-red-900">This emails the organiser to say their listing was turned down, with your reason. Only reject spam, fake or non-events.</p>
+                    <input name="reason" required minLength={10} placeholder="Reason they'll see, e.g. 'This looks like a private party, not a public event.'" className="w-full min-h-[40px] px-3 rounded-xl border border-slate-300 text-sm" />
+                    <label className="flex items-center gap-2 text-xs text-red-900"><input type="checkbox" name="confirm" value="yes" required /> Yes, email the organiser and reject it</label>
+                    <button className="min-h-[40px] px-4 rounded-xl text-sm font-bold text-white" style={{ backgroundColor: '#E8003D' }}>Reject and email them</button>
+                  </form></details>
               </div>
             </li>
           ))}

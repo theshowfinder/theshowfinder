@@ -9,6 +9,7 @@ import { LIVE_EVENT_STATUSES } from '@/lib/listedEvents'
 import { ukToday } from '@/lib/ukTime'
 import { logoutAction, createSocialPackForStoryAction } from './actions'
 import PendingButton from '@/components/admin/PendingButton'
+import { loadTodo } from '@/lib/adminTodo'
 
 // The admin home: the morning check, and the only page needed each day. Did every step of the overnight run work, how many shows carry 3 / 2 / 1 seller links,
 // and how many decisions are waiting. The steps run in this order (vercel.json): fetch -> match -> merge -> create ->
@@ -37,25 +38,17 @@ function timeWindow() {
 export default async function AdminTodayPage({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
   await requireAdmin()
   const db = createAdminClient() as Loose
-  const { since, nowIso, today } = timeWindow()
+  const { since, nowIso } = timeWindow()
   const { error: pageError } = await searchParams
 
-  const [runsRes, liveCount, hidden, reviewCount, stReview, gbCheck, newByDay] = await Promise.all([
+  const [runsRes, liveCount, hidden, newByDay] = await Promise.all([
     db.from('job_runs').select('job, started_at, finished_at, status, error, summary').gte('started_at', since).order('started_at', { ascending: false }).limit(500),
     db.from('events').select('id', { count: 'exact', head: true }).gte('start_date', nowIso).in('status', LIVE_EVENT_STATUSES).then((r: Loose) => r.count ?? 0),
     fetchAllPages<{ id: string }>((from, to) => db.from('event_canonical_map').select('id').eq('is_canonical', false).order('id').range(from, to) as Page<{ id: string }>),
-    db.from('event_merge_reviews').select('id', { count: 'exact', head: true }).eq('status', 'open').then((r: Loose) => r.count ?? 0),
-    db.from('see_tickets_catalogue_events').select('id', { count: 'exact', head: true }).is('gone_at', null).gte('event_date', today).is('matched_event_id', null).eq('match_status', 'review').then((r: Loose) => r.count ?? 0),
-    db.from('gigsberg_catalogue_events').select('id', { count: 'exact', head: true }).is('gone_at', null).gte('event_date', today).is('matched_event_id', null).or('match_status.eq.review,and(match_status.eq.no_match,inventory_status.eq.available)').then((r: Loose) => r.count ?? 0),
     db.from('events').select('source').gte('created_at', since).in('status', LIVE_EVENT_STATUSES).is('merged_into', null).limit(5000),
   ])
   type Story = { id: string; slug: string; headline: string; standfirst: string; image_url: string | null; is_headline: boolean; published_at: string }
-  const [storiesRes, inboxCount, applications, socialReady] = await Promise.all([
-    db.from('news_stories').select('id, slug, headline, standfirst, image_url, is_headline, published_at').eq('status', 'published').order('published_at', { ascending: false }).limit(8),
-    db.from('news_candidates').select('id', { count: 'exact', head: true }).eq('review_status', 'pending').then((r: Loose) => r.count ?? 0),
-    db.from('advertiser_applications').select('id', { count: 'exact', head: true }).eq('status', 'new').then((r: Loose) => r.count ?? 0),
-    db.from('social_packs').select('id', { count: 'exact', head: true }).in('status', ['ready_for_review', 'approved']).then((r: Loose) => r.count ?? 0),
-  ])
+  const storiesRes = await db.from('news_stories').select('id, slug, headline, standfirst, image_url, is_headline, published_at').eq('status', 'published').order('published_at', { ascending: false }).limit(8)
   const stories = (storiesRes.data ?? []) as Story[]
   const { data: packRows } = stories.length
     ? await db.from('social_packs').select('id, source_id').eq('source_type', 'news_story').in('source_id', stories.map(s => s.id))
@@ -80,12 +73,10 @@ export default async function AdminTodayPage({ searchParams }: { searchParams: P
     const k = !r.source ? 'Ticketmaster' : r.source === 'gigsberg' ? 'Gigsberg' : r.source === 'see_tickets' ? 'See Tickets' : /_council$/.test(r.source) ? 'Local listings' : r.source
     newBySource.set(k, (newBySource.get(k) ?? 0) + 1)
   }
-  const waiting = reviewCount + stReview + gbCheck
-  // Daily listings check (migration 124): missing table just reads as 0.
-  const { count: listingChecks } = await db.from('listing_quality_issues').select('id', { count: 'exact', head: true }).eq('status', 'open')
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { count: eventSubs } = await (db as any).from('event_submissions').select('id', { count: 'exact', head: true }).eq('status', 'pending')
   const card = 'bg-white border border-slate-200 rounded-2xl p-5'
+  const todo = await loadTodo()
+  const tone = { urgent: 'border-red-300 bg-red-50', today: 'border-amber-300 bg-amber-50', soon: 'border-slate-200 bg-white' } as const
+  const tag = { urgent: 'URGENT', today: 'TODAY', soon: 'WHEN YOU HAVE TIME' } as const
 
   return (
     <div className="min-h-screen bg-slate-50">
@@ -96,22 +87,22 @@ export default async function AdminTodayPage({ searchParams }: { searchParams: P
         </div>
         {pageError && <div className="rounded-xl border px-4 py-3 text-sm font-semibold bg-red-50 border-red-200 text-red-800">{pageError}</div>}
 
-        <section className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-          {([
-            ['/admin/decisions', waiting, 'decisions waiting'],
-            ['/admin/news?status=pending', inboxCount, 'news to review'],
-            ['/admin/social', socialReady, 'social posts ready'],
-            ['/admin/advertiser-applications', applications, 'advertiser applications'],
-            ['/admin/listing-check', listingChecks ?? 0, 'listings to check'],
-            ['/admin/event-submissions', eventSubs ?? 0, 'organiser events to approve'],
-          ] as Array<[string, number, string]>).map(([href, count, label]) => (
-            <Link key={href} href={href} className={`${card} hover:border-slate-400 ${count > 0 ? 'border-amber-300 bg-amber-50' : ''}`}>
-              <p className="text-3xl font-extrabold text-slate-900">{n(count)}</p>
-              <p className="text-sm font-semibold text-slate-700">{label}</p>
+        {/* What needs Chris, most urgent first (Chris, 2 Dec 2026). The same list is emailed each morning (cron admin-digest). */}
+        <section className="space-y-3">
+          <h2 className="text-lg font-extrabold text-slate-900">{todo.length ? `Needs you (${todo.length})` : 'Nothing needs you right now ✓'}</h2>
+          {todo.map(i => (
+            <Link key={i.key} href={i.href} className={`block rounded-2xl border p-4 hover:border-slate-500 ${tone[i.urgency]}`}>
+              <p className="text-[11px] font-extrabold tracking-widest text-slate-500">{tag[i.urgency]}</p>
+              <p className="font-extrabold text-slate-900">{i.title} →</p>
+              <p className="text-sm text-slate-600">{i.why}</p>
+              {i.details?.length ? <ul className="mt-1 text-sm text-slate-700 list-disc pl-5">{i.details.map(d => <li key={d}>{d}</li>)}</ul> : null}
             </Link>
           ))}
         </section>
 
+        <details className="group">
+          <summary className="cursor-pointer text-sm font-bold text-slate-600 py-2">Overnight run, latest news and listing numbers</summary>
+          <div className="space-y-5 pt-3">
         <section className={card}>
           <div className="flex items-center justify-between mb-3">
             <h2 className="font-extrabold text-slate-900">Latest news</h2>
@@ -174,6 +165,8 @@ export default async function AdminTodayPage({ searchParams }: { searchParams: P
             <p className="text-xs text-slate-500">New in the last 26 hours: {[...newBySource].map(([k, v]) => `${n(v)} ${k}`).join(' · ') || 'none'}</p>
           </div>
         </section>
+          </div>
+        </details>
       </main>
     </div>
   )

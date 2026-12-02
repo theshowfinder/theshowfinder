@@ -3,21 +3,22 @@
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 
-// The admin's six tabs. Every admin page sits under one of them; the row underneath lists that tab's pages.
-// Today is the only page needed each morning: it links to whatever is waiting.
+// The admin's tabs, grouped by job (Chris, 2 Dec 2026: organised so it's easy to see what needs doing).
+// To do is the home page: one list of what needs Chris, most urgent first. Every other page sits under one tab.
 const TABS: Array<{ label: string; href: string; pages: Array<[string, string]> }> = [
-  { label: 'Today', href: '/admin', pages: [['/admin', 'Morning check'], ['/admin/decisions', 'Decisions'], ['/admin/intelligence', 'Intelligence'], ['/admin/health', 'System']] },
-  { label: 'Shows', href: '/admin/events', pages: [['/admin/events', 'Events'], ['/admin/artists', 'Artists'], ['/admin/ticket-links', 'Ticket links']] },
-  { label: 'Imports', href: '/admin/feeds', pages: [['/admin/feeds', 'Feeds & matching'], ['/admin/ticketmaster', 'Ticketmaster'], ['/admin/gigsberg', 'Gigsberg'], ['/admin/see-tickets', 'See Tickets'], ['/admin/unmatched', 'Unmatched'], ['/admin/local-events', 'Local listings']] },
-  { label: 'Content', href: '/admin/news', pages: [['/admin/news', 'News inbox'], ['/admin/social', 'Social posts']] },
-  { label: 'Advertisers', href: '/admin/advertiser-applications', pages: [['/admin/advertiser-applications', 'Applications'], ['/admin/local-businesses', 'Businesses'], ['/admin/outreach', 'Outreach'], ['/admin/event-submissions', 'Organiser listings'], ['/admin/organisers', 'Organisers to contact'], ['/admin/ticket-sales', 'Ticket sales']] },
-  { label: 'Audience', href: '/admin/subscribers', pages: [['/admin/subscribers', 'Subscribers'], ['/admin/newsletter', 'Newsletter'], ['/admin/backlinks', 'Backlinks'], ['/admin/unsubscribes', 'Unsubscribes']] },
+  { label: 'To do', href: '/admin', pages: [['/admin', 'Needs you'], ['/admin/decisions', 'Data decisions'], ['/admin/listing-check', 'Listing check']] },
+  { label: 'Ticketing', href: '/admin/event-submissions', pages: [['/admin/event-submissions', 'Organiser listings'], ['/admin/ticket-sales', 'Ticket sales'], ['/admin/organisers', 'Promoters to contact']] },
+  { label: 'Advertising', href: '/admin/advertiser-applications', pages: [['/admin/advertiser-applications', 'New advertisers'], ['/admin/local-businesses', 'Live businesses'], ['/admin/outreach', 'Outreach'], ['/admin/outreach/review', 'Quick review']] },
+  { label: 'Content', href: '/admin/news', pages: [['/admin/news', 'News inbox'], ['/admin/social', 'Social posts'], ['/admin/newsletter', 'Newsletter']] },
+  { label: 'Audience', href: '/admin/subscribers', pages: [['/admin/subscribers', 'Subscribers'], ['/admin/unsubscribes', 'Unsubscribes'], ['/admin/backlinks', 'Backlinks']] },
+  { label: 'Shows & data', href: '/admin/events', pages: [['/admin/events', 'Events'], ['/admin/artists', 'Artists'], ['/admin/ticket-links', 'Ticket links'], ['/admin/feeds', 'Feeds & matching'], ['/admin/ticketmaster', 'Ticketmaster'], ['/admin/gigsberg', 'Gigsberg'], ['/admin/see-tickets', 'See Tickets'], ['/admin/unmatched', 'Unmatched'], ['/admin/local-events', 'Local listings']] },
+  { label: 'System', href: '/admin/health', pages: [['/admin/health', 'Health'], ['/admin/intelligence', 'Intelligence']] },
 ]
 
 const under = (path: string, href: string) => href === '/admin' ? path === '/admin' : path === href || path.startsWith(href + '/')
 
 function activeTab(path: string) {
-  const extra: Record<string, string> = { '/admin/platforms': 'Imports', '/admin/today': 'Today' }
+  const extra: Record<string, string> = { '/admin/platforms': 'Shows & data', '/admin/today': 'To do' }
   const byExtra = Object.entries(extra).find(([p]) => under(path, p))?.[1]
   return TABS.find(t => t.label === byExtra) ?? TABS.find(t => t.pages.some(([href]) => under(path, href))) ?? TABS[0]
 }
