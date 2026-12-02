@@ -10,7 +10,7 @@ export const dynamic = 'force-dynamic'
 export const metadata: Metadata = { title: 'Your event listing', robots: { index: false, follow: false } }
 
 type Sub = {
-  id: string; organiser_id: string; title: string; status: string; boost_paid_at: string | null; start_date: string; manage_token: string; free_capacity: number | null; paid_price_pence: number | null
+  id: string; organiser_id: string; title: string; status: string; boost: string | null; boost_paid_at: string | null; start_date: string; manage_token: string; free_capacity: number | null; paid_price_pence: number | null
   events: { slug: string } | null
   organisers: { plan: string; plan_status: string | null; stripe_account_id: string | null; stripe_charges_enabled: boolean } | null
 }
@@ -25,7 +25,7 @@ export default async function ListingDonePage({ searchParams }: { searchParams: 
   if (s && t && /^[0-9a-f-]{36}$/.test(s)) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const { data } = await (createAdminClient() as any).from('event_submissions')
-      .select('id, organiser_id, title, status, boost_paid_at, start_date, manage_token, free_capacity, paid_price_pence, events(slug), organisers(plan, plan_status, stripe_account_id, stripe_charges_enabled)')
+      .select('id, organiser_id, title, status, boost, boost_paid_at, start_date, manage_token, free_capacity, paid_price_pence, events(slug), organisers(plan, plan_status, stripe_account_id, stripe_charges_enabled)')
       .eq('id', s).eq('manage_token', t).maybeSingle()
     sub = data as Sub | null
     // Back from Stripe's sign-up pages: read their account now, so tickets go on sale straight away.
@@ -41,7 +41,8 @@ export default async function ListingDonePage({ searchParams }: { searchParams: 
     return <main className="min-h-screen bg-[#F5F5F0] px-4 py-16"><div className={card}><h1 className="text-2xl font-black text-slate-950">Listing not found</h1><p className="mt-3 text-slate-600">Please use the link in your email, or <Link href="/list-your-event" className="underline">list a new event</Link>.</p></div></main>
   }
   const promoter = promoterActive(sub.organisers)
-  const boosted = !!sub.boost_paid_at || promoter
+  const firstFree = sub.boost === 'first_free'
+  const boosted = !!sub.boost_paid_at || promoter || firstFree
   const live = sub.status === 'approved' && sub.events?.slug
   const future = isFuture(sub.start_date)
   return (
@@ -55,6 +56,7 @@ export default async function ListingDonePage({ searchParams }: { searchParams: 
           <strong className="text-slate-900">{sub.title}</strong>{' '}
           {live ? 'is on TheShowFinder now, on your city page, the venue page and in search.' : sub.status === 'pending' ? 'will usually be live within a day. We’ll email you when it is.' : ''}
           {paid && (live ? ' Your boost is on: it’s featured from now until the night.' : ' Your boost starts as soon as the listing goes live.')}
+          {!paid && firstFree && (live ? ' As it’s your first event with us, it’s featured free until the night.' : ' As it’s your first event with us, it will be featured free until the night once it’s live.')}
         </p>
         {live && <Link href={`/events/${sub.events!.slug}`} className="mt-5 inline-flex rounded-xl bg-slate-950 px-5 py-3 text-sm font-extrabold text-white">See your listing →</Link>}
 
