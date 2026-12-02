@@ -1,5 +1,6 @@
 // Loads everything the health panel and the alert job look at. Admin client only.
 import { createAdminClient } from '@/lib/supabase/admin'
+import { fetchAllPages } from '@/lib/pagedFetch'
 import {
   collectIssues, evaluateJobs,
   type CityStalenessRow, type HealthIssue, type TmFreshness, type JobRunRow, type JobStatus, type NewsErrorRow,
@@ -22,7 +23,9 @@ export async function loadHealthSnapshot(now = new Date()): Promise<HealthSnapsh
   const since24h = new Date(now.getTime() - 24 * 3_600_000).toISOString()
 
   const [runsRes, firstRes, stalenessRes, newsRes, dbRes, freshRes] = await Promise.all([
-    db.from('job_runs').select('job, started_at, finished_at, status, error').gte('started_at', since7d).order('started_at', { ascending: false }).limit(3000),
+    // Every run of the last 7 days, page by page: one request returns at most 1,000 rows, and the frequent jobs
+    // (on-sale emails every 10 minutes) pushed weekly jobs out of a single page (2 Dec 2026).
+    fetchAllPages<JobRunRow>((from, to) => db.from('job_runs').select('job, started_at, finished_at, status, error').gte('started_at', since7d).order('started_at', { ascending: false }).range(from, to) as unknown as PromiseLike<{ data: JobRunRow[] | null; error: { message: string } | null }>).then(data => ({ data })),
     db.from('job_runs').select('started_at').order('started_at', { ascending: true }).limit(1),
     db.rpc('health_city_staleness'),
     db.from('sync_log').select('city, error, started_at').eq('status', 'error').gte('started_at', since24h).limit(500),

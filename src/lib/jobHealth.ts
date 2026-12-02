@@ -3,7 +3,7 @@
 // under `node --test`.
 
 /** The longest a job may go without a successful run before it counts as overdue. */
-export const JOB_EXPECTATIONS: Record<string, { label: string; maxHoursSinceSuccess: number }> = {
+export const JOB_EXPECTATIONS: Record<string, { label: string; maxHoursSinceSuccess: number; addedAt?: string }> = {
   'sync-ticketmaster-sweep':   { label: 'Ticketmaster national sweep',    maxHoursSinceSuccess: 16 },
   'sync-onsale':               { label: 'Ticketmaster on-sale / presale', maxHoursSinceSuccess: 16 },
   'expand-tours':              { label: 'Expand tours',                  maxHoursSinceSuccess: 30 },
@@ -32,10 +32,10 @@ export const JOB_EXPECTATIONS: Record<string, { label: string; maxHoursSinceSucc
   'festival-lineups':          { label: 'Festival line-ups',             maxHoursSinceSuccess: 30 },
   'listing-check':             { label: 'Listings check',                maxHoursSinceSuccess: 30 },
   'organiser-boosts':          { label: 'Organiser boosts',              maxHoursSinceSuccess: 30 },
-  'organiser-event-report':    { label: 'Organiser after-event emails',  maxHoursSinceSuccess: 30 },
-  'admin-digest':              { label: 'Morning to-do email',           maxHoursSinceSuccess: 30 },
-  'onsale-now':                { label: 'On sale now emails',            maxHoursSinceSuccess: 12 },
-  'weekend-email':             { label: 'This weekend emails',           maxHoursSinceSuccess: 192 },
+  'organiser-event-report':    { label: 'Organiser after-event emails',  maxHoursSinceSuccess: 30, addedAt: '2026-12-02T00:00:00Z' },
+  'admin-digest':              { label: 'Morning to-do email',           maxHoursSinceSuccess: 30, addedAt: '2026-12-02T00:00:00Z' },
+  'onsale-now':                { label: 'On sale now emails',            maxHoursSinceSuccess: 12, addedAt: '2026-12-02T00:00:00Z' },
+  'weekend-email':             { label: 'This weekend emails',           maxHoursSinceSuccess: 192, addedAt: '2026-12-02T00:00:00Z' },
   'ticket-accounts':           { label: 'Organiser Stripe accounts',     maxHoursSinceSuccess: 8 },
   'organiser-find':            { label: 'Organiser finder (weekdays)',   maxHoursSinceSuccess: 80 },
   'news-alerts':               { label: 'Just-announced alerts',         maxHoursSinceSuccess: 16 },
@@ -99,7 +99,9 @@ export function evaluateJobs(
     const hoursSinceSuccess = lastSuccessAt ? (now.getTime() - new Date(lastSuccessAt).getTime()) / 3_600_000 : null
     const failuresLast24h = list.filter(r => effectiveStatus(r, now) === 'error' && new Date(r.started_at).getTime() >= dayAgo).length
     const monitoredHours = monitoringSince ? (now.getTime() - monitoringSince.getTime()) / 3_600_000 : 0
-    const graceOver = monitoredHours > exp.maxHoursSinceSuccess
+    // A job added recently is only expected once it has had time to run (addedAt), not from the start of monitoring.
+    const addedHours = exp.addedAt ? (now.getTime() - Date.parse(exp.addedAt)) / 3_600_000 : Infinity
+    const graceOver = Math.min(monitoredHours, addedHours) > exp.maxHoursSinceSuccess
 
     let issue: JobIssue = null
     if (lastStatus === 'error') issue = 'failing'
