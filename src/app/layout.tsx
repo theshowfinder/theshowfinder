@@ -7,6 +7,7 @@ import Footer from '@/components/Footer'
 import Toast from '@/components/Toast'
 import OutboundLinkMarker from '@/components/OutboundLinkMarker'
 import { jsonLdScript, buildWebsiteSchema, buildOrganizationSchema } from '@/lib/jsonld'
+import AddToPhoneBanner from '@/components/AddToPhoneBanner'
 
 const geistSans = Geist({ variable: '--font-geist-sans', subsets: ['latin'] })
 const geistMono = Geist_Mono({ variable: '--font-geist-mono', subsets: ['latin'] })
@@ -64,6 +65,7 @@ export const metadata: Metadata = {
     apple: '/apple-touch-icon.png',
   },
   manifest: '/site.webmanifest',
+  appleWebApp: { capable: true, title: 'ShowFinder', statusBarStyle: 'black-translucent' },
   other: {
     'impact-site-verification': 'c168f3c5-519c-42fa-a56a-61a670276ba4',
     'msvalidate.01': '14418F11A2A43F82EF1996A78904440D',   // Bing Webmaster Tools
@@ -90,6 +92,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <Header />
         <OutboundLinkMarker />
         <main className="flex-1">{children}</main>
+        <AddToPhoneBanner />
         <Footer />
         <Toast />
 

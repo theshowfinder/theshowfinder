@@ -232,6 +232,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     { url: `${BASE}/insights`,            lastModified: new Date(), changeFrequency: 'weekly', priority: 0.6 },
     { url: `${BASE}/guides`,              changeFrequency: 'monthly', priority: 0.5 },
     { url: `${BASE}/list-your-event`,     changeFrequency: 'monthly', priority: 0.6 },
+    { url: `${BASE}/add-to-phone`,        changeFrequency: 'yearly', priority: 0.3 },
     { url: `${BASE}/sell-tickets`,        changeFrequency: 'monthly', priority: 0.7 },
     ...SELL_PAGES.map(p => ({ url: `${BASE}/sell-tickets/${p.slug}`, changeFrequency: 'monthly' as const, priority: 0.6 })),
     ...GUIDES.map(g => ({ url: `${BASE}/guides/${g.slug}`, lastModified: new Date(`${g.updated}T12:00:00Z`), changeFrequency: 'monthly' as const, priority: 0.6 })),

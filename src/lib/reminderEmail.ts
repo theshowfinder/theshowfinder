@@ -22,6 +22,26 @@ function where(item: DueReminder): string | null {
   return parts.length ? parts.join(', ') : null
 }
 
+export const ADD_TO_PHONE_URL = `${SITE}/add-to-phone?utm_source=email&utm_medium=email`
+
+function artistUrl(slug: string, campaign: string): string {
+  return `${SITE}/artists/${slug}?utm_source=reminder&utm_medium=email&utm_campaign=${campaign}`
+}
+
+/** "Presale: O2 Priority, Tue 2 Dec 10:00 (before general sale)" when the presale is still ahead of general sale. */
+export function presaleLine(i: DueReminder, now = Date.now()): string | null {
+  if (!i.presaleISO) return null
+  const p = Date.parse(i.presaleISO), g = Date.parse(i.onsaleISO)
+  if (Number.isNaN(p) || p <= now || (!Number.isNaN(g) && p >= g)) return null
+  return `Presale${i.presaleName ? ` (${i.presaleName})` : ''}: ${formatShareWhen(i.presaleISO) ?? 'soon'}, before general sale. Presales often need a code or sign-up with the artist, venue or ticket seller.`
+}
+
+/** "Plus 25 more Wankernomics dates go on sale at the same time" with a link to all of them. */
+export function otherDatesLine(i: DueReminder): string | null {
+  if (!i.otherDates || !i.artistSlug) return null
+  return `Plus ${i.otherDates} more ${i.artistName ?? 'tour'} date${i.otherDates === 1 ? '' : 's'} on sale at the same time: ${artistUrl(i.artistSlug, 'onsale_reminder')}`
+}
+
 function buyLine(i: DueReminder): string[] {
   const buy = emailTicketLink(i.ticketsUrl, 'email-reminder')
   return buy ? [`Buy tickets (${buy.seller}): ${buy.href}`] : []
@@ -49,11 +69,15 @@ export function buildReminderEmail(items: DueReminder[]): { subject: string; htm
       i.title,
       `On sale: ${formatShareWhen(i.onsaleISO) ?? 'soon'}`,
       ...(where(i) ? [where(i) as string] : []),
+      ...(presaleLine(i) ? [presaleLine(i) as string] : []),
+      ...(otherDatesLine(i) ? [otherDatesLine(i) as string] : []),
       ...buyLine(i),
       `Where to buy: ${reminderEventUrl(i.slug)}`,
       '',
     ]),
-    'You are getting this one-off email because you asked us to remind you. We will not email you again about it.',
+    'We will email you again the moment tickets go on sale, with the link to buy.',
+    `Get TheShowFinder on your phone's home screen: ${ADD_TO_PHONE_URL}`,
+    'You are getting this because you asked us to remind you about these shows.',
     'TheShowFinder, theshowfinder.com',
   ]
 
@@ -62,6 +86,8 @@ export function buildReminderEmail(items: DueReminder[]): { subject: string; htm
       <div style="font-size:18px;font-weight:800;color:#1A1A2E">${esc(i.title)}</div>
       <div style="font-size:15px;color:#E8003D;font-weight:700;margin-top:4px">On sale ${esc(formatShareWhen(i.onsaleISO) ?? 'soon')}</div>
       ${where(i) ? `<div style="font-size:14px;color:#64748b;margin-top:2px">${esc(where(i) as string)}</div>` : ''}
+      ${presaleLine(i) ? `<div style="font-size:14px;color:#1A1A2E;margin-top:8px;background:#FFF7E6;border-radius:8px;padding:8px 10px"><b>Presale:</b> ${esc((presaleLine(i) as string).replace(/^Presale[^:]*: /, ''))}</div>` : ''}
+      ${i.otherDates && i.artistSlug ? `<div style="font-size:14px;margin-top:8px"><a href="${artistUrl(i.artistSlug, 'onsale_reminder')}" style="color:#E8003D;font-weight:700">+ ${i.otherDates} more ${esc(i.artistName ?? 'tour')} date${i.otherDates === 1 ? '' : 's'} on sale at the same time</a></div>` : ''}
       ${reminderButtons(i)}
     </td></tr>`).join('')
 
@@ -72,7 +98,9 @@ export function buildReminderEmail(items: DueReminder[]): { subject: string; htm
       <tr><td style="padding:24px">
         <p style="margin:0 0 4px;font-size:16px;color:#1A1A2E">${items.length === 1 ? 'Tickets go on sale soon for a show you asked about:' : 'Tickets go on sale soon for shows you asked about:'}</p>
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0">${rows}</table>
-        <p style="margin:20px 0 0;font-size:12px;color:#94a3b8;line-height:1.5">You are getting this one-off email because you asked us to remind you. We will not email you again about it.</p>
+        <p style="margin:18px 0 0;font-size:14px;color:#1A1A2E">We&rsquo;ll email you again <b>the moment tickets go on sale</b>, with the link to buy.</p>
+        <p style="margin:12px 0 0;font-size:13px"><a href="${ADD_TO_PHONE_URL}" style="color:#475569">📱 Add TheShowFinder to your phone&rsquo;s home screen</a></p>
+        <p style="margin:16px 0 0;font-size:12px;color:#94a3b8;line-height:1.5">You are getting this because you asked us to remind you about these shows.</p>
       </td></tr>
     </table>
   </td></tr></table></body></html>`

@@ -71,6 +71,21 @@ export async function requestOnSaleReminders(
       )
     if (upsertError) throw upsertError
 
+    // Also tell them about new dates from the headline act (Chris, 2 Dec 2026), as the form says. Quietly: no extra
+    // confirmation email, an existing follow is left alone, and a failure never affects the reminder.
+    try {
+      const { data: heads } = await db.from('event_artists').select('artist_id').in('event_id', eligible.map(e => e.id)).eq('is_headliner', true)
+      const artistIds = [...new Set(((heads ?? []) as Array<{ artist_id: string }>).map(h => h.artist_id))].slice(0, 5)
+      if (artistIds.length) {
+        const { data: have } = await db.from('follows').select('target_id').eq('email', address).eq('kind', 'artist').in('target_id', artistIds)
+        const known = new Set(((have ?? []) as Array<{ target_id: string }>).map(h => h.target_id))
+        const fresh = artistIds.filter(id => !known.has(id))
+        if (fresh.length) await db.from('follows').insert(fresh.map(id => ({ email: address, kind: 'artist', target_id: id, source: 'reminder', last_notified_at: new Date().toISOString() })))
+      }
+    } catch (err) {
+      console.error('[reminders] artist follow failed', err)
+    }
+
     if (opts?.alsoNewsletter) {
       // Only when they ticked the box. Never blocks or fails the reminder.
       try {

@@ -47,7 +47,7 @@ export default function ReminderForm({ slugs, source, heading, blurb, buttonLabe
         <div>
           <p className="font-extrabold text-slate-900">You&rsquo;re all set</p>
           <p className="text-sm text-slate-600 mt-1">
-            We&rsquo;ll email you before {doneCount === 1 ? 'tickets go' : 'these shows go'} on sale, and you&rsquo;ll get our weekly email with presale alerts and gig tips. Unsubscribe any time.
+            We&rsquo;ll email you before {doneCount === 1 ? 'tickets go' : 'these shows go'} on sale (and for any presale), again the moment they go on sale, and when new dates are announced. You&rsquo;ll also get our weekly email with presale alerts and gig tips. Unsubscribe any time.
           </p>
         </div>
       ) : (
@@ -77,7 +77,7 @@ export default function ReminderForm({ slugs, source, heading, blurb, buttonLabe
           </div>
           {error && <p role="alert" className="text-sm text-red-600 mt-2">{error}</p>}
           <p className="text-xs text-slate-400 mt-3">
-            Signing up gets you an email before this goes on sale, plus our weekly email of presale alerts and gig tips. No spam, unsubscribe any time. See our <Link href="/privacy-policy" className="underline">privacy policy</Link>.
+            Signing up gets you an email before this goes on sale, another the moment it does, news of new dates from this act, plus our weekly email of presale alerts and gig tips. No spam, unsubscribe any time. See our <Link href="/privacy-policy" className="underline">privacy policy</Link>.
           </p>
         </form>
       )}

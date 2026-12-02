@@ -32,6 +32,13 @@ export interface DueReminder {
   city: string | null
   /** The seller's page, for a straight-to-tickets button. */
   ticketsUrl?: string | null
+  /** A presale before general sale, when we know one (Chris, 2 Dec 2026: tell people how to get presale tickets). */
+  presaleISO?: string | null
+  presaleName?: string | null
+  /** The headline act, and how many of their other dates go on sale at the same time. */
+  artistName?: string | null
+  artistSlug?: string | null
+  otherDates?: number
 }
 
 export interface ReminderBatch {

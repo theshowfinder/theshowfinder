@@ -5,6 +5,7 @@ import { dueWindow, groupRemindersByEmail, type DueReminder } from '@/lib/remind
 import { buildReminderEmail } from '@/lib/reminderEmail'
 import { withJobRun } from '@/lib/jobRuns'
 import { reissuedEventIds } from '@/lib/onsaleReissued'
+import { enrichWithTour } from '@/lib/reminderEnrich'
 
 export const maxDuration = 60
 export const dynamic = 'force-dynamic'
@@ -21,6 +22,8 @@ interface DueRow {
     onsale_date: string
     status: string
     tickets_url: string | null
+    presale_start: string | null
+    presale_name: string | null
     venue: { name: string | null; city: string | null } | null
   }
 }
@@ -37,7 +40,7 @@ async function handleGet(request: Request) {
   const db = createAdminClient()
   const { data, error } = await db
     .from('event_reminders')
-    .select('id, email, events!inner(id, slug, title, onsale_date, status, tickets_url, venue:venues(name, city))')
+    .select('id, email, events!inner(id, slug, title, onsale_date, status, tickets_url, presale_start, presale_name, venue:venues(name, city))')
     .is('sent_at', null)
     .gte('events.onsale_date', fromISO)
     .lt('events.onsale_date', toISO)
@@ -52,6 +55,7 @@ async function handleGet(request: Request) {
   // Skip shows whose Ticketmaster on-sale date is a re-release or wrong: it is not a first sale, so "tickets go on sale soon" would be false.
   const dueRows = (data ?? []) as unknown as DueRow[]
   const reissued = await reissuedEventIds(db, dueRows.map(r => r.events.id))
+  const tour = await enrichWithTour(db, dueRows.map(r => ({ id: r.events.id, onsale_date: r.events.onsale_date })))
   const rows: DueReminder[] = dueRows.filter(r => !reissued.has(r.events.id)).map(r => ({
     id: r.id,
     email: r.email,
@@ -61,6 +65,11 @@ async function handleGet(request: Request) {
     venueName: r.events.venue?.name ?? null,
     city: r.events.venue?.city ?? null,
     ticketsUrl: r.events.tickets_url ?? null,
+    presaleISO: r.events.presale_start ?? null,
+    presaleName: r.events.presale_name ?? null,
+    artistName: tour.get(r.events.id)?.artistName ?? null,
+    artistSlug: tour.get(r.events.id)?.artistSlug ?? null,
+    otherDates: tour.get(r.events.id)?.otherDates ?? 0,
   }))
 
   const batches = groupRemindersByEmail(rows).slice(0, MAX_EMAILS_PER_RUN)
