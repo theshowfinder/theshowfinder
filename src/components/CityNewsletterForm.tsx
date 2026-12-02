@@ -39,11 +39,11 @@ export default function CityNewsletterForm({ cityName }: { cityName: string }) {
           Never miss a {cityName} show
         </h2>
         <p className="text-white/70 text-sm leading-relaxed max-w-md">
-          Get the best new concerts, presales and ticket-sale alerts in {cityName}, before you miss out.
+          Every Thursday: what&rsquo;s on in {cityName} this weekend with tickets still available. Plus new concerts, presales and on-sale alerts, before you miss out.
         </p>
         <div className="flex flex-wrap justify-center sm:justify-start gap-2 mt-4 text-xs font-semibold text-white/75">
-          <span className="rounded-full bg-white/10 px-3 py-1">Early alerts</span>
-          <span className="rounded-full bg-white/10 px-3 py-1">Local picks</span>
+          <span className="rounded-full bg-white/10 px-3 py-1">This weekend, every Thursday</span>
+          <span className="rounded-full bg-white/10 px-3 py-1">On-sale alerts</span>
           <span className="rounded-full bg-white/10 px-3 py-1">No spam</span>
         </div>
       </div>

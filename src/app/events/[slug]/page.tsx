@@ -38,6 +38,7 @@ import ShareButton from '@/components/ShareButton'
 import { ArtistsInCity, SimilarArtists } from '@/components/RelatedArtists'
 import SaveButton from '@/components/SaveButton'
 import EventReminder from '@/components/EventReminder'
+import FollowButton from '@/components/FollowButton'
 import ArtistAlertCard from '@/components/ArtistAlertCard'
 import { artistAlertCopy } from '@/lib/artistAlertCopy'
 import { canRemind } from '@/lib/reminders'
@@ -767,6 +768,14 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
             {priceLabel && <span className="flex items-center gap-2">💷 <span className="font-bold text-white">{priceLabel}</span>{priceSourceLabel && <span className="text-white/60 text-xs">{priceSourceLabel} price{event.tickets_url && priceSourceLabel !== 'Ticketmaster' ? ' guide' : ''}</span>}</span>}
           </div>
 
+          {/* Alerts right under the title (Chris, 2 Dec 2026: most sign-ups come from "Remind me" and "Follow"):
+              not on sale yet, jump to the reminder form; otherwise one tap to follow the act. */}
+          {remindable ? (
+            <a href="#remind" className="inline-flex items-center gap-2 mb-6 rounded-full bg-white/10 ring-1 ring-white/30 px-4 py-2 text-sm font-bold text-white hover:bg-white/20">🔔 Remind me when tickets go on sale{onSaleWhen ? ` (${onSaleWhen})` : ''}</a>
+          ) : alertArtist && !isCancelledOrPostponed ? (
+            <div className="mb-6"><FollowButton kind="artist" slug={alertArtist.slug} name={alertArtist.name} source="event-hero" variant="dark" label={`Get ${alertArtist.name} alerts`} /></div>
+          ) : null}
+
           {/* Primary CTA — ONE element: a button in the hero on desktop, and the same
               element pinned to the bottom of the screen on phones (so the page carries a
               single "Get Tickets" link, not a desktop copy plus a mobile copy). */}
@@ -1134,11 +1143,13 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
             )}
 
             {remindable && (
+              <div id="remind" className="scroll-mt-28">
               <EventReminder
                 slug={event.slug}
                 heading="Not on sale yet? Get an email before it is"
-                blurb={`Tickets go on sale ${onSaleWhen ?? 'soon'}. Popular shows can sell out in minutes, so we'll tell you up to a day before.`}
+                blurb={`Tickets go on sale ${onSaleWhen ?? 'soon'}. Popular shows can sell out in minutes: we'll email you the day before and again the moment they go on sale.`}
               />
+              </div>
             )}
 
             {/* Buy Direct — our own listing, shown above the standard provider sections */}

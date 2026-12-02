@@ -13,6 +13,7 @@ import { ONSALE_FEED_PATH } from '@/lib/calendarFeeds'
 import SocialLandingBanner from '@/components/SocialLandingBanner'
 import { saleBadgeText, onSaleThisWeekWindow, groupDateCount, type OnSaleGroup } from '@/lib/on-sale'
 import { fetchOnSaleThisWeek, attachTourDateCounts } from '@/lib/eventPools'
+import FollowButton from '@/components/FollowButton'
 
 const OSW_OG_IMAGE = 'https://www.theshowfinder.com/og-image.png'
 
@@ -126,9 +127,10 @@ function OnSaleCard({ group }: { group: OnSaleGroup }) {
   const isPresale   = group.saleType === 'presale'
 
   return (
+    <div className="rounded-2xl overflow-hidden bg-white border border-slate-200 shadow-sm hover:shadow-lg transition-all duration-200 hover:-translate-y-0.5">
     <Link
       href={`/on-sale-this-week/${group.slug}`}
-      className="group block rounded-2xl overflow-hidden bg-white border border-slate-200 shadow-sm hover:shadow-lg transition-all duration-200 hover:-translate-y-0.5"
+      className="group block"
     >
       {/* Image */}
       <div className="relative h-48 overflow-hidden bg-slate-900">
@@ -169,5 +171,13 @@ function OnSaleCard({ group }: { group: OnSaleGroup }) {
         </div>
       </div>
     </Link>
+    {/* One-tap alerts for this act: the on-sale email at release, plus new dates (Chris, 2 Dec 2026: most sign-ups
+        come from following an act). */}
+    {group.dbArtist?.slug && (
+      <div className="px-4 pb-4 -mt-1">
+        <FollowButton kind="artist" slug={group.dbArtist.slug} name={group.artistName} source="onsale-list" variant="light" label="Email me when it's on sale" />
+      </div>
+    )}
+    </div>
   )
 }

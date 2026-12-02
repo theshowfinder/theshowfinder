@@ -19,6 +19,8 @@ interface FollowButtonProps {
   /** Where it sits, stored with the follow: artist, venue, event ... */
   source: string
   variant?: 'dark' | 'light'
+  /** Button text when not yet following (default "Follow"), e.g. "Get alerts" in prominent spots. */
+  label?: string
 }
 
 function Bell({ filled }: { filled: boolean }) {
@@ -30,7 +32,7 @@ function Bell({ filled }: { filled: boolean }) {
   )
 }
 
-export default function FollowButton({ kind, slug, name, source, variant = 'dark' }: FollowButtonProps) {
+export default function FollowButton({ kind, slug, name, source, variant = 'dark', label = 'Follow' }: FollowButtonProps) {
   const keys = useFollowedKeys()
   const savedEmail = useRememberedEmail()
   const key = followKey(kind, slug)
@@ -99,12 +101,12 @@ export default function FollowButton({ kind, slug, name, source, variant = 'dark
         className={`${base} ${look}`}
       >
         <Bell filled={following} />
-        {loading ? 'Following…' : following ? 'Following' : 'Follow'}
+        {loading ? 'Following…' : following ? 'Following' : label}
       </button>
 
       {justFollowed && following && (
         <p role="status" className={`mt-2 text-sm max-w-xs ${variant === 'dark' ? 'text-white/80' : 'text-slate-600'}`}>
-          {kind === 'artist' ? `We'll email you when new ${name} dates are announced.` : `We'll email you when new shows are added at ${name}.`}
+          {kind === 'artist' ? `We'll email you when new ${name} dates are announced and the moment tickets go on sale.` : `We'll email you when new shows are added at ${name} and when they go on sale.`}
         </p>
       )}
 
@@ -114,7 +116,7 @@ export default function FollowButton({ kind, slug, name, source, variant = 'dark
         <form onSubmit={onSubmit} className="mt-3 w-full max-w-sm rounded-2xl bg-white text-slate-900 p-4 shadow-lg border border-slate-200">
           <p className="font-extrabold">{kind === 'artist' ? `Follow ${name}` : `Follow ${name}`}</p>
           <p className="text-sm text-slate-600 mt-0.5">
-            {kind === 'artist' ? 'We’ll email you when new dates are announced.' : 'We’ll email you when new shows are added here.'}
+            {kind === 'artist' ? 'We’ll email you when new dates are announced and the moment tickets go on sale, so you never miss out.' : 'We’ll email you when new shows are added here and the moment they go on sale.'}
           </p>
           <div className="mt-3 flex gap-2">
             <input
