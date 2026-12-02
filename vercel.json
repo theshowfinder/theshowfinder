@@ -156,6 +156,10 @@
       "schedule": "*/10 6-22 * * *"
     },
     {
+      "path": "/api/cron/weekend-email",
+      "schedule": "5 16 * * 4"
+    },
+    {
       "path": "/api/cron/organiser-boosts",
       "schedule": "40 5 * * *"
     },

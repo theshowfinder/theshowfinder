@@ -23,6 +23,8 @@ export interface NowItem {
   artistName?: string | null
   artistSlug?: string | null
   otherDates?: number
+  /** Shows covered for an act/venue follower (recorded so each is sent once). */
+  followEventIds?: string[]
 }
 
 const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')

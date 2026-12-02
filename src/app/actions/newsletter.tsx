@@ -177,7 +177,32 @@ export async function subscribeNewsletter(email: string, city?: string, meta?: S
 
   const emailDelivered = await sendWelcomeEmail(trimmed)
   await sendSubscriberNotification({ email: trimmed, city: cityTag, source, interest })
+  await followInterest(trimmed, interest)
   return { emailDelivered }
+}
+
+/**
+ * Signed up from an act's page (interest = the act's name, or one of their shows): also follow that act, so they get
+ * new dates and "on sale now" for it (Chris, 2 Dec 2026). Exact name matches only; never blocks or fails the signup.
+ */
+async function followInterest(email: string, interest: string | null | undefined): Promise<void> {
+  if (!interest) return
+  try {
+    const db = createAdminClient()
+    const name = interest.trim()
+    const { data: byName } = await db.from('artists').select('id').ilike('name', name.replace(/[%_\\]/g, '\\$&')).limit(1)
+    let artistId = (byName?.[0] as { id: string } | undefined)?.id
+    if (!artistId) {
+      const { data: ev } = await db.from('events').select('event_artists(artist_id, is_headliner)').ilike('title', name.replace(/[%_\\]/g, '\\$&')).limit(1)
+      artistId = ((ev?.[0] as { event_artists?: Array<{ artist_id: string; is_headliner: boolean }> } | undefined)?.event_artists ?? []).find(a => a.is_headliner)?.artist_id
+    }
+    if (!artistId) return
+    const { data: have } = await db.from('follows').select('id').eq('email', email).eq('kind', 'artist').eq('target_id', artistId).limit(1)
+    if (have?.length) return
+    await db.from('follows').insert({ email, kind: 'artist', target_id: artistId, source: 'signup_interest', last_notified_at: new Date().toISOString() })
+  } catch (err) {
+    console.error('[newsletter] interest follow failed', err)
+  }
 }
 
 // ── Unsubscribe (Phase 5A) ────────────────────────────────────────────────
