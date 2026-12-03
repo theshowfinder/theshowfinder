@@ -29,7 +29,7 @@ import { jsonLdScript, buildEventSchema, buildBreadcrumbSchema, earliestOnSale }
 import { ticketPurchaseDisabledStatus, LIVE_EVENT_STATUSES, fetchCityEventsAhead } from '@/lib/eventPools'
 import { isBareProviderHomepage } from '@/lib/intelligence'
 import { getEventSeoAlias } from '@/lib/seoAliases'
-import { eventImageUrl, artistPhotoUrl } from '@/lib/eventImages'
+import { eventImageUrl, artistPhotoUrl, isGenericEventImage } from '@/lib/eventImages'
 import { cityPagePath } from '@/lib/cities'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { pickSeeTicketsPrice, type CatalogueRowPrice } from '@/lib/seeTicketsPrice'
@@ -772,6 +772,13 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
             {event.venue && <span className="flex items-center gap-2">📍 <span>{venueLabel(event.venue.name, venueTownFor(event.venue, event.source))}</span></span>}
             {priceLabel && <span className="flex items-center gap-2">💷 <span className="font-bold text-white">{priceLabel}</span>{priceSourceLabel && <span className="text-white/60 text-xs">{priceSourceLabel} price{event.tickets_url && priceSourceLabel !== 'Ticketmaster' ? ' guide' : ''}</span>}</span>}
           </div>
+
+          {/* An organiser's own poster, shown properly (Chris, 3 Dec 2026: Ulster Orchestra's artwork was invisible as the
+              faint hero background). Their artwork carries the show's look and details, so it is worth the space. */}
+          {isOrganiserListing && !isGenericEventImage(event.image_url) && !event.image_url?.startsWith('/event-fallbacks/') && (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={imageUrl} alt={event.title} className="mb-8 w-full max-w-xl max-h-[420px] object-contain object-left rounded-2xl" />
+          )}
 
           {/* Alerts right under the title (Chris, 2 Dec 2026: most sign-ups come from "Remind me" and "Follow"):
               not on sale yet, jump to the reminder form; otherwise one tap to follow the act. */}
