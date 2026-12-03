@@ -793,6 +793,7 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
               single "Get Tickets" link, not a desktop copy plus a mobile copy). */}
           {!isSoldOut ? (
             <div
+              data-sticky-cta
               className="fixed bottom-0 inset-x-0 z-50 bg-white border-t-2 px-4 py-3 flex items-center gap-3 shadow-2xl md:static md:inset-auto md:z-auto md:bg-transparent md:border-0 md:p-0 md:shadow-none md:block"
               style={{ borderColor: '#E8003D' }}
             >
