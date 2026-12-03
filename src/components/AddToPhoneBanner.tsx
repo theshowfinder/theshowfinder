@@ -17,6 +17,8 @@ function shouldShow(): boolean {
     const standalone = window.matchMedia('(display-mode: standalone)').matches || (navigator as Navigator & { standalone?: boolean }).standalone
     const phone = window.matchMedia('(max-width: 767px) and (pointer: coarse)').matches
     if (standalone || !phone || location.pathname.startsWith('/admin') || location.pathname.startsWith('/add-to-phone') || location.pathname.startsWith('/embed')) return false
+    // ?a2hs=1 brings it back on this phone (to try it again after "not now"; Chris, 3 Dec 2026).
+    if (new URLSearchParams(location.search).get('a2hs') === '1') { localStorage.removeItem(KEY); return true }
     const st = JSON.parse(localStorage.getItem(KEY) ?? '{}') as { visits?: number; hideUntil?: number; lastDay?: string }
     const day = new Date().toISOString().slice(0, 10)
     const visits = (st.visits ?? 0) + (st.lastDay === day ? 0 : 1)
