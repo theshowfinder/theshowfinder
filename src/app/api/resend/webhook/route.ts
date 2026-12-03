@@ -59,7 +59,9 @@ export async function POST(request: Request) {
     return NextResponse.json({ received: true })
   }
   await db.from('outreach_prospects').update({ status: 'bounced', last_error: 'Email bounced (address does not exist)', updated_at: now }).eq('id', p.id)
-  const { count } = await db.from('outreach_prospects').select('id', { count: 'exact', head: true }).eq('status', 'bounced').gte('updated_at', new Date(Date.now() - 86_400_000).toISOString())
+  // Only real Resend bounces count towards the brake. Addresses the pre-send check rejected are also marked
+  // 'bounced' but were never sent; counting them paused all Resend outreach on 2 Dec for nothing.
+  const { count } = await db.from('outreach_prospects').select('id', { count: 'exact', head: true }).eq('status', 'bounced').eq('sent_via', 'resend').gte('updated_at', new Date(Date.now() - 86_400_000).toISOString())
   if ((count ?? 0) >= 3) {
     await db.from('outreach_settings').update({ resend_paused_until: new Date(Date.now() + 20 * 3_600_000).toISOString(), pause_reason: `${count} bounced outreach emails in 24 hours`, updated_at: now }).eq('id', 1)
     await alert('Outreach paused for today: bounces', `${count} outreach emails bounced in the last 24 hours (latest: ${p.business_name}, ${p.email}). Resend outreach is paused until tomorrow and restarts on its own.`)
@@ -83,8 +85,8 @@ async function linkOutreachEvent(db: Loose, event: { type?: string; data?: { bou
   await db.from('link_prospects').update({ status: 'bounced', last_error: 'Email bounced (address does not exist)', updated_at: now }).eq('id', l.id)
   const since = new Date(Date.now() - 86_400_000).toISOString()
   const [{ count: a }, { count: b }] = await Promise.all([
-    db.from('outreach_prospects').select('id', { count: 'exact', head: true }).eq('status', 'bounced').gte('updated_at', since),
-    db.from('link_prospects').select('id', { count: 'exact', head: true }).eq('status', 'bounced').gte('updated_at', since),
+    db.from('outreach_prospects').select('id', { count: 'exact', head: true }).eq('status', 'bounced').eq('sent_via', 'resend').gte('updated_at', since),
+    db.from('link_prospects').select('id', { count: 'exact', head: true }).eq('status', 'bounced').eq('sent_via', 'resend').gte('updated_at', since),
   ])
   const total = (a ?? 0) + (b ?? 0)
   if (total >= 4) {
