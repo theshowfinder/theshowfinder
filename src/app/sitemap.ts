@@ -1,4 +1,5 @@
 import { GUIDES } from '@/lib/guides'
+import { organiserSlugsWithEvents } from '@/lib/organiserGroup'
 import { CITY_TYPES, MIN_INDEXABLE, cityTypeUrl } from '@/lib/cityTypeSeo'
 import { SEASONS, seasonWindow, matchesSeason } from '@/lib/citySeasonSeo'
 import { upcomingMonths, monthWindow } from '@/lib/cityMonthSeo'
@@ -178,23 +179,10 @@ async function fetchArtistUpcomingCounts(supabase: DbClient, nowISO: string): Pr
   }
 }
 
-// Promoter pages (/promoters/[slug]) for organisers with at least one upcoming live listing. Empty ones stay out.
-async function fetchPromotersWithEvents(supabase: DbClient, nowISO: string): Promise<{ slug: string }[]> {
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const { data, error } = await (supabase as any)
-      .from('events')
-      .select('organisers!inner(slug)')
-      .eq('source', 'organiser')
-      .gte('start_date', nowISO)
-      .in('status', LIVE_EVENT_STATUSES)
-      .limit(1000) as { data: { organisers: { slug: string } | null }[] | null; error: { message: string } | null }
-    if (error) throw new Error(error.message)
-    return [...new Set((data ?? []).map(r => r.organisers?.slug).filter((x): x is string => !!x))].map(slug => ({ slug }))
-  } catch (err) {
-    console.error('[sitemap] promoter lookup failed', err)
-    return []
-  }
+// Organiser pages (/promoters/[slug]) for every organiser with an upcoming live listing, one per organiser
+// (accounts sharing a website are one page). Empty ones stay out.
+async function fetchPromotersWithEvents(): Promise<{ slug: string }[]> {
+  return (await organiserSlugsWithEvents()).map(slug => ({ slug }))
 }
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
@@ -208,7 +196,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     fetchAllArtists(supabase),
     fetchWestEndShows(supabase),
     fetchArtistUpcomingCounts(supabase, now),
-    fetchPromotersWithEvents(supabase, now),
+    fetchPromotersWithEvents(),
     fetchNewsStories(supabase),
   ])
 

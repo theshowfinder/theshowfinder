@@ -65,6 +65,7 @@ import { isListingAddon } from '@/lib/listingAddons'
 import { parseDoorsTime } from '@/lib/doorsTime'
 import ClaimTickets from '@/components/tickets/ClaimTickets'
 import OrganiserEventStats from '@/components/OrganiserEventStats'
+import { loadOrganiserGroup, loadOrganiserEvents } from '@/lib/organiserGroup'
 import { buildSiblingOffers, type SiblingEvent, type SiblingOffer } from '@/lib/eventOffers'
 
 // ── Types ──────────────────────────────────────────────────────────────────
@@ -580,10 +581,12 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
   const isOrganiserListing = event.source === 'organiser'
   const isLocalListing = isOrganiserListing || event.category === 'local' || /_council$/.test(event.source ?? '')
   // Who listed it: named as the schema.org organizer and linked to their promoter page (crawl path for /promoters/*).
-  const promoter = isOrganiserListing
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    ? ((await (createPublicClient() as any).from('events').select('organisers(name, slug, website)').eq('id', event.id).maybeSingle())?.data?.organisers ?? null) as { name: string; slug: string; website: string | null } | null
-    : null
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const organiserId = isOrganiserListing ? ((await (createPublicClient() as any).from('events').select('organiser_id').eq('id', event.id).maybeSingle())?.data?.organiser_id ?? null) as string | null : null
+  const organiserGroup = organiserId ? await loadOrganiserGroup({ id: organiserId }) : null
+  const promoter = organiserGroup ? { name: organiserGroup.name, slug: organiserGroup.primary.slug, website: organiserGroup.primary.website } : null
+  // "More from {organiser}": their other upcoming events anywhere (all venues, all towns, every account they list from).
+  const organiserEvents = organiserGroup ? await loadOrganiserEvents(organiserGroup, { excludeId: event.id, limit: 9 }) : []
   // Tickets through TheShowFinder (free for now): the box on the page claims them; what's left is fetched live.
   const ourTicketTypes = isOrganiserListing
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -616,6 +619,8 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
     event.details?.ticketLimit ? { label: 'Ticket limit', value: event.details.ticketLimit } : null,
   ].filter((f): f is { label: string; value: string } => !!f)
   const { venueEvents, artistEvents } = await getRelatedEvents(event, headliners[0]?.artist?.id ?? null)
+  // Shown once: an organiser's event already listed under "More from {organiser}" is not repeated under the venue.
+  const venueEventsShown = venueEvents.filter(v => !organiserEvents.some(o => o.id === v.id))
   // Featured local partners within walking distance of this venue, nearest first (paid placement; only live listings are readable).
   let placements: Placement[] = []
   let cityVenues: MainVenue[] = []
@@ -646,7 +651,7 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
         city: venue.city,
         days: 14,
         limit: 6,
-        excludeIds: [event.id, ...venueEvents.map(e => e.id), ...artistEvents.map(e => e.id)],
+        excludeIds: [event.id, ...venueEvents.map(e => e.id), ...artistEvents.map(e => e.id), ...organiserEvents.map(e => e.id)],
         excludeTitle: event.title,
       }).catch(() => [])
     : []
@@ -1073,13 +1078,42 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
               </div>
             )}
 
-            {venue && venueEvents.length > 0 && (
+            {promoter && organiserEvents.length > 0 && (
+              <div>
+                <div className="flex items-baseline justify-between gap-4 mb-4">
+                  <h2 className="text-xl font-extrabold text-slate-900">
+                    More from <Link href={`/promoters/${promoter.slug}`} className="hover:underline">{promoter.name}</Link>
+                  </h2>
+                  {organiserEvents.length > 8 && (
+                    <Link href={`/promoters/${promoter.slug}`} className="text-sm font-semibold underline text-slate-600 whitespace-nowrap">See all {organiserGroup?.upcoming ?? ''} events →</Link>
+                  )}
+                </div>
+                <ul className="divide-y divide-slate-100 bg-white border border-slate-200 rounded-xl">
+                  {organiserEvents.slice(0, 8).map(e => (
+                    <li key={e.id}>
+                      <Link href={`/events/${e.slug}`} className="flex items-center justify-between gap-4 px-4 py-3 hover:bg-slate-50">
+                        <span className="min-w-0">
+                          <span className="block font-semibold text-slate-800 text-sm truncate">{e.title}</span>
+                          {e.venue?.name && <span className="block text-xs text-slate-500 truncate">{e.venue.name}{e.venue.city ? `, ${e.venue.city}` : ''}</span>}
+                        </span>
+                        <span className="text-sm text-slate-500 whitespace-nowrap">{shortWhen(e.start_date)}</span>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+                {organiserEvents.length <= 8 && (
+                  <p className="mt-3 text-sm font-semibold"><Link href={`/promoters/${promoter.slug}`} style={{ color: '#E8003D' }}>All {promoter.name} events →</Link></p>
+                )}
+              </div>
+            )}
+
+            {venue && venueEventsShown.length > 0 && (
               <div>
                 <h2 className="text-xl font-extrabold text-slate-900 mb-4">
                   More at {venue.slug ? <Link href={`/venues/${venue.slug}`} className="hover:underline">{venue.name}</Link> : venue.name}
                 </h2>
                 <ul className="divide-y divide-slate-100 bg-white border border-slate-200 rounded-xl">
-                  {venueEvents.map(e => (
+                  {venueEventsShown.map(e => (
                     <li key={e.id}>
                       <Link href={`/events/${e.slug}`} className="flex items-center justify-between gap-4 px-4 py-3 hover:bg-slate-50">
                         <span className="font-semibold text-slate-800 text-sm">{e.title}</span>
@@ -1309,7 +1343,7 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
               <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
                 <h3 className="text-xs font-extrabold uppercase tracking-widest text-slate-400 mb-1">{isOrganiserListing ? 'Tickets' : <>Event details &amp; booking</>}</h3>
                 <p className="text-xs text-slate-400 mb-4">{isOrganiserListing ? `Sold by the organiser on ${localListingHost}.` : `Listed by ${localListingHost}. Times, prices and how to book are on their page.`}</p>
-                {promoter && <p className="text-xs text-slate-500 -mt-3 mb-4">Listed by <a href={`/promoters/${promoter.slug}`} className="font-bold underline">{promoter.name}</a>. See all their events.</p>}
+                {promoter && <p className="text-xs text-slate-500 -mt-3 mb-4">Listed by <a href={`/promoters/${promoter.slug}`} className="font-bold underline">{promoter.name}</a>{organiserEvents.length > 0 ? <> · <a href={`/promoters/${promoter.slug}`} className="underline">More events from {promoter.name}</a></> : null}</p>}
                 <TrackedTicketLink
                   href={monetisedOwnLink(localListingUrl, `evt-${event.slug}`) ?? localListingUrl}
                   provider={`Local listing (${localListingHost})`}

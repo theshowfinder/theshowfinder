@@ -1,57 +1,63 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
-import { createPublicClient } from '@/lib/supabase/public'
-import { LIVE_EVENT_STATUSES } from '@/lib/eventPools'
-import { dropDuplicateEvents } from '@/lib/listedEvents'
+import { loadOrganiserGroup, loadOrganiserEvents } from '@/lib/organiserGroup'
+import { jsonLdScript } from '@/lib/jsonld'
 
 export const revalidate = 3600
 
-type Promoter = { id: string; name: string; slug: string; website: string | null; bio: string | null; logo_url: string | null; instagram: string | null; facebook: string | null }
-type Ev = { id: string; slug: string; title: string; start_date: string; image_url: string | null; venue: { name: string | null; city: string | null } | null }
-
-// Promoter plan perk: a page of their own with every upcoming event they list. Only for active plans (RLS).
-async function getPromoter(slug: string): Promise<Promoter | null> {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { data } = await (createPublicClient() as any).from('organisers').select('id, name, slug, website, bio, logo_url, instagram, facebook').eq('slug', slug).maybeSingle()
-  return (data as Promoter | null) ?? null
-}
-
+// Every organiser who lists events with us gets this page (Chris, 3 Dec 2026), not only Promoter plan accounts.
+// Accounts sharing a website (one organiser listing from two inboxes) show as one page; canonical is the main one.
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
-  const p = await getPromoter((await params).slug)
-  if (!p) return { title: 'Promoter not found' }
-  // A promoter with nothing coming up is a thin page: still reachable, kept out of search until they list again.
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { count } = await (createPublicClient() as any).from('events').select('id', { count: 'exact', head: true })
-    .eq('organiser_id', p.id).gte('start_date', new Date().toISOString()).in('status', LIVE_EVENT_STATUSES)
+  const g = await loadOrganiserGroup({ slug: (await params).slug })
+  if (!g) return { title: 'Organiser not found' }
+  const next = g.upcoming ? await loadOrganiserEvents(g, { limit: 3 }) : []
+  const where = [...new Set(next.map(e => e.venue?.city).filter(Boolean))].join(', ')
   return {
-    ...(count ? {} : { robots: { index: false, follow: true } }),
-    title: `${p.name}: Upcoming Events & Tickets`,
-    description: `Every upcoming ${p.name} event, with dates, venues and tickets.`,
-    alternates: { canonical: `https://www.theshowfinder.com/promoters/${p.slug}` },
+    // A page with nothing coming up is thin: still reachable, kept out of search until they list again.
+    ...(g.upcoming ? {} : { robots: { index: false, follow: true } }),
+    title: `${g.name} events and tickets`,
+    description: next.length
+      ? `${g.upcoming} upcoming ${g.name} event${g.upcoming === 1 ? '' : 's'}${where ? ` in ${where}` : ''}: ${next.map(e => e.title).join(', ')}. Dates, venues and tickets.`
+      : `Every upcoming ${g.name} event, with dates, venues and tickets.`,
+    alternates: { canonical: `https://www.theshowfinder.com/promoters/${g.primary.slug}` },
   }
 }
 
 export default async function PromoterPage({ params }: { params: Promise<{ slug: string }> }) {
-  const p = await getPromoter((await params).slug)
-  if (!p) notFound()
-  const supabase = createPublicClient()
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { data } = await (supabase as any).from('events')
-    .select('id, slug, title, start_date, image_url, venue:venues(name, city)')
-    .eq('organiser_id', p.id).gte('start_date', new Date().toISOString()).in('status', LIVE_EVENT_STATUSES)
-    .order('start_date', { ascending: true }).limit(100)
-  const events = await dropDuplicateEvents(supabase, (data ?? []) as Ev[])
+  const g = await loadOrganiserGroup({ slug: (await params).slug })
+  if (!g) notFound()
+  const p = { ...g.primary, name: g.name }
+  const events = await loadOrganiserEvents(g)
+  const cities = [...new Set(events.map(e => e.venue?.city).filter((c): c is string => !!c))]
+  // Organization + a plain ItemList of event URLs: each event page carries its own full Event markup, so nothing
+  // here can trip Search Console's Event checks (missing offers / location).
+  const schema = {
+    '@context': 'https://schema.org',
+    '@type': 'Organization',
+    name: p.name,
+    url: `https://www.theshowfinder.com/promoters/${p.slug}`,
+    ...(p.website ? { sameAs: [p.website] } : {}),
+  }
+  const list = {
+    '@context': 'https://schema.org',
+    '@type': 'ItemList',
+    name: `${p.name} upcoming events`,
+    itemListElement: events.slice(0, 30).map((e, i) => ({ '@type': 'ListItem', position: i + 1, url: `https://www.theshowfinder.com/events/${e.slug}`, name: e.title })),
+  }
   const links = [p.website && { href: p.website, label: 'Website' }, p.instagram && { href: p.instagram, label: 'Instagram' }, p.facebook && { href: p.facebook, label: 'Facebook' }].filter(Boolean) as { href: string; label: string }[]
   return (
     <main className="min-h-screen bg-[#F5F5F0]">
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdScript(schema) }} />
+      {events.length > 0 && <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdScript(list) }} />}
       <section className="bg-[#1A1A2E] text-white">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 py-12 flex items-center gap-5">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           {p.logo_url && <img src={p.logo_url} alt="" className="h-20 w-20 rounded-2xl object-cover bg-white" />}
           <div>
-            <p className="text-xs font-extrabold uppercase tracking-widest text-[#E8003D]">Promoter</p>
+            <p className="text-xs font-extrabold uppercase tracking-widest text-[#E8003D]">Organiser</p>
             <h1 className="text-3xl sm:text-4xl font-extrabold">{p.name}</h1>
+            {cities.length > 0 && <p className="mt-1 text-sm text-white/70">Events in {cities.join(', ')}</p>}
             {links.length > 0 && <p className="mt-2 flex flex-wrap gap-3 text-sm">{links.map(l => <a key={l.label} href={l.href} target="_blank" rel="noopener noreferrer nofollow" className="underline">{l.label} ↗</a>)}</p>}
           </div>
         </div>

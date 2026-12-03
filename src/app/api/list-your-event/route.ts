@@ -167,6 +167,9 @@ export async function POST(request: Request) {
         ? `Share it: post ${live} on your socials. Here's a ready-made picture to go with it: ${SITE}/api/share-image/${slug}`
         : '',
       live
+        ? `All your events in one place, on your own page (it fills up as you list more): ${SITE}/promoters/${organiser.slug}`
+        : '',
+      live
         ? `Put your upcoming events on your own website, kept up to date for you. Copy this code into your site:\n<iframe src="${SITE}/embed/promoter/${organiser.slug}" width="100%" height="460" style="max-width:420px;border:1px solid #e2e8f0;border-radius:12px" loading="lazy" title="Upcoming events"></iframe>\nOr add our "Featured on TheShowFinder" badge: ${SITE}/badge?city=${encodeURIComponent(place.city)}`
         : '',
       'Any questions, just reply to this email.',
