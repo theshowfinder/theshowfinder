@@ -77,5 +77,19 @@ export async function handleOutbound(request: Request, provider: OutProvider): P
   }
 
   if (!location) return new Response(null, { status: 400, headers: HEADERS })
-  return new Response(null, { status: 302, headers: { ...HEADERS, Location: location } })
+  return new Response(null, { status: 302, headers: { ...HEADERS, Location: asciiLocation(location) } })
+}
+
+/**
+ * A Location header must be plain ASCII. Feed links can carry an en dash or accents ("death-note-–-the-musical",
+ * "björn-again"), which made Headers throw "Cannot convert argument to a ByteString" and the visitor got an error
+ * page instead of the seller (7 times in the week to 8 Dec 2026). URL serialisation percent-encodes them, which
+ * browsers and sellers read as the same address.
+ */
+export function asciiLocation(location: string): string {
+  try {
+    return new URL(location).href
+  } catch {
+    return encodeURI(location)
+  }
 }

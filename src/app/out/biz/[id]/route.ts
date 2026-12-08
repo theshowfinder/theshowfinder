@@ -1,5 +1,6 @@
 import { createAdminClient } from '@/lib/supabase/admin'
 import { safeWebsite } from '@/lib/localPlacements'
+import { asciiLocation } from '@/lib/outboundHandler'
 
 // Advertiser ad links: /out/biz/<business id>?k=website|booking&e=<event id>. Counts the click for the advertiser's
 // monthly report, then sends the visitor on. h=1 is added by OutboundLinkMarker when a person really clicks, so
@@ -25,5 +26,5 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
       new Promise(resolve => setTimeout(resolve, 400)),
     ])
   } catch { /* counting is best-effort */ }
-  return new Response(null, { status: 302, headers: { ...HEADERS, Location: target } })
+  return new Response(null, { status: 302, headers: { ...HEADERS, Location: asciiLocation(target) } })
 }
