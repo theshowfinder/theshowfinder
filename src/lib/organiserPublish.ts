@@ -8,6 +8,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { resend, FROM_EMAIL } from '@/lib/resend'
 import { cityPagePath } from '@/lib/cities'
 import { comparableVenue, overlap, slugify, londonToUtcIso } from '@/lib/feedImportRules'
+import { canonicalVenueId } from '@/lib/venueAlias'
 import { fallbackEventImage } from '@/lib/eventImages'
 import { geocodePostcode } from '@/lib/businessVouchers'
 import { nearestCity, SOURCE_REACH_KM } from '@/lib/localEventCity'
@@ -53,12 +54,12 @@ async function resolveVenue(db: Db, name: string, city: string, postcode: string
   const want = comparableVenue(name)
   const rows = data ?? []
   const exact = rows.find(v => want && comparableVenue(v.name) === want)
-  if (exact) return exact.id
+  if (exact) return (await canonicalVenueId(db, exact.id))!
   const close = rows
     .map(v => ({ v, score: overlap(v.name, name) + (postcode && v.postcode && v.postcode.replace(/\s/g, '').toUpperCase() === postcode.replace(/\s/g, '').toUpperCase() ? 0.5 : 0) }))
     .filter(x => x.score >= 0.75)
     .sort((a, b) => b.score - a.score)[0]
-  if (close) return close.v.id
+  if (close) return (await canonicalVenueId(db, close.v.id))!
   const { data: created, error } = await db.from('venues')
     .insert({ name, city, address: town && town.toLowerCase() !== city.toLowerCase() ? `${name}, ${town}` : name, postcode: postcode ?? '', slug: `${slugify(`${name} ${town ?? city}`)}-${short()}` } as never)
     .select('id').single()

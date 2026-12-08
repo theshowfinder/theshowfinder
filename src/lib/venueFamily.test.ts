@@ -61,11 +61,43 @@ describe('duplicate groups', () => {
     assert.equal(g.confident, true)
     assert.equal(g.keep.id, 'tm')
   })
-  test('a council copy more than 15 minutes off goes to review, not the merge', () => {
+  test('a council copy more than 30 minutes off goes to review, not the merge', () => {
     const tm = ev({ id: 'tm', venue: aberdeenMusicHall, title: 'Hue and Cry', start_date: '2026-10-23T18:00:00+00:00' })
-    const council = ev({ id: 'c', venue: musicHall, title: 'Hue and Cry', source: 'aberdeen_council', ticketmaster_id: null, start_date: '2026-10-23T18:25:00+00:00' })
+    const council = ev({ id: 'c', venue: musicHall, title: 'Hue and Cry', source: 'aberdeen_council', ticketmaster_id: null, start_date: '2026-10-23T18:40:00+00:00' })
     const [g] = findDuplicateGroups([tm, council], s => s === 'aberdeen_council')
     assert.equal(g.confident, false)
+  })
+  test('a council copy giving the doors time (30 minutes early) is the same show', () => {
+    const tm = ev({ id: 'tm', venue: aberdeenMusicHall, title: 'Hue and Cry', start_date: '2026-10-23T19:00:00+00:00', tickets_url: 'https://www.ticketmaster.co.uk/x' })
+    const council = ev({ id: 'c', venue: musicHall, title: 'Hue and Cry', source: 'aberdeen_council', ticketmaster_id: null, start_date: '2026-10-23T18:30:00+00:00' })
+    const [g] = findDuplicateGroups([tm, council], s => s === 'aberdeen_council')
+    assert.equal(g.confident, true, g.reasons.join('; '))
+    assert.equal(g.keep.id, 'tm')
+  })
+  test('one building under two unrelated names (postcode only) merges when act and time agree', () => {
+    const a = { id: 'pa', name: 'Komedia', city: 'Brighton', postcode: 'BN1 1UN' }
+    const b = { id: 'pb', name: 'Gardner Street Arts', city: 'Brighton', postcode: 'BN1 1UN' }
+    const tm = ev({ id: 'tm', venue: a, title: 'Mad Dog McRea', start_date: '2027-01-20T19:30:00+00:00', tickets_url: 'https://www.ticketmaster.co.uk/x' })
+    const st = ev({ id: 'st', venue: b, title: 'Mad Dog McRea', source: 'see_tickets', ticketmaster_id: null, start_date: '2027-01-20T19:30:00+00:00' })
+    const [g] = findDuplicateGroups([tm, st], () => false)
+    assert.equal(g.confident, true, g.reasons.join('; '))
+  })
+  test('postcode-only match with a different start time still goes to review', () => {
+    const a = { id: 'pa', name: 'Komedia', city: 'Brighton', postcode: 'BN1 1UN' }
+    const b = { id: 'pb', name: 'Gardner Street Arts', city: 'Brighton', postcode: 'BN1 1UN' }
+    const tm = ev({ id: 'tm', venue: a, title: 'Mad Dog McRea', start_date: '2027-01-20T19:30:00+00:00' })
+    const st = ev({ id: 'st', venue: b, title: 'Mad Dog McRea', source: 'see_tickets', ticketmaster_id: null, start_date: '2027-01-20T20:00:00+00:00' })
+    const [g] = findDuplicateGroups([tm, st], () => false)
+    assert.equal(g.confident, false)
+  })
+  test('the same listing from two council feeds is merged', () => {
+    const m1 = { id: 'm1', name: 'British Motor Museum', city: 'Warwick', postcode: 'CV35 0BJ' }
+    const m2 = { id: 'm2', name: 'British Motor Museum', city: 'Warwick', postcode: 'CV35 0BJ' }
+    const a = ev({ id: 'b', venue: m1, title: 'Gearing Up For Christmas', source: 'birmingham_council', ticketmaster_id: null, start_date: '2026-12-19T00:00:00+00:00' })
+    const b = ev({ id: 'c', venue: m2, title: 'Gearing Up For Christmas', source: 'coventry_council', ticketmaster_id: null, start_date: '2026-12-19T00:00:00+00:00' })
+    const [g] = findDuplicateGroups([a, b], s => s !== null && s.endsWith('_council'))
+    assert.ok(g)
+    assert.equal(g.confident, true, g.reasons.join('; '))
   })
   test('title match: leading words count, a different act does not', () => {
     assert.equal(titlesFullyMatch('Boyzlife Featuring Keith Duffy & Brian McFadden', 'Boyzlife - Music Hall'), true)

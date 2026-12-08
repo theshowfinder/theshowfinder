@@ -16,6 +16,7 @@ import { fallbackEventImage, inferEventCategory } from '@/lib/eventImages'
 import { LIVE_EVENT_STATUSES } from '@/lib/listedEvents'
 import { CITIES } from '@/lib/cities'
 import { poundsFrom } from '@/lib/stubhubCatalogue'
+import { canonicalVenueId } from '@/lib/venueAlias'
 import { cleanFeedDescription, comparableVenue, feedCategory, feedPriceFrom, londonToUtcIso, normalize, overlap, postcodeFrom, resolveFeedCity, skipReason, gigsbergImageIsFor, slugify, venueBusy, type FeedRow, type KnownEvent, type SkipReason } from '@/lib/feedImportRules'
 
 type Mode = 'off' | 'dry' | 'live'
@@ -97,12 +98,12 @@ async function postcodeLocation(postcode: string | null): Promise<{ lat: number;
 async function findOrCreateVenue(db: Loose, venue: string, city: string, address: string | null = null): Promise<string> {
   const slug = slugify(`${venue}-${city}`)
   const { data: bySlug } = await db.from('venues').select('id').eq('slug', slug).maybeSingle()
-  if (bySlug?.id) return bySlug.id as string
+  if (bySlug?.id) return (await canonicalVenueId(db, bySlug.id as string))!
   // The venue may already exist under a slightly different spelling ("Rock City" vs "Rock City Nottingham"): reuse it.
   const { data: inCity } = await db.from('venues').select('id, name').ilike('city', city).limit(500) as { data: Array<{ id: string; name: string }> | null }
   const want = comparableVenue(venue)
   const hit = (inCity ?? []).find(v => normalize(v.name) === normalize(venue) || (want !== '' && comparableVenue(v.name) === want) || overlap(v.name, venue) >= 0.8)
-  if (hit) return hit.id
+  if (hit) return (await canonicalVenueId(db, hit.id))!
   const postcode = postcodeFrom(address)
   const where = await postcodeLocation(postcode)
   const { data, error } = await db.from('venues').insert({

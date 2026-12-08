@@ -22,6 +22,7 @@ import {
 } from './localEventParsing'
 import { resolveEventCity } from './localEventCity'
 import { isSameShow } from './venueFamily'
+import { canonicalVenueId, findSameVenueInCity } from './venueAlias'
 import { ukDate } from './ukTime'
 
 type DbClient = ReturnType<typeof createAdminClient>
@@ -217,7 +218,15 @@ async function findOrCreateVenue(db: DbClient, ev: ScrapedLocalEvent, city: stri
   const cached = venueCache.get(slug)
   if (cached) return cached
   const { data: existing } = await db.from('venues').select('id').eq('slug', slug).maybeSingle()
-  if (existing) { venueCache.set(slug, existing.id); return existing.id }
+  if (existing) {
+    const id = (await canonicalVenueId(db, existing.id)) ?? existing.id
+    venueCache.set(slug, id)
+    return id
+  }
+  // Council feeds name venues their own way ("Chalk" for Ticketmaster's "Chalk, Brighton", "The Bodega" for "The
+  // Bodega, Nottingham"): reuse that record instead of creating a second venue page for the same place.
+  const same = await findSameVenueInCity(db, ev.venueName, city, ev.postcode)
+  if (same) { venueCache.set(slug, same); return same }
 
   const { data, error } = await db
     .from('venues')
@@ -228,8 +237,9 @@ async function findOrCreateVenue(db: DbClient, ev: ScrapedLocalEvent, city: stri
   if (error) {
     if (error.code === '23505') {
       const { data: retry } = await db.from('venues').select('id').eq('slug', slug).maybeSingle()
-      if (retry?.id) venueCache.set(slug, retry.id)
-      return retry?.id ?? null
+      const id = await canonicalVenueId(db, retry?.id)
+      if (id) venueCache.set(slug, id)
+      return id
     }
     console.error(`[local-events] venue insert failed for "${ev.venueName}": ${error.message}`)
     return null

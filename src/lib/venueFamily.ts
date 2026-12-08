@@ -310,6 +310,8 @@ export function titlesFullyMatch(a: string, b: string): boolean {
  * when its start time is within 15 minutes of the kept event and its title fully matches.
  */
 export const SAME_VENUE_TWIN_MINUTES = 15
+/** A council copy may give the doors time: this far from the seller's start time still counts (8 Dec 2026). */
+export const COUNCIL_DOORS_MINUTES = 30
 // An act title that is really a date or a club-night slot ("Mon 28th Dec - Real Deal Comedy Jam") says nothing.
 const DATE_ACT = /^(mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)(day)?\b|^\d{1,2}(st|nd|rd|th)?\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)/
 /** Two titles at one venue record and time that name the same act (the tour name or ticket type may differ). */
@@ -378,18 +380,34 @@ export function findDuplicateGroups<T extends GroupEvent>(events: T[], isLocalSo
     const duplicates = evs.filter(e => e.id !== keep.id)
     const why: string[] = []
     if (gp.some(p => p.show === 'weak')) why.push('act not certain (start time not announced and titles differ, or a generic night name)')
-    const loose = [...new Set(gp.filter(p => p.bld === 'postcode' || p.bld === 'coords' || (p.bld === 'place' && p.show !== 'strong')).map(p => p.bld))]
+    // A postcode or map-position match alone is loose (two rooms, or two buildings on one street). It is enough when
+    // the act's full title matches and both start within 15 minutes: 92 of the 140 open reviews on 8 Dec 2026 were
+    // exactly that, mostly one building stored under two names ("Theatre Royal" / "Theatre Royal - Brighton").
+    const tightPair = (p: Pair) => {
+      const a = byId.get(p.a)!, b = byId.get(p.b)!
+      const ma = londonStartMinutes(a.start_date), mb = londonStartMinutes(b.start_date)
+      return p.show === 'strong' && ma !== null && mb !== null && Math.abs(ma - mb) <= SAME_VENUE_TWIN_MINUTES && titlesFullyMatch(a.title, b.title)
+    }
+    const loose = [...new Set(gp.filter(p => ((p.bld === 'postcode' || p.bld === 'coords') && !tightPair(p)) || (p.bld === 'place' && p.show !== 'strong')).map(p => p.bld))]
     if (loose.length) why.push(`building matched only by ${loose.join('/')}`)
     if (new Set(evs.filter(isTicketmasterPrimary).map(e => e.venue_id)).size > 1) why.push('Ticketmaster itself lists it in more than one room')
     if (gp.some(p => p.bld === 'town') && evs.filter(e => !isLocalSource(e.source)).length !== 1) why.push('council copy matched by town only, and more than one seller listing')
     const times = evs.map(e => londonStartMinutes(e.start_date)).filter((m): m is number => m !== null)
     if (times.length && Math.max(...times) - Math.min(...times) > SAME_SHOW_MINUTES) why.push(`copies start more than ${SAME_SHOW_MINUTES} minutes apart (two performances?)`)
     if (duplicates.some(e => !gp.some(p => (p.a === e.id && p.b === keep.id) || (p.b === e.id && p.a === keep.id)))) why.push('not every copy matches the kept event directly')
-    if (isLocalSource(keep.source)) why.push('the kept copy would be a council / tourism listing')
+    // Same building by name or venue record (not just postcode / position / town) for every pair with this event.
+    const namedBuilding = (id: string) => gp.filter(p => p.a === id || p.b === id).every(p => p.bld === 'venue' || p.bld === 'name')
+    // Only council / tourism listings, no seller copy: keeping one of them is fine when they are plainly one listing
+    // posted by two councils ("Gearing Up For Christmas" at the British Motor Museum from Birmingham and Coventry).
+    const onlyLocalCopies = evs.every(e => isLocalSource(e.source)) && duplicates.every(d => titlesFullyMatch(keep.title, d.title) && namedBuilding(d.id)) && namedBuilding(keep.id)
+    if (isLocalSource(keep.source) && !onlyLocalCopies) why.push('the kept copy would be a council / tourism listing')
     const km = londonStartMinutes(keep.start_date)
     for (const d of duplicates.filter(e => isLocalSource(e.source))) {
       const dm = londonStartMinutes(d.start_date)
-      if (km !== null && dm !== null && Math.abs(km - dm) > 15) why.push(`council copy starts ${Math.abs(km - dm)} min apart`)
+      // Councils often give the doors time: up to 30 minutes apart is the same show when the building and the act's
+      // full title agree; otherwise 15.
+      const limit = namedBuilding(d.id) && titlesFullyMatch(keep.title, d.title) ? COUNCIL_DOORS_MINUTES : 15
+      if (km !== null && dm !== null && Math.abs(km - dm) > limit) why.push(`council copy starts ${Math.abs(km - dm)} min apart`)
       if (!titlesFullyMatch(keep.title, d.title)) why.push(`council copy title only partly matches ("${d.title}")`)
     }
     return { key: evs.map(e => e.id).sort().join(','), confident: why.length === 0, reasons: why, keep, duplicates, events: evs }

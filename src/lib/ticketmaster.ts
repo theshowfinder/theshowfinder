@@ -15,6 +15,7 @@ import {
 
 import { mapTicketmasterStatus } from '@/lib/ticketmasterStatus'
 import { extractEventDetails, extractVenueDetails, detailsKey, type TMEventExtras, type TMVenueExtras } from '@/lib/eventDetails'
+import { canonicalVenueId } from '@/lib/venueAlias'
 
 export type DbClient = ReturnType<typeof createAdminClient>
 
@@ -344,12 +345,15 @@ async function upsertVenueUncached(db: DbClient, tmVenue: TMVenue): Promise<stri
   if (byTmId) {
     // Keep practical venue info (parking, access, child policy) current. This
     // lookup runs once per venue per sync, so only write when it changed.
-    const details = extractVenueDetails(tmVenue)
+    const extracted = extractVenueDetails(tmVenue)
+    // Keep the duplicate_of marker (src/lib/venueAlias.ts) when refreshing details, or the merge would be undone.
+    const duplicateOf = (byTmId.details as Record<string, unknown> | null)?.duplicate_of
+    const details = extracted && typeof duplicateOf === 'string' ? { ...extracted, duplicate_of: duplicateOf } : extracted
     if (details && detailsKey(details) !== detailsKey(byTmId.details as object | null)) {
       const { error: detailsError } = await db.from('venues').update({ details }).eq('id', byTmId.id)
       if (detailsError) console.error(`[venue] details update failed for "${tmVenue.name}": ${detailsError.message}`)
     }
-    return byTmId.id
+    return canonicalVenueId(db, byTmId.id)
   }
 
   // 2. Look up by slug (covers venues from seed data)
@@ -361,7 +365,7 @@ async function upsertVenueUncached(db: DbClient, tmVenue: TMVenue): Promise<stri
   if (bySlug) {
     // Back-fill the ticketmaster_id if missing
     await db.from('venues').update({ ticketmaster_id: tmVenue.id }).eq('id', bySlug.id)
-    return bySlug.id
+    return canonicalVenueId(db, bySlug.id)
   }
 
   // 3. Insert new venue
