@@ -602,6 +602,9 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
   const infoLink = !primary.length && !sellerResale.length && !ownTicketUrl ? (event.info_links ?? []).find(l => /^https?:\/\//.test(l.url))?.url ?? null : null
   const localListingUrl = isLocalListing ? ownLink ?? infoLink : infoLink
   const localListingHost = localListingUrl ? (() => { try { return new URL(localListingUrl).hostname.replace(/^www\./, '') } catch { return 'the organiser' } })() : null
+  // Our tickets exist but none are on sale yet (e.g. the organiser hasn't finished payouts) while the show has its own
+  // official booking page: send buyers there now, and keep our tickets on the page for when they go on sale.
+  const officialLinkFirst = isOrganiserListing && hasOurTickets && onSaleTypes.length === 0 && !!localListingUrl
   const highlightActive = event.gigsberg_highlighted && event.gigsberg_inventory_status === 'available' && (!event.gigsberg_highlight_until || new Date(event.gigsberg_highlight_until) > new Date())
   const headliners = event.artists
     .filter(a => a.is_headliner && a.artist)
@@ -816,7 +819,7 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
                 >
                   {primary[0].name === 'Gigsberg' ? 'View tickets on Gigsberg ↗' : 'Get Tickets ↗'}
                 </TrackedTicketLink>
-              ) : isOrganiserListing && !hasOurTickets && localListingUrl ? (
+              ) : isOrganiserListing && (!hasOurTickets || officialLinkFirst) && localListingUrl ? (
                 // Listed by its organiser with their own ticket page (Skiddle, Fatsoma...): straight there, not down the page.
                 <TrackedTicketLink
                   href={localListingUrl}
@@ -1343,12 +1346,13 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
             {hasOurTickets && !isCancelledOrPostponed && !isEventPast(event.start_date) && (
               onSaleTypes.length > 0
                 ? <ClaimTickets eventTitle={event.title} types={onSaleTypes.map(t => ({ id: t.id, name: t.name, maxPerOrder: t.max_per_order, pricePence: t.price_pence, salesEnd: t.sales_end }))} />
+                : officialLinkFirst ? null
                 : <div id="tickets" className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm"><h3 className="text-xs font-extrabold uppercase tracking-widest text-slate-400 mb-1">Tickets</h3><p className="text-sm text-slate-600">Tickets go on sale here soon.</p></div>
             )}
 
             {/* Local listing (council / tourism board): the organiser's page for times, prices and booking. */}
             {localListingUrl && !isCancelledOrPostponed && (
-              <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
+              <div id={officialLinkFirst ? 'tickets' : undefined} className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
                 <h3 className="text-xs font-extrabold uppercase tracking-widest text-slate-400 mb-1">{isOrganiserListing ? 'Tickets' : <>Event details &amp; booking</>}</h3>
                 <p className="text-xs text-slate-400 mb-4">{isOrganiserListing ? `Sold by the organiser on ${localListingHost}.` : `Listed by ${localListingHost}. Times, prices and how to book are on their page.`}</p>
                 {promoter && <p className="text-xs text-slate-500 -mt-3 mb-4">Listed by <a href={`/promoters/${promoter.slug}`} className="font-bold underline">{promoter.name}</a>{organiserEvents.length > 0 ? <> · <a href={`/promoters/${promoter.slug}`} className="underline">More events from {promoter.name}</a></> : null}</p>}
