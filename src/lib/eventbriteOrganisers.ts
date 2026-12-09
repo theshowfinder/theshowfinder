@@ -10,8 +10,10 @@ export function eventbriteCitySlug(city: string): string {
   return `united-kingdom--${city.toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}`
 }
 
-export function citySearchUrl(city: string, page: number): string {
-  return `${EVENTBRITE}/d/${eventbriteCitySlug(city)}/all-events/${page > 1 ? `?page=${page}` : ''}`
+/** A city's Eventbrite listings: all events, or one browse category ('nightlife' -> nightlife--events; 'music--performances' as is). */
+export function citySearchUrl(city: string, page: number, category?: string): string {
+  const path = !category ? 'all-events' : category.includes('--') ? category : `${category}--events`
+  return `${EVENTBRITE}/d/${eventbriteCitySlug(city)}/${path}/${page > 1 ? `?page=${page}` : ''}`
 }
 
 export function organiserUrl(id: string): string {

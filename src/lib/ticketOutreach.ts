@@ -15,6 +15,8 @@ export const TICKET_FOLLOW_UP_DAYS = 7
 export interface TicketProspect {
   id: string; name: string | null; city: string | null; email: string | null; sample_event: string | null; sample_venue: string | null
   events_seen: number | null; unsubscribe_token: string
+  /** 'listings' = found from an event already on TheShowFinder; sample_event_url is then our page for it. */
+  source?: string | null; sample_event_url?: string | null
 }
 
 /**
@@ -29,13 +31,29 @@ const signOff = (p: TicketProspect) => ['', 'Chris', 'TheShowFinder', SITE, '', 
 
 export function buildTicketEmail(p: TicketProspect, step: 'first' | 'follow_up', paidLive: boolean): { subject: string; text: string } {
   const name = p.name?.trim() || 'your events'
-  const subject = paidLive ? `Selling tickets for ${name}: keep 100% of your price` : `Free listings and free tickets for ${name}`
+  // Found on our own listings: lead with their show, which is already on the site (9 Dec 2026).
+  const ours = p.source === 'listings' && !!p.sample_event && !!p.sample_event_url?.startsWith(SITE)
+  const subject = ours ? `${p.sample_event} is on TheShowFinder` : paidLive ? `Selling tickets for ${name}: keep 100% of your price` : `Free listings and free tickets for ${name}`
   if (step === 'follow_up') {
     return {
       subject: `Re: ${subject}`,
       text: ['Hi there,', '', `Just checking this reached you. ${paidLive ? 'Setting up takes about two minutes and there is no contract or monthly fee.' : 'Listing is free and takes about two minutes.'} If it isn't for you, no problem, I won't email again.`, ...signOff(p)].join('\n'),
     }
   }
+  if (ours) return { subject, text: [
+    'Hi there,', '',
+    `I'm Chris from TheShowFinder, a UK site where people find what's on near them. Your show ${p.sample_event}${p.sample_venue ? ` at ${p.sample_venue}` : ''} is already listed with us: ${p.sample_event_url}`,
+    '',
+    paidLive
+      ? 'Next time, you could sell the tickets through us as well. You keep 100% of your ticket price (buyers pay a small booking fee on top), you are paid as you sell, and there is no contract or monthly fee. QR tickets, a door scanner on your phone and your guest list come with it.'
+      : 'Listing is free, and you can add your other shows yourself so they appear on our city and venue pages too.',
+    '',
+    'Your first event set up with us is boosted free: featured at the top of your city page until the night.',
+    '',
+    `Set one up (about two minutes): ${sellLink(p)}`,
+    '',
+    'Any questions, or anything wrong with the listing, just reply.',
+    ...signOff(p)].join('\n') }
   const seen = p.sample_event ? ` I came across ${p.sample_event}${p.sample_venue ? ` at ${p.sample_venue}` : ''}.` : ''
   const lines = paidLive ? [
     'Hi there,', '',

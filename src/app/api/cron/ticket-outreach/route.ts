@@ -3,6 +3,7 @@ import { withJobRun } from '@/lib/jobRuns'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { resend } from '@/lib/resend'
 import { inSendingHours } from '@/lib/linkOutreach'
+import { promoterMisfit } from '@/lib/promoterFit'
 import { buildTicketEmail, ticketOutreachPerDay, TICKET_FOLLOW_UP_DAYS, SITE } from '@/lib/ticketOutreach'
 import { ticketsTestMode, ticketsStripeReady } from '@/lib/ticketPayments'
 
@@ -15,7 +16,7 @@ export const dynamic = 'force-dynamic'
 // offers paid ticket sales once Stripe is live. ?dry=1 lists only; ?anytime=1 ignores the hours.
 const PER_RUN = 3 // 27 runs a day (vercel.json), so up to 60 a day fits
 type Loose = any // eslint-disable-line @typescript-eslint/no-explicit-any
-const SELECT = 'id, name, city, email, sample_event, sample_venue, events_seen, unsubscribe_token, sent_at, status'
+const SELECT = 'id, source, name, city, email, sample_event, sample_event_url, sample_venue, events_seen, unsubscribe_token, sent_at, status'
 
 async function send(o: Loose, step: 'first' | 'follow_up', paidLive: boolean): Promise<{ ok: boolean; id?: string; error?: string }> {
   const { subject, text } = buildTicketEmail(o, step, paidLive)
@@ -53,6 +54,9 @@ async function handleGet(request: Request) {
   const queue: Array<[Loose, 'first' | 'follow_up']> = [...((follow ?? []) as Loose[]).map(o => [o, 'follow_up'] as [Loose, 'follow_up']), ...((first ?? []) as Loose[]).map(o => [o, 'first'] as [Loose, 'first'])]
   for (const [o, step] of queue) {
     if (room <= 0) break
+    // Last check before a first email: only people who put on gigs, club nights, comedy or theatre (9 Dec 2026).
+    const misfit = step === 'first' ? promoterMisfit(o as { name: string | null; sample_event: string | null }) : null
+    if (misfit) { if (!dry) await db.from('organiser_prospects').update({ status: 'not_fit', notes: misfit }).eq('id', o.id); failed.push({ name: o.name, error: `skipped: ${misfit}` }); continue }
     if (dry) { sent.push({ name: o.name, step }); room--; continue }
     const r = await send(o, step, paidLive)
     const now = new Date().toISOString()

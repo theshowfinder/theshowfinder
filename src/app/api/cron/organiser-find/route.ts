@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { withJobRun } from '@/lib/jobRuns'
 import { CITIES } from '@/lib/cities'
+import { PROMOTER_CATEGORIES, isEntertainmentEvent, promoterMisfit, ticketSiteOrganiser, organiserPageDetails } from '@/lib/promoterFit'
 import { citySearchUrl, organiserUrl, listedEvents, organiserProfile, isReadableWebsite, socialFromWebsite, type ListedEvent } from '@/lib/eventbriteOrganisers'
 import { fetchHtml, readSiteContact } from '@/lib/siteContact'
 
@@ -19,7 +20,8 @@ type Loose = any // eslint-disable-line @typescript-eslint/no-explicit-any
 const BROWSER_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36'
 const BOT_UA = 'TheShowFinderBot/1.0 (+https://www.theshowfinder.com/list-your-event; partners@theshowfinder.com)'
 const CITIES_PER_RUN = 2
-const PAGES_PER_CITY = 4
+// Promoters, not every organiser (9 Dec 2026): search the gig, club, comedy and theatre categories, 2 pages each.
+const PAGES_PER_CATEGORY = 2
 const PROFILES_PER_RUN = 30
 const SITES_PER_RUN = 16
 const RESEARCH_AFTER_DAYS = 6
@@ -56,20 +58,23 @@ async function handleGet(request: Request) {
   for (const city of due) {
     let pages = 0, blocked = false
     const before = seen.size
-    for (let page = 1; page <= PAGES_PER_CITY && left() > 150_000; page++) {
-      const html = await fetchHtml(citySearchUrl(city, page), BROWSER_UA, 15_000)
-      await sleep(GAP_MS)
-      if (!html) { blocked = page === 1; break }
-      const { events, pageCount } = listedEvents(html)
-      pages++
-      for (const e of events) {
-        const s = seen.get(e.organiserId) ?? { city, towns: new Set<string>(), events: 0, sample: e, next: e.startDate }
-        s.events++
-        if (e.town) s.towns.add(e.town)
-        if (e.startDate && (!s.next || e.startDate < s.next)) { s.next = e.startDate; s.sample = e }
-        seen.set(e.organiserId, s)
+    for (const category of PROMOTER_CATEGORIES) {
+      for (let page = 1; page <= PAGES_PER_CATEGORY && left() > 150_000; page++) {
+        const html = await fetchHtml(citySearchUrl(city, page, category), BROWSER_UA, 15_000)
+        await sleep(GAP_MS)
+        if (!html) { blocked = blocked || (page === 1 && pages === 0); break }
+        const { events, pageCount } = listedEvents(html)
+        pages++
+        for (const e of events) {
+          if (!isEntertainmentEvent(e.title)) continue
+          const s = seen.get(e.organiserId) ?? { city, towns: new Set<string>(), events: 0, sample: e, next: e.startDate }
+          s.events++
+          if (e.town) s.towns.add(e.town)
+          if (e.startDate && (!s.next || e.startDate < s.next)) { s.next = e.startDate; s.sample = e }
+          seen.set(e.organiserId, s)
+        }
+        if (page >= pageCount) break
       }
-      if (page >= pageCount) break
     }
     searched.push({ city, pages, organisers: seen.size - before, ...(blocked ? { blocked } : {}) })
     if (!dry && pages > 0) await db.from('organiser_search_log').upsert({ city, searched_at: new Date().toISOString(), pages, organisers: seen.size - before })
@@ -95,10 +100,47 @@ async function handleGet(request: Request) {
     if (fresh.length) { await db.from('organiser_prospects').upsert(fresh, { onConflict: 'source,source_id', ignoreDuplicates: true }); added = fresh.length }
   }
 
+  // 1b. Promoters already on TheShowFinder: events whose tickets are sold on TicketSource or Ticket Tailor.
+  //     Their organiser page gives their name and website; the email then says their show is already listed with us.
+  let fromListings = 0
+  if (!enrichOnly) {
+    const { data: ev } = await db.from('events').select('slug, title, start_date, own_ticket_url, venues(name, city)')
+      .gte('start_date', new Date().toISOString()).is('merged_into', null).neq('status', 'cancelled')
+      .or('own_ticket_url.ilike.%ticketsource.co%,own_ticket_url.ilike.%tickettailor.com/events/%').order('start_date').limit(500)
+    const byOrg = new Map<string, { site: string; page: string; e: Loose; n: number }>()
+    for (const e of (ev ?? []) as Loose[]) {
+      const o = ticketSiteOrganiser(e.own_ticket_url)
+      if (!o || !isEntertainmentEvent(e.title)) continue
+      const key = `${o.site}:${o.slug}`
+      const had = byOrg.get(key)
+      byOrg.set(key, { site: o.site, page: o.page, e: had?.e ?? e, n: (had?.n ?? 0) + 1 })
+    }
+    const keys = [...byOrg.keys()]
+    const { data: known } = keys.length ? await db.from('organiser_prospects').select('source_id').eq('source', 'listings').in('source_id', keys) : { data: [] }
+    const have = new Set(((known ?? []) as Loose[]).map(r => r.source_id))
+    for (const [key, o] of byOrg) {
+      if (have.has(key) || fromListings >= 10 || left() < 200_000) continue
+      const html = await fetchHtml(o.page, BROWSER_UA, 12_000)
+      await sleep(GAP_MS)
+      const d = html ? organiserPageDetails(html) : null
+      const venue = Array.isArray(o.e.venues) ? o.e.venues[0] : o.e.venues
+      const misfit = promoterMisfit({ name: d?.name ?? null, sample_event: o.e.title, events_seen: o.n })
+      fromListings++
+      if (dry) continue
+      await db.from('organiser_prospects').upsert({
+        source: 'listings', source_id: key, name: d?.name ?? null, city: venue?.city ?? null, events_seen: o.n,
+        sample_event: o.e.title, sample_event_url: `https://www.theshowfinder.com/events/${o.e.slug}`, sample_venue: venue?.name ?? null,
+        next_event_date: o.e.start_date, profile_url: o.page, website: d?.website ?? null, facebook: d?.facebook ?? null, instagram: d?.instagram ?? null,
+        profiled_at: new Date().toISOString(),
+        ...(misfit ? { status: 'not_fit', checked_at: new Date().toISOString(), contact_route: 'none', notes: misfit } : {}),
+      }, { onConflict: 'source,source_id', ignoreDuplicates: true })
+    }
+  }
+
   // 2. Profiles: name, their own website and socials, how many events they have run.
   let profiled = 0
-  const { data: toProfile } = await db.from('organiser_prospects').select('id, source_id').eq('source', 'eventbrite').is('profiled_at', null).order('events_seen', { ascending: false }).limit(PROFILES_PER_RUN)
-  for (const r of (toProfile ?? []) as Array<{ id: string; source_id: string }>) {
+  const { data: toProfile } = await db.from('organiser_prospects').select('id, source_id, sample_event, events_seen').eq('source', 'eventbrite').is('profiled_at', null).order('events_seen', { ascending: false }).limit(PROFILES_PER_RUN)
+  for (const r of (toProfile ?? []) as Array<{ id: string; source_id: string; sample_event: string | null; events_seen: number | null }>) {
     if (left() < 90_000) break
     const html = await fetchHtml(organiserUrl(r.source_id), BROWSER_UA, 12_000)
     await sleep(GAP_MS)
@@ -106,6 +148,12 @@ async function handleGet(request: Request) {
     if (dry) { profiled++; continue }
     if (!html) continue   // try again next run
     const social = socialFromWebsite(p?.website)
+    // Not a promoter (an institute, a law firm, a restaurant...): keep the name, skip their website, never email them.
+    const misfit = p ? promoterMisfit({ name: p.name, sample_event: r.sample_event, events_seen: r.events_seen }) : null
+    if (p && misfit) {
+      await db.from('organiser_prospects').update({ name: p.name, profile_url: p.profileUrl ?? organiserUrl(r.source_id), website: p.website, profiled_at: new Date().toISOString(), checked_at: new Date().toISOString(), status: 'not_fit', contact_route: 'none', notes: misfit }).eq('id', r.id)
+      profiled++; continue
+    }
     await db.from('organiser_prospects').update(p ? {
       name: p.name, profile_url: p.profileUrl ?? organiserUrl(r.source_id), website: p.website,
       facebook: p.facebook ?? social.facebook ?? null, instagram: p.instagram ?? social.instagram ?? null, twitter: p.twitter,
@@ -137,7 +185,7 @@ async function handleGet(request: Request) {
 
   const blockedAll = searched.length > 0 && searched.every(s => s.blocked)
   return NextResponse.json({
-    success: !blockedAll, dry, searched, organisersSeen: seen.size, added, refreshed, profiled, checked: list.length, contactRoutes: tally,
+    success: !blockedAll, dry, searched, organisersSeen: seen.size, added, fromListings, refreshed, profiled, checked: list.length, contactRoutes: tally,
     ...(blockedAll ? { note: 'Eventbrite listings did not load (blocked or changed)' } : {}),
   }, { status: blockedAll ? 502 : 200 })
 }

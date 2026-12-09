@@ -28,3 +28,12 @@ test('daily limit setting', () => {
   assert.equal(ticketOutreachPerDay('2'), 5)
   assert.equal(ticketOutreachPerDay('lots'), 20)
 })
+
+test('promoters found on our own listings get their show in the first line', async () => {
+  const { buildTicketEmail } = await import('./ticketOutreach.ts')
+  const p = { id: '1', name: 'Monday Club Events', city: 'Leeds', email: 'a@b.co', sample_event: 'Liam Ó Maonlaí', sample_venue: 'Brudenell Social Club', events_seen: 3, unsubscribe_token: 'abcdefabcdef1234', source: 'listings', sample_event_url: 'https://www.theshowfinder.com/events/liam-o-maonlai-1' }
+  const e = buildTicketEmail(p, 'first', true)
+  assert.equal(e.subject, 'Liam Ó Maonlaí is on TheShowFinder')
+  assert.match(e.text, /Your show Liam Ó Maonlaí at Brudenell Social Club is already listed with us: https:\/\/www.theshowfinder.com\/events\/liam-o-maonlai-1/)
+  assert.equal(buildTicketEmail({ ...p, source: 'eventbrite' }, 'first', true).subject.startsWith('Selling tickets'), true)
+})
