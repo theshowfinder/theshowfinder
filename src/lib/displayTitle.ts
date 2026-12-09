@@ -19,7 +19,8 @@ export function isTimeUnknown(iso: string): boolean {
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return true
   const t = d.toLocaleTimeString('en-GB', { timeZone: 'Europe/London', hour: '2-digit', minute: '2-digit', hour12: false })
-  return t === '00:00' || t === '24:00'
+  // 23:58 / 23:59 are 'end of day' placeholders some feeds use for festivals and all-day events, not real start times.
+  return t === '00:00' || t === '24:00' || t === '23:59' || t === '23:58'
 }
 
 /** "19:30" in London time, or null when the time is not known (midnight). */
@@ -33,7 +34,7 @@ export function londonTimeSuffix(iso: string): string {
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return ''
   const t = d.toLocaleTimeString('en-GB', { timeZone: 'Europe/London', hour: '2-digit', minute: '2-digit', hour12: false })
-  return t === '00:00' ? '' : ` · ${t}`
+  return isTimeUnknown(iso) ? '' : ` · ${t}`
 }
 
 /** "Venue, City" without repeating the city when the venue name already carries it ("Vaillant Live, Derby"). */

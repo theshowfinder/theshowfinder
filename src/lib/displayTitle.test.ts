@@ -16,6 +16,8 @@ test('time suffix is London time and hidden for midnight placeholders', () => {
   assert.equal(londonTimeSuffix('2026-12-24T19:30:00Z'), ' · 19:30')
   assert.equal(londonTimeSuffix('2026-12-24T00:00:00Z'), '')
   assert.equal(londonTimeSuffix('not a date'), '')
+  assert.equal(londonTimeSuffix('2026-12-11T23:59:00Z'), '')   // end-of-day placeholder, not a start time
+  assert.equal(londonTimeSuffix('2027-05-30T22:59:00Z'), '')   // 23:59 BST
 })
 
 import { venueLabel } from './displayTitle.ts'
