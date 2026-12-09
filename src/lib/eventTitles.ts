@@ -15,7 +15,7 @@ export const NOT_A_HEADLINE = /\b(week\s*\d+|workshops?|classes|class|lessons?|g
 export const EXTRA_TITLE = /\b(hotel\s+bundl\w*|(bar|lounge)\s+experiences?|club\s+lounge|no\s+(event\s+)?tickets?\s+included|upgrades?\s+only|official\s+vip|vip\s+(tickets?|packages?|experiences?|upgrades?)|ticket\s+experiences?|hospitality|(car|motorbike|motorcycle)\s*park(ing)?(\s+pass)?|parking|shuttles?|coach\s+(travel|packages?|transfers?)|arena\s+lockers?|souvenirs?|t-?shirts?|lanyards?|merch(andise)?(\s+bundles?)?|charge\s+candy|phone\s+charging|power\s+hook-?up|campervans?|caravans?|motorhomes?|airstreams?|glamping|cabins?|yurts?|tipis?|bell\s+(tents?|house|for)|bell\s+tents?|(luxury|classic|deluxe|premium|super|empty|arena|lotus)\s+bell|bedouin|safari\s+(tents?|for|suite|grand)|shikar|touareg|tipi\s+lodges?|eco\s+lodges?|summerhouse|tenthouse|country\s+wagon|crew\s+huts?|rock\s+retreat|live\s+in\s+vehicles)\b/i
 
 // Unmistakable anywhere in a title ("Kehlani VIP Upgrades (UPGRADE ONLY NO TICKET INCLUDED)").
-const EXTRA_ANYWHERE = /\b(hotel\s+bundl\w*|no\s+(event\s+)?tickets?\s+included|tickets?\s+not\s+included|upgrades?\s+only|official\s+vip|vip\s+(tickets?\s+)?(experiences?|upgrades?))\b/i
+const EXTRA_ANYWHERE = /\b(hotel\s+bundl\w*|ticket\s*(?:&|and)\s*hotel\s+(?:experiences?|bundl\w*|packages?)|official\s+premium|no\s+(event\s+)?tickets?\s+included|tickets?\s+not\s+included|upgrades?\s+only|official\s+vip|vip\s+(tickets?\s+)?(experiences?|upgrades?))\b/i
 // The act name ends at " - ", " | " or ": " ("Download 2027 - Souvenir", "Madness- Official Ticket and Hotel Bundle").
 const AFTER_ACT = /^.*?\S\s*(?:-|–|—|\|)\s+|^.*?:\s+/
 

@@ -44,6 +44,8 @@ export interface MergeRunResult {
   extrasMerged: number
   /** Extras with no clear main show, sent to event_merge_reviews. */
   extrasToReview: number
+  /** Cancelled copies folded into the live listing of the same show (same title, building and start). */
+  cancelledTwinsMerged: number
   examples: string[]
 }
 
@@ -170,7 +172,7 @@ export async function mergeVenueFamilyDuplicates(opts: { dryRun?: boolean; limit
   const { data: decided } = await db.from('event_merge_reviews').select('group_key, status').neq('status', 'open')
   const decidedKeys = new Map(((decided ?? []) as any[]).map(r => [r.group_key, r.status]))
 
-  const res: MergeRunResult = { dryRun, eventsScanned: events.length, groups: groups.length, confident: 0, merged: 0, duplicatesMerged: 0, sentToReview: 0, alreadyDecided: 0, linkClashes: 0, linksMoved: 0, extrasMerged: 0, extrasToReview: 0, examples: [] }
+  const res: MergeRunResult = { dryRun, eventsScanned: events.length, groups: groups.length, confident: 0, merged: 0, duplicatesMerged: 0, sentToReview: 0, alreadyDecided: 0, linkClashes: 0, linksMoved: 0, extrasMerged: 0, extrasToReview: 0, cancelledTwinsMerged: 0, examples: [] }
   let done = 0
   for (const g of groups) {
     if (decidedKeys.get(g.key) === 'not_duplicate') { res.alreadyDecided++; continue }
@@ -215,7 +217,23 @@ export async function mergeVenueFamilyDuplicates(opts: { dryRun?: boolean; limit
   // Extras used to be sent to the Decisions page; close any still open as 'resolved' (not 'not_duplicate', which
   // would stop them being folded in later).
   if (!dryRun) await db.from('event_merge_reviews').update({ status: 'resolved', decided_at: new Date().toISOString() }).like('group_key', 'extra:%').eq('status', 'open')
-  if (!dryRun && (res.merged || res.extrasMerged)) {
+  // Cancelled twins (audit 9 Dec 2026: 83 shows): Ticketmaster or a council feed cancels its old listing and lists the
+  // same show again, so a "Cancelled" page sat beside the live one and could be found in search. The cancelled copy
+  // is folded into the live one (its page redirects there). Only its page moves: its old seller links are dead.
+  const twinKey = (e: { title: string; venue_id: string | null; start_date: string }) =>
+    `${e.title.toLowerCase().replace(/[^a-z0-9]/g, '')}|${e.venue_id}|${new Date(e.start_date).toISOString().slice(0, 16)}`
+  const liveByKey = new Map<string, MergeEvent>()
+  for (const e of events) if (!isExtraTitle(e.title)) liveByKey.set(twinKey(e), e)
+  const cancelled = await fetchAllPages<any>((from, to) => db.from('events').select('id, title, venue_id, start_date')
+    .gte('start_date', new Date().toISOString()).eq('status', 'cancelled').is('merged_into', null).order('id').range(from, to))
+  for (const c of cancelled) {
+    const live = liveByKey.get(twinKey(c))
+    if (!live || live.id === c.id) continue
+    res.cancelledTwinsMerged++
+    if (res.examples.length < 50) res.examples.push(`cancelled copy: ${c.title} -> live ${live.slug}`)
+    if (!dryRun) await db.from('events').update({ merged_into: live.id }).eq('id', c.id).is('merged_into', null)
+  }
+  if (!dryRun && (res.merged || res.extrasMerged || res.cancelledTwinsMerged)) {
     const { error } = await db.rpc('refresh_event_canonical')
     if (error) throw new Error(`refresh_event_canonical: ${error.message}`)
   }

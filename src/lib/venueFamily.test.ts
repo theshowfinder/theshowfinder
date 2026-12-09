@@ -213,3 +213,12 @@ describe('Ticketmaster ticket types and tour-name variants at one venue', () => 
     assert.equal(findDuplicateGroups([tmEv('a', 'Mon 28th Dec - Real Deal Comedy Jam'), tmEv('b', 'Mon 28th Dec - Stand Up Comedy Show')], () => false).length, 0)
   })
 })
+
+test('hotel / premium experience listings are extras (audit 9 Dec 2026)', async () => {
+  const { isExtraTitle } = await import('./eventTitles.ts')
+  assert.equal(isExtraTitle('Official Premium Ticket & Hotel Experiences'), true)
+  assert.equal(isExtraTitle('Muse - Official Premium Ticket & Hotel Experiences'), true)
+  assert.equal(isExtraTitle('Kings of Leon + Bastille - Official Ticket and Hotel Bundls'), true)
+  assert.equal(isExtraTitle('Premium Lager Festival'), false)
+  assert.equal(isExtraTitle('The Hotel Cafe Tour'), false)
+})

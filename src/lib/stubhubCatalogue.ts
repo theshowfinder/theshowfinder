@@ -6,6 +6,7 @@ import { LIVE_EVENT_STATUSES } from '@/lib/listedEvents'
 import { fetchAllPages } from '@/lib/pagedFetch'
 import { chooseEventUrl, dateOnly, decide, type LinkedRow, type StEvent, type StRow } from '@/lib/seeTicketsMatchRules'
 import { ukToday } from '@/lib/ukTime'
+import { stubhubEventId, planStubHubMove } from '@/lib/stubhubMoves'
 
 const CATALOG_ID = process.env.STUBHUB_IMPACT_CATALOG_ID || '17571'
 // The catalog prices in US dollars; shown in pounds. Override with STUBHUB_USD_PER_GBP if the rate drifts.
@@ -179,7 +180,7 @@ async function loadEvents(db: Db): Promise<SiteEvent[]> {
 
 export type StubHubMatchResult = {
   checked: number; autoMatched: number; review: number; noMatch: number; unchanged: number; errors: number
-  dryRun: boolean; samples: string[]; links?: StubHubLinkResult; durationMs: number
+  dryRun: boolean; samples: string[]; links?: StubHubLinkResult; moves?: StubHubMoveResult; durationMs: number
 }
 
 export async function matchStubHubCatalogue(options: { full?: boolean; dryRun?: boolean; deadlineMs?: number } = {}): Promise<StubHubMatchResult> {
@@ -232,8 +233,49 @@ export async function matchStubHubCatalogue(options: { full?: boolean; dryRun?: 
     const at = new Date().toISOString()
     for (let i = 0; i < stamp.length; i += 200) await loose.from('stubhub_catalogue_events').update({ match_checked_at: at }).in('id', stamp.slice(i, i + 200))
   }
+  out.moves = await followStubHubMoves({ dryRun })
   out.links = await reconcileStubHubLinks({ dryRun })
   out.durationMs = Date.now() - t0
+  return out
+}
+
+export type StubHubMoveResult = { moved: number; merged: number; samples: string[] }
+
+/**
+ * Pages we created from StubHub follow StubHub when the show moves (same StubHub event id, new date and URL): moved to
+ * the new date and relinked, or folded into our page that already has the new date. Runs before the link reconcile.
+ */
+export async function followStubHubMoves(options: { dryRun?: boolean } = {}): Promise<StubHubMoveResult> {
+  const db = createAdminClient() as unknown as Loose
+  const out: StubHubMoveResult = { moved: 0, merged: 0, samples: [] }
+  type Ev = { id: string; title: string; slug: string; start_date: string; source_url: string | null }
+  const since = new Date(Date.now() - 86_400_000).toISOString()
+  const ours = await fetchAllPages<Ev>((from, to) => db.from('events').select('id, title, slug, start_date, source_url')
+    .eq('source', 'stubhub').is('merged_into', null).gte('start_date', since).in('status', LIVE_EVENT_STATUSES).order('id', { ascending: true }).range(from, to) as Page<Ev>)
+  if (!ours.length) return out
+  type Row = { id: string; url: string; event_date: string | null; event_time: string | null; matched_event_id: string | null }
+  const rows = await fetchAllPages<Row>((from, to) => db.from('stubhub_catalogue_events').select('id, url, event_date, event_time, matched_event_id')
+    .is('gone_at', null).gte('event_date', ukToday()).order('id', { ascending: true }).range(from, to) as Page<Row>)
+  const byId = new Map<string, Row>()
+  for (const r of rows) { const k = stubhubEventId(r.url); if (k) byId.set(k, r) }
+  for (const e of ours) {
+    const row = byId.get(stubhubEventId(e.source_url) ?? stubhubEventId(e.slug) ?? '')
+    const plan = planStubHubMove(e, row)
+    if (!plan || !row) continue
+    if (plan.kind === 'merge') {
+      out.merged++
+      if (out.samples.length < 30) out.samples.push(`merge: ${e.title} ${e.start_date.slice(0, 10)} -> ${row.event_date}`)
+      if (!options.dryRun) await db.from('events').update({ merged_into: plan.into }).eq('id', e.id).is('merged_into', null)
+    } else {
+      out.moved++
+      if (out.samples.length < 30) out.samples.push(`move: ${e.title} ${e.start_date.slice(0, 10)} -> ${row.event_date} ${row.event_time ?? ''}`)
+      if (!options.dryRun) {
+        await db.from('events').update({ start_date: plan.start, source_url: plan.url, updated_at: new Date().toISOString() }).eq('id', e.id)
+        // Ours now: the link reconcile below puts the StubHub button back on this page.
+        await db.from('stubhub_catalogue_events').update({ matched_event_id: e.id, match_status: 'approved_existing', match_reason: 'Our StubHub page, moved with the show', match_checked_at: new Date().toISOString() }).eq('id', row.id)
+      }
+    }
+  }
   return out
 }
 
