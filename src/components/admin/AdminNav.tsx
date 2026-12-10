@@ -6,11 +6,12 @@ import { usePathname } from 'next/navigation'
 // The admin's tabs, grouped by job (Chris, 2 Dec 2026: organised so it's easy to see what needs doing).
 // To do is the home page: one list of what needs Chris, most urgent first. Every other page sits under one tab.
 const TABS: Array<{ label: string; href: string; pages: Array<[string, string]> }> = [
-  { label: 'To do', href: '/admin', pages: [['/admin', 'Needs you'], ['/admin/decisions', 'Data decisions'], ['/admin/listing-check', 'Listing check']] },
-  { label: 'Ticketing', href: '/admin/event-submissions', pages: [['/admin/event-submissions', 'Organiser listings'], ['/admin/ticket-sales', 'Ticket sales'], ['/admin/organisers', 'Promoters to contact']] },
-  { label: 'Advertising', href: '/admin/advertiser-applications', pages: [['/admin/advertiser-applications', 'New advertisers'], ['/admin/local-businesses', 'Live businesses'], ['/admin/outreach', 'Outreach'], ['/admin/outreach/review', 'Quick review']] },
-  { label: 'Content', href: '/admin/news', pages: [['/admin/news', 'News inbox'], ['/admin/social', 'Social posts'], ['/admin/newsletter', 'Newsletter']] },
-  { label: 'Audience', href: '/admin/subscribers', pages: [['/admin/subscribers', 'Subscribers'], ['/admin/unsubscribes', 'Unsubscribes'], ['/admin/backlinks', 'Backlinks']] },
+  // Regrouped 10 Dec 2026 (Chris: "logical, with the things I use a lot easy to get to"). Home has quick links with counts.
+  { label: 'Home', href: '/admin', pages: [['/admin', 'Home'], ['/admin/decisions', 'Data decisions'], ['/admin/listing-check', 'Listing check']] },
+  { label: 'Social & news', href: '/admin/social', pages: [['/admin/social', 'Social posts'], ['/admin/news', 'News inbox'], ['/admin/newsletter', 'Newsletter'], ['/admin/subscribers', 'Subscribers']] },
+  { label: 'Ticketing', href: '/admin/event-submissions', pages: [['/admin/event-submissions', 'Organiser listings'], ['/admin/ticket-sales', 'Ticket sales']] },
+  { label: 'Advertisers', href: '/admin/advertiser-applications', pages: [['/admin/advertiser-applications', 'New advertisers'], ['/admin/local-businesses', 'Live businesses']] },
+  { label: 'Outreach', href: '/admin/outreach', pages: [['/admin/outreach', 'Advertisers'], ['/admin/outreach/review', 'Quick review'], ['/admin/organisers', 'Promoters'], ['/admin/backlinks', 'Backlinks'], ['/admin/unsubscribes', 'Unsubscribes']] },
   { label: 'Shows & data', href: '/admin/events', pages: [['/admin/events', 'Events'], ['/admin/artists', 'Artists'], ['/admin/ticket-links', 'Ticket links'], ['/admin/feeds', 'Feeds & matching'], ['/admin/ticketmaster', 'Ticketmaster'], ['/admin/gigsberg', 'Gigsberg'], ['/admin/see-tickets', 'See Tickets'], ['/admin/unmatched', 'Unmatched'], ['/admin/local-events', 'Local listings']] },
   { label: 'System', href: '/admin/health', pages: [['/admin/health', 'Health'], ['/admin/intelligence', 'Intelligence']] },
 ]
@@ -18,7 +19,7 @@ const TABS: Array<{ label: string; href: string; pages: Array<[string, string]> 
 const under = (path: string, href: string) => href === '/admin' ? path === '/admin' : path === href || path.startsWith(href + '/')
 
 function activeTab(path: string) {
-  const extra: Record<string, string> = { '/admin/platforms': 'Shows & data', '/admin/today': 'To do' }
+  const extra: Record<string, string> = { '/admin/platforms': 'Shows & data', '/admin/today': 'Home' }
   const byExtra = Object.entries(extra).find(([p]) => under(path, p))?.[1]
   return TABS.find(t => t.label === byExtra) ?? TABS.find(t => t.pages.some(([href]) => under(path, href))) ?? TABS[0]
 }
