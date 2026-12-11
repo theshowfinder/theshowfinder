@@ -66,7 +66,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   let lastError: unknown
   for (let attempt = 1; attempt <= attempts; attempt++) {
     const controller = new AbortController()
-    const timeout = setTimeout(() => controller.abort(), init.body ? 8000 : 15000)
+    const timeout = setTimeout(() => controller.abort(), init.body ? 8000 : 25000)
     try {
       const response = await fetch(`${GIGSBERG_AFFILIATE_BASE}${path}`, {
         ...init,

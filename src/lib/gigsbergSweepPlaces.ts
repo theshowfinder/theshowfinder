@@ -15,3 +15,21 @@ export function sweepPlaces(cities: readonly string[], venueCities: readonly (st
   }
   return [...cities, ...[...towns.values()].sort((a, b) => a.localeCompare(b))]
 }
+
+/** Date windows for one big place: month by month for the next 6 months, then 3 months at a time (pure). */
+export function dateWindows(from: string, to: string): Array<[string, string]> {
+  const out: Array<[string, string]> = []
+  const iso = (d: Date) => d.toISOString().slice(0, 10)
+  let start = new Date(`${from}T00:00:00Z`)
+  const end = new Date(`${to}T00:00:00Z`)
+  let i = 0
+  while (start <= end) {
+    const next = new Date(start)
+    next.setUTCMonth(next.getUTCMonth() + (i < 6 ? 1 : 3))
+    const last = new Date(next.getTime() - 86_400_000)
+    out.push([iso(start), iso(last < end ? last : end)])
+    start = next; i++
+  }
+  return out
+}
+

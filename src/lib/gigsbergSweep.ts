@@ -9,10 +9,10 @@
 import { createAdminClient } from '@/lib/supabase/admin'
 import { CITIES } from '@/lib/cities'
 import { fetchAllPages } from '@/lib/pagedFetch'
-import { sweepPlaces } from '@/lib/gigsbergSweepPlaces'
+import { sweepPlaces, dateWindows } from '@/lib/gigsbergSweepPlaces'
 import { getGigsbergAffiliateEvent, searchGigsbergAffiliateEvents, type GigsbergAffiliateEvent } from '@/lib/gigsbergAffiliate'
 import {
-  catalogueRowChanged, fetchCityEvents, horizonIso, isUKEvent, todayIso, toCatalogueRow,
+  catalogueRowChanged, horizonIso, isUKEvent, todayIso, toCatalogueRow,
   type ExistingCatalogueRow,
 } from '@/lib/gigsbergCatalogue'
 
@@ -33,7 +33,7 @@ interface StateRow {
 
 const LOCK_STALE_MS = 6 * 60_000
 const STOP_MARGIN_MS = 30_000         // never start a city group with less than this left
-const CITY_GROUP = 6                  // cities fetched in parallel
+const CITY_GROUP = 4                  // places fetched in parallel (6 overloaded Gigsberg on the big cities)
 const PAGE_CONCURRENCY = 3            // extra pages of one big city (London) fetched in parallel
 const PAGE_SIZE = 100
 const IDLE_AFTER_COMPLETE_MS = 3 * 3_600_000
@@ -52,6 +52,8 @@ export interface GigsbergSweepStats {
   failedCities: number
   errors: number
   apiMs?: number               // total time spent waiting on Gigsberg's event search
+  windows?: number             // date windows used for big places
+  failedWindows?: number       // windows that failed (their events are retried next lap)
   sampleNew?: string[]
 }
 
@@ -78,27 +80,58 @@ async function loadExisting(loose: Loose, ids: number[]): Promise<Map<number, Ex
   return map
 }
 
-/** One city's events. After page 1 reports the total, the remaining pages are fetched a few at a time. */
-async function fetchCityFast(city: string, from: string, to: string, stats: GigsbergSweepStats): Promise<{ events: GigsbergAffiliateEvent[]; pages: number }> {
+/** Above this many events a place is fetched in date windows: one huge query (London) is what timed out. */
+const WINDOW_ABOVE = 300
+
+/**
+ * One place's events (11 Dec 2026 rebuild). Small towns: one query, paged. Big places, or any place whose
+ * first query fails: split into date windows, each paged on its own, so one slow or failed window no longer
+ * throws away the whole city. Big cities were failing every lap (London only +53 new shows from 1 Nov to 11 Dec).
+ */
+async function fetchCityFast(city: string, from: string, to: string, stats: GigsbergSweepStats): Promise<{ events: GigsbergAffiliateEvent[]; pages: number; failedWindows: number }> {
   const timed = async <T>(fn: () => Promise<T>): Promise<T> => {
     const t = Date.now()
     try { return await fn() } finally { stats.apiMs = (stats.apiMs ?? 0) + (Date.now() - t) }
   }
-  const first = await timed(() => searchGigsbergAffiliateEvents({ city, date_from: from, date_to: to, page: 1, per_page: PAGE_SIZE }))
-  const events = [...(first.items ?? [])]
-  const total = Number(first.total)
-  if (!Number.isFinite(total) || events.length < PAGE_SIZE || !first.nextPage) {
-    // Unknown total or a single page: fall back to the sequential walker for anything beyond page 1.
-    if (events.length >= PAGE_SIZE && first.nextPage) return fetchCityEvents(city, from, to)
-    return { events, pages: 1 }
+  const pagesOf = async (a: string, b: string, first?: Awaited<ReturnType<typeof searchGigsbergAffiliateEvents>>) => {
+    const p1 = first ?? await timed(() => searchGigsbergAffiliateEvents({ city, date_from: a, date_to: b, page: 1, per_page: PAGE_SIZE }))
+    const events = [...(p1.items ?? [])]
+    const total = Number(p1.total)
+    if (events.length < PAGE_SIZE || !p1.nextPage) return { events, pages: 1 }
+    const lastPage = Number.isFinite(total) && total > 0 ? Math.ceil(total / PAGE_SIZE) : 50
+    let pages = 1
+    for (let page = 2; page <= lastPage; page += PAGE_CONCURRENCY) {
+      const batch = Array.from({ length: Math.min(PAGE_CONCURRENCY, lastPage - page + 1) }, (_, i) => page + i)
+      const results = await Promise.all(batch.map(n => timed(() => searchGigsbergAffiliateEvents({ city, date_from: a, date_to: b, page: n, per_page: PAGE_SIZE }))))
+      pages += batch.length
+      let short = false
+      for (const r of results) { events.push(...(r.items ?? [])); if ((r.items ?? []).length < PAGE_SIZE) short = true }
+      if (short) break
+    }
+    return { events, pages }
   }
-  const lastPage = Math.ceil(total / PAGE_SIZE)
-  for (let page = 2; page <= lastPage; page += PAGE_CONCURRENCY) {
-    const batch = Array.from({ length: Math.min(PAGE_CONCURRENCY, lastPage - page + 1) }, (_, i) => page + i)
-    const results = await Promise.all(batch.map(n => timed(() => searchGigsbergAffiliateEvents({ city, date_from: from, date_to: to, page: n, per_page: PAGE_SIZE }))))
-    for (const r of results) events.push(...(r.items ?? []))
+
+  let first: Awaited<ReturnType<typeof searchGigsbergAffiliateEvents>> | null = null
+  try { first = await timed(() => searchGigsbergAffiliateEvents({ city, date_from: from, date_to: to, page: 1, per_page: PAGE_SIZE })) } catch { first = null }
+  if (first && !(Number(first.total) > WINDOW_ABOVE)) {
+    const r = await pagesOf(from, to, first)
+    return { ...r, failedWindows: 0 }
   }
-  return { events, pages: lastPage }
+
+  const events: GigsbergAffiliateEvent[] = []
+  let pages = first ? 1 : 0, failedWindows = 0
+  for (const [a, b] of dateWindows(from, to)) {
+    try {
+      const r = await pagesOf(a, b)
+      events.push(...r.events); pages += r.pages
+    } catch (err) {
+      failedWindows++
+      console.error(`[gigsberg-sweep] ${city} ${a}..${b} failed: ${err instanceof Error ? err.message : err}`)
+    }
+  }
+  stats.windows = (stats.windows ?? 0) + dateWindows(from, to).length
+  if (failedWindows === dateWindows(from, to).length) throw new Error(`all ${failedWindows} date windows failed`)
+  return { events, pages, failedWindows }
 }
 
 /** Record one group of fetched events. Dry mode only counts; live mode upserts changed rows and stamps the rest as seen. */
@@ -214,6 +247,8 @@ export async function runGigsbergSweep(opts: { deadlineMs: number; force?: boole
           }
           stats.cities++
           stats.pages += r.value.pages
+          // A big city with a failed window still records what it got, but the lap is not used for removals.
+          if (r.value.failedWindows) { stats.failedWindows = (stats.failedWindows ?? 0) + r.value.failedWindows; stats.failedCities++ }
           for (const ev of r.value.events) if (isUKEvent(ev)) unique.set(ev.id, toCatalogueRow(ev))
         })
         stats.seen += unique.size

@@ -36,6 +36,14 @@ export async function loadTodo(site = ''): Promise<TodoItem[]> {
   // A job counts as failed only if its most recent run failed (a later good run means it recovered).
   const latest = new Map<string, { job: string; status: string; error: string | null }>()
   for (const r of runsRes as Array<{ job: string; status: string; error: string | null }>) if (!latest.has(r.job)) latest.set(r.job, r)
+  // Gigsberg: a "complete" lap means every place fetched without a failure. None for 2 days = shows are being missed
+  // (11 Dec 2026: big cities failed every lap for weeks without anyone seeing it).
+  const failedJobs = [...latest.values()].filter(r => r.status === 'error').map(r => ({ job: r.job, error: r.error }))
+  try {
+    const { data: gb } = await db.from('gigsberg_sweep_state').select('completed_cycle_started_at').eq('id', 1).maybeSingle()
+    const last = gb?.completed_cycle_started_at ? Date.parse(gb.completed_cycle_started_at) : 0
+    if (now - last > 2 * 86_400_000) failedJobs.push({ job: 'sync-gigsberg-sweep', error: `No complete Gigsberg lap since ${last ? new Date(last).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : 'ever'}: some cities keep failing, so new Gigsberg shows are being missed` })
+  } catch { /* fail soft */ }
   const counts: TodoCounts = {
     listingsWaiting,
     listingsSoon: (soonRows as Array<{ title: string; start_date: string }>).map(r => ({ title: r.title, date: new Date(r.start_date).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'Europe/London' }) })),
@@ -44,7 +52,7 @@ export async function loadTodo(site = ''): Promise<TodoItem[]> {
     outreachReplies, organiserReplies, promotersOpenedLink, newsToReview, socialReady,
     decisions: mergeReviews + stReview + gbCheck,
     listingChecks,
-    failedJobs: [...latest.values()].filter(r => r.status === 'error').map(r => ({ job: r.job, error: r.error })),
+    failedJobs,
     businessesToReview,
   }
   return buildTodo(counts, site)
