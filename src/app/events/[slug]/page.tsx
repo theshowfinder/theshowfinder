@@ -325,9 +325,10 @@ function buildProviders(event: Pick<EventDetail, 'slug' | 'title' | 'status' | '
   const has = (name: string) => resale.some(r => r.name === name)
   if (isLocal) return { primary, resale }
   if (!has('Viagogo')) resale.push({ name: 'Viagogo', bg: '#00a650', href: outLink('vg', `https://www.viagogo.co.uk/search?q=${q}`), price: 'Search resale' })
-  // No StubHub search button: our StubHub link is StubHub International (Impact), whose UK site has no search page,
-  // and stubhub.com is the separate US company, so Impact rejects it ("link is malformed"). StubHub shows only
-  // where the nightly StubHub catalog import found the show (stubhub_url, with its price).
+  // StubHub search when the nightly catalog import has no page for this show (11 Dec 2026). The affiliate feed is only
+  // part of StubHub's UK stock (Mastodon at Brixton: on StubHub, not in the feed). stubhub.co.uk/find/s/?q= is the UK
+  // site's own search (checked 11 Dec), so it goes through the same Impact template as the catalog links.
+  if (!has('StubHub')) resale.push({ name: 'StubHub', bg: '#400078', href: outLink('sh', `https://www.stubhub.co.uk/find/s/?q=${q}`), price: 'Search resale' })
   resale.push({ name: 'Vivid Seats', bg: '#02044a', href: outLink('vs', `https://www.vividseats.com/search?searchTerm=${q}`), price: 'Search resale' })
   return { primary, resale }
 }
