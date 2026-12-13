@@ -85,6 +85,12 @@ export async function publishSubmission(db: Db, submissionId: string): Promise<s
   const venueId = await resolveVenue(db, sub.venue_name, sub.city, sub.postcode, sub.town)
   const featured = !!sub.boost_paid_at || sub.boost === 'first_free' || promoterActive(org)
   const slug = `${slugify(sub.title) || 'event'}-${short()}`
+  // events.source_url is unique. A run of dates (13 Dec 2026: The Revival, 6 nights on one Ticket Tailor link) shares
+  // one ticket link, so only the first date may carry it as source_url; every date keeps it in own_ticket_url.
+  const { data: taken } = sub.ticket_url
+    ? await db.from('events').select('id').eq('source_url', sub.ticket_url).limit(1) as unknown as { data: { id: string }[] | null }
+    : { data: [] }
+  const sourceUrl = sub.ticket_url && !(taken ?? []).length ? sub.ticket_url : null
   const { data: ev, error } = await db.from('events').insert({
     title: sub.title,
     slug,
@@ -97,7 +103,7 @@ export async function publishSubmission(db: Db, submissionId: string): Promise<s
     price_from: sub.price_from,
     own_ticket_url: sub.ticket_url,
     source: 'organiser',
-    source_url: sub.ticket_url,
+    source_url: sourceUrl,
     organiser_id: sub.organiser_id,
     is_featured: featured,
     boost_until: featured ? sub.start_date : null,
