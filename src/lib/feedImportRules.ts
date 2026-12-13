@@ -76,6 +76,10 @@ export function skipReason(row: FeedRow, sameDay: KnownEvent[], today: string): 
   if (!row.event_date || row.event_date <= today) return 'not_in_future'
   const city = normalize(row.city)
   for (const e of sameDay) {
+    // A "Venue Premium Tickets" / VIP / lounge listing is not the show (13 Dec 2026: André Rieu at Wembley, Newcastle
+    // and Leeds had only Ticketmaster's premium listing, so Gigsberg's real show was skipped as a duplicate and the
+    // site had no proper page). The nightly merge folds the premium listing into the new page.
+    if (isPackageOrClassTitle(e.title)) continue
     const sameCity = normalize(e.city) === city
     const titleHit = (() => {
       const a = normalize(row.name), b = normalize(e.title)

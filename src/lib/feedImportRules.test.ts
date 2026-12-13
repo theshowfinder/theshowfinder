@@ -20,6 +20,11 @@ describe('skipReason', () => {
     assert.equal(skipReason(row(), [known({ title: 'Black Stone Cherry', venue: 'Rock City' })], today), 'duplicate')
     assert.equal(skipReason(row(), [known({ title: 'Black Stone Cherry', city: 'Leeds', venue: 'O2 Academy' })], today), null)
   })
+  test('a premium-only Ticketmaster listing does not block the real show (André Rieu, Wembley, 13 Dec 2026)', () => {
+    const r = row({ name: 'André Rieu', venue: 'OVO Arena Wembley', city: 'London' })
+    assert.equal(skipReason(r, [known({ title: 'Andre Rieu - Venue Premium Tickets', city: 'London', venue: 'OVO Arena Wembley' })], today), null)
+    assert.equal(skipReason(r, [known({ title: 'Andre Rieu', city: 'London', venue: 'OVO Arena Wembley' })], today), 'duplicate')
+  })
   test('packages, past shows, missing venue/city/link and junk names are never imported', () => {
     assert.equal(skipReason(row({ name: 'Gladiators Live - Venue Premium Tickets' }), [], today), 'package')
     assert.equal(skipReason(row({ event_date: '2026-10-20' }), [], today), 'not_in_future')
