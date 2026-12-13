@@ -52,7 +52,7 @@ export interface MergeRunResult {
   examples: string[]
 }
 
-const EVENT_COLUMNS = 'id, slug, title, start_date, created_at, status, source, ticketmaster_id, tickets_url, own_ticket_url, see_tickets_affiliate_url, gigsberg_url, gigsberg_affiliate_url, gigsberg_inventory_status, viagogo_url, stubhub_url, venue_id, details, info_links'
+const EVENT_COLUMNS = 'id, slug, title, start_date, created_at, status, source, ticketmaster_id, tickets_url, own_ticket_url, see_tickets_affiliate_url, gigsberg_url, gigsberg_affiliate_url, gigsberg_inventory_status, viagogo_url, stubhub_url, venue_id, details, info_links, resale_from, stubhub_from'
 
 async function loadCandidates(db: Db): Promise<{ events: MergeEvent[]; localSources: Set<string> }> {
   const now = new Date().toISOString()
@@ -111,11 +111,12 @@ async function mergeOne(db: Db, keep: MergeEvent, dup: MergeEvent, isLocal: bool
   }
   const see = take('see_tickets_affiliate_url', 'See Tickets')
   const gig = take('gigsberg_affiliate_url', 'Gigsberg')
+  // The price travels with its link, so the moved button still says "from £X" straight away (13 Dec 2026).
   if (gig === 'moved') {
-    for (const f of ['gigsberg_url', 'gigsberg_inventory_status'] as const) if (!keep[f] && dup[f]) { patch[f] = dup[f]; (keep as any)[f] = dup[f] }
+    for (const f of ['gigsberg_url', 'gigsberg_inventory_status', 'resale_from'] as const) if (!(keep as any)[f] && (dup as any)[f]) { patch[f] = (dup as any)[f]; (keep as any)[f] = (dup as any)[f] }
   }
   take('viagogo_url', 'Viagogo')
-  take('stubhub_url', 'StubHub')
+  if (take('stubhub_url', 'StubHub') === 'moved' && (dup as any).stubhub_from && !(keep as any).stubhub_from) { patch.stubhub_from = (dup as any).stubhub_from; (keep as any).stubhub_from = (dup as any).stubhub_from }
   if (isLocal) {
     // The council / tourism listing page is information, not a seller: kept as data, not as a button.
     if (dup.own_ticket_url) {

@@ -11,9 +11,11 @@ import { demandScore } from './highDemandScore'
 type VenueJoin = { id: string; name: string; slug: string | null; city: string; postcode: string; capacity: number | null }
 type Row = Record<string, unknown> & {
   id: string; title: string; status: string; category: string | null; source: string | null; start_date: string; onsale_date: string | null
-  stubhub_url: string | null; stubhub_from: number | null; gigsberg_inventory_status: string | null
+  stubhub_url: string | null; stubhub_from: number | null; resale_from: number | null; gigsberg_inventory_status: string | null
   gigsberg_highlighted: boolean | null; gigsberg_highlight_until: string | null; venue: VenueJoin | null
 }
+
+const cheapest = (...p: Array<number | null | undefined>) => { const v = p.filter((x): x is number => typeof x === 'number' && x > 0); return v.length ? Math.min(...v) : null }
 
 export type DemandEvent = EventWithVenue & { demand_score: number; resale_from: number | null }
 
@@ -37,7 +39,7 @@ export async function fetchHighDemandEvents(supabase: SupabaseClient, { limit = 
       gigsberg_available: r.gigsberg_inventory_status === 'available', stubhub: !!r.stubhub_url,
       gigsberg_highlighted: r.gigsberg_highlighted, gigsberg_highlight_until: r.gigsberg_highlight_until,
     }, now)
-    return { ...rowToEventWithVenue(r), demand_score: score, resale_from: r.stubhub_from ?? null } as DemandEvent
+    return { ...rowToEventWithVenue(r), demand_score: score, resale_from: cheapest(r.gigsberg_inventory_status === 'available' ? r.resale_from : null, r.stubhub_url ? r.stubhub_from : null) } as DemandEvent
   }).filter(e => e.demand_score > 0)
     .sort((a, b) => b.demand_score - a.demand_score || a.start_date.localeCompare(b.start_date))
 
