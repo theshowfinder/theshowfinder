@@ -15,6 +15,7 @@ import { fetchAllPages } from '@/lib/pagedFetch'
 import { LIVE_EVENT_STATUSES } from '@/lib/listedEvents'
 import { isExtraTitle, isPackageOrClassTitle } from '@/lib/eventTitles'
 import { findDuplicateGroups, findExtraHomes, keepReason, type DuplicateGroup, type GroupEvent } from '@/lib/venueFamily'
+import { decideMatch, dateOnly, londonMinutes, type CatalogueRow, type ShowfinderEvent } from '@/lib/gigsbergMatchScoring'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Db = any
@@ -46,6 +47,8 @@ export interface MergeRunResult {
   extrasToReview: number
   /** Cancelled copies folded into the live listing of the same show (same title, building and start). */
   cancelledTwinsMerged: number
+  /** Pages made from Gigsberg / StubHub listings folded into the Ticketmaster listing that arrived later. */
+  feedPagesAdopted: number
   examples: string[]
 }
 
@@ -172,7 +175,7 @@ export async function mergeVenueFamilyDuplicates(opts: { dryRun?: boolean; limit
   const { data: decided } = await db.from('event_merge_reviews').select('group_key, status').neq('status', 'open')
   const decidedKeys = new Map(((decided ?? []) as any[]).map(r => [r.group_key, r.status]))
 
-  const res: MergeRunResult = { dryRun, eventsScanned: events.length, groups: groups.length, confident: 0, merged: 0, duplicatesMerged: 0, sentToReview: 0, alreadyDecided: 0, linkClashes: 0, linksMoved: 0, extrasMerged: 0, extrasToReview: 0, cancelledTwinsMerged: 0, examples: [] }
+  const res: MergeRunResult = { dryRun, eventsScanned: events.length, groups: groups.length, confident: 0, merged: 0, duplicatesMerged: 0, sentToReview: 0, alreadyDecided: 0, linkClashes: 0, linksMoved: 0, extrasMerged: 0, extrasToReview: 0, cancelledTwinsMerged: 0, feedPagesAdopted: 0, examples: [] }
   let done = 0
   for (const g of groups) {
     if (decidedKeys.get(g.key) === 'not_duplicate') { res.alreadyDecided++; continue }
@@ -233,7 +236,46 @@ export async function mergeVenueFamilyDuplicates(opts: { dryRun?: boolean; limit
     if (res.examples.length < 50) res.examples.push(`cancelled copy: ${c.title} -> live ${live.slug}`)
     if (!dryRun) await db.from('events').update({ merged_into: live.id }).eq('id', c.id).is('merged_into', null)
   }
-  if (!dryRun && (res.merged || res.extrasMerged || res.cancelledTwinsMerged)) {
+  // Feed pages adopted (13 Dec 2026: André Rieu, Nottingham 24 Sep 2027). When Gigsberg or StubHub lists a show before
+  // Ticketmaster does, the feed import makes its own page; when Ticketmaster lists it later ("ANDRÉ RIEU and his Johann
+  // Strauss Orchestra World Tour 2027", 18:30 vs Gigsberg's 19:00) the titles and times differ, so the groups above
+  // miss it and the Ticketmaster page had no Gigsberg button. Same venue record, same UK day, and the Gigsberg matcher
+  // (artist in the title, showtime check, two-shows-a-day rules) must be confident; then the feed page folds in.
+  const merged = new Set<string>()
+  const ticketmasterByDay = new Map<string, MergeEvent[]>()
+  for (const e of shows) if (!e.source && e.tickets_url) {
+    const k = `${e.venue_id}|${dateOnly(e.start_date)}`
+    ticketmasterByDay.set(k, [...(ticketmasterByDay.get(k) ?? []), e])
+  }
+  const asCandidate = (e: MergeEvent): ShowfinderEvent => ({
+    id: e.id, title: e.title, start_date: e.start_date, gigsberg_affiliate_url: e.gigsberg_affiliate_url ?? null,
+    venue: { name: e.venue.name ?? "", city: e.venue.city ?? "" }, artists: (e.artists ?? []).map(a => ({ artist: a.name ? { name: a.name } : null })),
+  })
+  for (const f of shows) {
+    if (f.source !== 'gigsberg' && f.source !== 'stubhub') continue
+    const day = dateOnly(f.start_date)
+    const tms = ticketmasterByDay.get(`${f.venue_id}|${day}`) ?? []
+    if (!tms.length || decidedKeys.get(`feed:${f.id}`) === 'not_duplicate') continue
+    const mins = londonMinutes(f.start_date)
+    const row: CatalogueRow = {
+      id: 0, name: f.title, event_date: day, venue: f.venue.name, city: f.venue.city ?? null, performer1: f.title, performer2: null,
+      url: f.gigsberg_affiliate_url ?? f.stubhub_url ?? '', matched_event_id: null,
+      event_time: mins !== null ? `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}:00` : null,
+    }
+    const d = decideMatch(row, tms.map(asCandidate))
+    if (d.status !== 'auto_matched' || !d.event) continue
+    const tm = tms.find(t => t.id === d.event!.id)
+    if (!tm || merged.has(f.id)) continue
+    merged.add(f.id)
+    res.feedPagesAdopted++
+    if (res.examples.length < 60) res.examples.push(`feed page: ${f.title} (${f.source}) -> ${tm.slug}`)
+    if (!dryRun) {
+      const r = await mergeOne(db, tm, f, false)
+      res.linksMoved += r.moved
+      if (r.clashes.length) await review(db, 'link_clash', `clash:feed:${f.id}`, { key: `feed:${f.id}`, keep: tm, duplicates: [f], events: [tm, f], confident: true, reasons: r.clashes } as unknown as DuplicateGroup<MergeEvent>, r.clashes)
+    }
+  }
+  if (!dryRun && (res.merged || res.extrasMerged || res.cancelledTwinsMerged || res.feedPagesAdopted)) {
     const { error } = await db.rpc('refresh_event_canonical')
     if (error) throw new Error(`refresh_event_canonical: ${error.message}`)
   }

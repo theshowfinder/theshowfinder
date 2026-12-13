@@ -277,3 +277,11 @@ describe('real cases from the review queue, 22 Oct 2026', () => {
     if (d.status === 'review') assert.equal(d.suggestion?.id, 's')
   })
 })
+
+test('a feed page meets the Ticketmaster listing that arrived later (André Rieu, 13 Dec 2026)', async () => {
+  const { decideMatch } = await import('./gigsbergMatchScoring.ts')
+  const row = (name: string) => ({ id: 0, name, event_date: '2027-09-24', venue: 'Motorpoint Arena Nottingham', city: 'Nottingham', performer1: name, performer2: null, url: '', matched_event_id: null, event_time: '19:00:00' })
+  const tm = (title: string) => ({ id: 'tm', title, start_date: '2027-09-24T17:30:00Z', gigsberg_affiliate_url: null, venue: { name: 'Motorpoint Arena Nottingham', city: 'Nottingham' }, artists: [] })
+  assert.equal(decideMatch(row('André Rieu'), [tm('ANDRÉ RIEU and his Johann Strauss Orchestra World Tour 2027')]).status, 'auto_matched')
+  assert.equal(decideMatch(row('Pet Shop Boys'), [tm('Mamma Mia! The Party')]).status, 'no_match')
+})
