@@ -60,6 +60,10 @@
       "schedule": "55 4 * * *"
     },
     {
+      "path": "/api/cron/merge-venues",
+      "schedule": "10 5,14 * * *"
+    },
+    {
       "path": "/api/cron/merge-duplicates",
       "schedule": "35 14 * * *"
     },

@@ -12,7 +12,7 @@ const TABS: Array<{ label: string; href: string; pages: Array<[string, string]> 
   { label: 'Ticketing', href: '/admin/event-submissions', pages: [['/admin/event-submissions', 'Organiser listings'], ['/admin/ticket-sales', 'Ticket sales']] },
   { label: 'Advertisers', href: '/admin/advertiser-applications', pages: [['/admin/advertiser-applications', 'New advertisers'], ['/admin/local-businesses', 'Live businesses']] },
   { label: 'Outreach', href: '/admin/outreach', pages: [['/admin/outreach', 'Advertisers'], ['/admin/outreach/review', 'Quick review'], ['/admin/organisers', 'Promoters'], ['/admin/backlinks', 'Backlinks'], ['/admin/unsubscribes', 'Unsubscribes']] },
-  { label: 'Shows & data', href: '/admin/events', pages: [['/admin/events', 'Events'], ['/admin/artists', 'Artists'], ['/admin/ticket-links', 'Ticket links'], ['/admin/feeds', 'Feeds & matching'], ['/admin/ticketmaster', 'Ticketmaster'], ['/admin/gigsberg', 'Gigsberg'], ['/admin/see-tickets', 'See Tickets'], ['/admin/unmatched', 'Unmatched'], ['/admin/local-events', 'Local listings']] },
+  { label: 'Shows & data', href: '/admin/events', pages: [['/admin/events', 'Events'], ['/admin/artists', 'Artists'], ['/admin/ticket-links', 'Ticket links'], ['/admin/feeds', 'Feeds & matching'], ['/admin/ticketmaster', 'Ticketmaster'], ['/admin/gigsberg', 'Gigsberg'], ['/admin/see-tickets', 'See Tickets'], ['/admin/unmatched', 'Unmatched'], ['/admin/local-events', 'Local listings'], ['/admin/venues', 'Venues']] },
   { label: 'System', href: '/admin/health', pages: [['/admin/health', 'Health'], ['/admin/intelligence', 'Intelligence']] },
 ]
 

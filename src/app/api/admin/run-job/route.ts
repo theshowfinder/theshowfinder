@@ -22,6 +22,7 @@ const RUNNABLE = new Set([
   'sync-stubhub',
   'match-stubhub',
   'merge-duplicates',
+  'merge-venues',
   'detect-new-shows',
   'outreach-find',
 ])

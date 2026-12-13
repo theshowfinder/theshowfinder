@@ -1,4 +1,4 @@
-import { notFound } from 'next/navigation'
+import { notFound, permanentRedirect } from 'next/navigation'
 import SetBrowseCity from '@/components/browse/SetBrowseCity'
 import Link from 'next/link'
 import { createPublicClient } from '@/lib/supabase/public'
@@ -42,11 +42,17 @@ export default async function VenueView({ slug, page }: { slug: string; page: nu
   // Fetch venue — first query so we have the ID for the events query
   const { data: venue } = await supabase
     .from('venues')
-    .select('id, name, slug, address, city, postcode, capacity, website, lat, lng')
+    .select('id, name, slug, address, city, postcode, capacity, website, lat, lng, details')
     .eq('slug', slug)
-    .single() as unknown as { data: VenueRow | null }
+    .single() as unknown as { data: (VenueRow & { details?: Record<string, unknown> | null }) | null }
 
   if (!venue) notFound()
+  // A merged duplicate record (src/lib/venueMerge.ts): its page moves to the venue that was kept.
+  const keptId = venue.details?.duplicate_of
+  if (typeof keptId === 'string') {
+    const { data: kept } = await supabase.from('venues').select('slug').eq('id', keptId).maybeSingle() as unknown as { data: { slug: string | null } | null }
+    if (kept?.slug && kept.slug !== slug) permanentRedirect(`/venues/${kept.slug}`)
+  }
 
   // Fetch upcoming events at this venue — paginated (not capped at an
   // arbitrary limit) so a busy venue's later shows aren't silently hidden.
