@@ -569,8 +569,12 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
   const imageUrl = eventImageUrl(event.image_url, event.category, event.title)
   const { primary, resale } = buildProviders(event, event.stubhub_url ? await loadStubHubFrom(event.id) : null)
   // Sold out at Ticketmaster but Gigsberg has it: that is where we send people (and earn).
-  const soldOutGigsberg = event.status === 'sold_out' ? resale.find(r => r.name === 'Gigsberg') ?? null : null
-  const moreOptions = soldOutGigsberg ? resale.filter(r => r.name !== 'Gigsberg') : resale
+  // Sold out at Ticketmaster: lead with Gigsberg, else StubHub (13 Dec 2026: both pay the best commission). A StubHub
+  // search counts too: it is the only way in for the small sold-out shows that are not in StubHub's feed.
+  const soldOutGigsberg = event.status === 'sold_out'
+    ? resale.find(r => r.name === 'Gigsberg') ?? resale.find(r => r.name === 'StubHub') ?? null
+    : null
+  const moreOptions = soldOutGigsberg ? resale.filter(r => r !== soldOutGigsberg) : resale
   // Search buttons (Viagogo / StubHub / Vivid Seats searches) are not sellers that hold this show.
   const sellerResale = resale.filter(r => r.price !== 'Search resale')
   const sellerCount = primary.length + sellerResale.length
@@ -1235,18 +1239,20 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
               <div className="bg-white border-2 rounded-2xl p-5 shadow-sm" style={{ borderColor: '#1a1f6e' }}>
                 <p className="text-xs font-extrabold uppercase tracking-widest text-red-600 mb-1">Sold out at Ticketmaster</p>
                 <p className="font-extrabold text-slate-900 text-lg leading-snug mb-4">
-                  {event.gigsberg_inventory_status === 'available' ? 'Tickets are still available on Gigsberg' : 'Check ticket availability on Gigsberg'}
+                  {soldOutGigsberg.name === 'StubHub'
+                    ? (soldOutGigsberg.price === 'Search resale' ? 'Look for resale tickets on StubHub' : 'Tickets are still available on StubHub')
+                    : event.gigsberg_inventory_status === 'available' ? 'Tickets are still available on Gigsberg' : 'Check ticket availability on Gigsberg'}
                 </p>
                 <TrackedTicketLink
                   href={soldOutGigsberg.href}
-                  provider="Gigsberg"
+                  provider={soldOutGigsberg.name}
                   section="primary"
                   context={event.slug}
                   className="flex items-center justify-between text-white rounded-xl px-5 py-4 hover:opacity-90 transition-opacity min-h-[60px]"
                   style={{ backgroundColor: soldOutGigsberg.bg }}
                 >
                   <div>
-                    <p className="font-extrabold text-base leading-none">Gigsberg</p>
+                    <p className="font-extrabold text-base leading-none">{soldOutGigsberg.name}{soldOutGigsberg.price && soldOutGigsberg.price !== 'Search resale' ? ` · ${soldOutGigsberg.price}` : ''}</p>
                     <p className="text-xs mt-0.5 opacity-70">Resale marketplace</p>
                   </div>
                   <span className="text-xl ml-3">→</span>
