@@ -94,11 +94,13 @@ export function AnnouncedCard({ event }: { event: EventWithVenue }) {
 }
 
 /** Gigsberg band: resale tickets listed now, with the resale from-price. */
-export function ResaleCard({ event }: { event: EventWithVenue & { resale_from?: number | null } }) {
+export function ResaleCard({ event, label }: { event: EventWithVenue & { resale_from?: number | null }; label?: string }) {
   const from = pounds(event.resale_from)
+  const text = label ? `${label}${from ? ` · from ${from}` : ''}` : from ? `Resale from ${from}` : 'Tickets listed now'
+  const soldOut = event.status === 'sold_out'
   return (
     <Overlay href={`/events/${event.slug}`} image={img(event)} className="aspect-[4/5]"
-      top={chip(from ? `Resale from ${from}` : 'Tickets listed now', { backgroundColor: '#FFD23F', color: '#1a1f6e' })}>
+      top={chip(text, soldOut ? { backgroundColor: '#E8003D', color: '#ffffff' } : { backgroundColor: '#FFD23F', color: '#1a1f6e' })}>
       <span className="block text-lg font-extrabold leading-tight line-clamp-2">{displayTitle(event.title)}</span>
       <span className="block text-xs text-white/75 mt-1 truncate">{venueLabel(event.venue_name, event.venue_city)}</span>
       <span className="block text-xs font-bold text-white/85 mt-1">{dateLine(event.start_date)}</span>

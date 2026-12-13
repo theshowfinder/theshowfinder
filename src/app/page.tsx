@@ -45,6 +45,8 @@ import { fetchEventsThisWeek, fetchOnSaleThisWeek, attachTourDateCounts, LIVE_EV
 import { listedEventsCount, dropDuplicateEvents } from '@/lib/listedEvents'
 import { CITIES } from '@/lib/cities'
 import { pickFeaturedShows } from '@/lib/featuredShows'
+import { fetchHighDemandEvents } from '@/lib/highDemand'
+import { demandLabel } from '@/lib/highDemandScore'
 import ScrollRail from '@/components/ScrollRail'
 import { WeekFeature, AnnouncedCard, ResaleCard, FeaturedGrid } from '@/components/home/HomeCards'
 import { isAttraction } from '@/lib/eventMix'
@@ -168,46 +170,27 @@ async function FeaturedEvents() {
   )
 }
 
-async function GigsbergHighlights() {
-  const supabase = createPublicClient()
-  const now = new Date().toISOString()
-  const { data } = await supabase
-    .from('events')
-    .select('*, venue:venues(id, name, slug, city, postcode, capacity)')
-    .eq('gigsberg_highlighted', true)
-    .eq('gigsberg_inventory_status', 'available')
-    .gte('gigsberg_highlight_until', now)
-    .gte('start_date', now)
-    .in('status', LIVE_EVENT_STATUSES)
-    .order('start_date', { ascending: true })
-    .limit(10) as unknown as { data: (Record<string, unknown> & { id: string; venue: { id: string; name: string; slug: string | null; city: string; postcode: string; capacity: number | null } | null })[] | null }
-
-  const events: EventWithVenue[] = await dropDuplicateEvents(supabase, (data ?? []).filter(row => row.venue).map(row => ({
-    ...row,
-    venue_id: row.venue!.id,
-    venue_name: row.venue!.name,
-    venue_slug: row.venue!.slug,
-    venue_city: row.venue!.city,
-    venue_postcode: row.venue!.postcode,
-    venue_capacity: row.venue!.capacity,
-  } as unknown as EventWithVenue)))
-
+// Hot tickets (13 Dec 2026): sold-out and high-demand shows with tickets on Gigsberg or StubHub, chosen automatically
+// (src/lib/highDemandScore.ts). Replaces the strip that only showed hand-highlighted Gigsberg shows; those still
+// rank near the top while their highlight lasts.
+async function HotTicketsStrip() {
+  const events = await fetchHighDemandEvents(createPublicClient(), { limit: 12 })
   if (!events.length) return null
   return (
     <section className="py-10 sm:py-14" style={{ backgroundColor: '#1a1f6e' }}>
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="flex items-end justify-between gap-4 mb-7">
           <div>
-            <p className="font-bold text-xs uppercase tracking-widest mb-1" style={{ color: '#FFD23F' }}>Resale on Gigsberg</p>
+            <p className="font-bold text-xs uppercase tracking-widest mb-1" style={{ color: '#FFD23F' }}>Hot tickets</p>
             <h2 className="text-2xl sm:text-3xl font-extrabold text-white">Sold out? Still available.</h2>
-            <p className="text-white/70 mt-2 text-sm">Fan-to-fan tickets listed right now for big UK shows.</p>
+            <p className="text-white/70 mt-2 text-sm">Big UK shows that sell fast, with tickets listed by fans right now.</p>
           </div>
-          <Link href="/gigsberg" className="text-sm font-semibold whitespace-nowrap text-white/60 hover:text-white transition-colors">
-            See all Gigsberg shows →
+          <Link href="/hot-tickets" className="text-sm font-semibold whitespace-nowrap text-white/60 hover:text-white transition-colors">
+            See all hot tickets →
           </Link>
         </div>
-        <ScrollRail label="Resale on Gigsberg" columns={4}>
-          {events.map(event => <ResaleCard key={event.id} event={event} />)}
+        <ScrollRail label="Hot tickets" columns={4}>
+          {events.map(event => <ResaleCard key={event.id} event={event} label={demandLabel(event)} />)}
         </ScrollRail>
       </div>
     </section>
@@ -539,7 +522,7 @@ export default function HomePage() {
 
       {/* ── RESALE ON GIGSBERG (best-paying seller; navy band) ─── */}
       <Suspense fallback={<HomeSectionSkeleton />}>
-        <GigsbergHighlights />
+        <HotTicketsStrip />
       </Suspense>
 
       {/* ── EVENTS THIS WEEK (national, biggest venues first) ───── */}
