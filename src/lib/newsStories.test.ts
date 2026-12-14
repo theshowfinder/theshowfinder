@@ -205,3 +205,13 @@ describe('news hooks: no "this autumn" for next year', () => {
     assert.equal(hookProblem('Sam Fender announces UK stadium tour for next year', d.facts, { requireName: true, now: NOW }), null)
   })
 })
+
+test('story image: never a Ticketmaster stock category photo when the act or show has its own', async () => {
+  const { storyImage } = await import('./newsStories.ts')
+  const stock = 'https://s1.ticketm.net/dam/c/0e7/9392e68d-b50d-4f8a-8a56-420695d520e7_106341_TABLET_LANDSCAPE_LARGE_16_9.jpg'
+  const show = 'https://s1.ticketm.net/dam/e/4ee/d3004da9-4862-4ed9-8488-bf4a6beca4ee_TABLET_LANDSCAPE_16_9.jpg'
+  const act = 'https://s1.ticketm.net/dam/a/c33/a418a3ec-9722-43d2-b4f1-df451fc1bc33_TABLET_LANDSCAPE_16_9.jpg'
+  assert.equal(storyImage([{ artist_image_url: stock, image_url: show }]), show)
+  assert.equal(storyImage([{ artist_image_url: act, image_url: show }]), act)
+  assert.equal(storyImage([{ artist_image_url: stock, image_url: null }]), stock)
+})

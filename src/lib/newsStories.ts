@@ -415,8 +415,14 @@ function mostCommon(values: (string | null)[]): string | null {
   return [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null
 }
 
-function storyImage(list: StoryEventRow[]): string | null {
-  return list[0].artist_image_url ?? list.find(r => r.image_url)?.image_url ?? null
+/** Ticketmaster's stock category picture (…/dam/c/…): a generic concert or theatre photo, not the act. */
+export const isStockTicketmasterImage = (url: string | null | undefined) => !!url && /ticketm\.net\/dam\/c\//.test(url)
+
+// The act's own picture first, then the show's; Ticketmaster's stock category photos only when there is nothing else
+// (14 Dec 2026: Paul Smith's Nottingham story led with a stock photo of a woman's necklace, his show page had his photo).
+export function storyImage(list: Pick<StoryEventRow, 'artist_image_url' | 'image_url'>[]): string | null {
+  const all = [list[0]?.artist_image_url, ...list.map(r => r.image_url)].filter((u): u is string => !!u)
+  return all.find(u => !isStockTicketmasterImage(u)) ?? all[0] ?? null
 }
 
 /** Ticketmaster image URLs come in sizes; the 2048px 16:9 one makes a sharp homepage lead. */
