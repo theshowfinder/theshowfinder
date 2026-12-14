@@ -163,7 +163,9 @@ export async function generateNewsStories(now = new Date(), opts: { dryRun?: boo
     else result.templateHooks++
     if (draft.isHeadline) result.headlines.push(headline)
 
-    let large = prev?.image_url_large ?? null
+    // The big copy is only reused while it is the same picture (14 Dec 2026: a story's picture was corrected but the
+    // old stock-photo big copy kept showing at the top of the page).
+    let large = prev && prev.image_url === draft.imageUrl ? prev.image_url_large ?? null : null
     if (!large && !opts.dryRun) {
       const candidate = largeImageCandidate(draft.imageUrl)
       if (candidate && (await imageExists(candidate))) large = candidate
