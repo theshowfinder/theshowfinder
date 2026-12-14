@@ -21,6 +21,8 @@ import { outLink } from '@/lib/affiliate'
 import { seeTicketsUrlForShow } from '@/lib/seeTicketsWestEnd'
 import { createPublicClient } from '@/lib/supabase/public'
 import NewsletterInline from '@/components/NewsletterInline'
+import { isTimeUnknown } from '@/lib/displayTitle'
+import PerformanceCalendar, { type CalendarPerformance } from '@/components/PerformanceCalendar'
 import { jsonLdScript, buildBreadcrumbSchema, buildItemListSchema } from '@/lib/jsonld'
 import type { ShowDate } from '@/lib/shows'
 
@@ -31,6 +33,7 @@ const fmtDay = (iso: string) =>
   new Date(iso).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Europe/London' })
 const fmtTime = (iso: string) =>
   new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/London' })
+const londonDay = (iso: string) => new Date(iso).toLocaleDateString('en-CA', { timeZone: 'Europe/London' })
 const fmtMonth = (iso: string) =>
   new Date(iso).toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'Europe/London' })
 
@@ -82,6 +85,11 @@ export default async function WestEndShowPage({ params }: { params: Promise<{ sh
   const money = (n: number) => `${sym}${Number.isInteger(Number(n)) ? Number(n) : Number(n).toFixed(2)}`
   const fromPrice = show.priceFrom ?? (ttd?.ttd_price != null ? Number(ttd.ttd_price) : null)
 
+  const calendar: CalendarPerformance[] = dates.map(d => ({
+    id: d.id, slug: d.slug, day: londonDay(d.start_date), time: isTimeUnknown(d.start_date) ? '' : fmtTime(d.start_date),
+    price: d.price_from ? `from ${money(Number(d.price_from))}` : fromPrice ? `from ${money(fromPrice)}` : null,
+    soldOut: d.status === 'sold_out',
+  }))
   const byMonth = new Map<string, ShowDate[]>()
   for (const d of dates) {
     const key = fmtMonth(d.start_date)
@@ -197,7 +205,12 @@ export default async function WestEndShowPage({ params }: { params: Promise<{ sh
               </TrackedTicketLink>
             </p>
           )}
-          <div className="space-y-8">
+          {/* 14 Dec 2026: a calendar (pick a day, see its performances) instead of a long list. The full list stays below,
+              folded away, for anyone who prefers it and so every date page is still linked for search engines. */}
+          <PerformanceCalendar performances={calendar} />
+          <details className="mt-6">
+            <summary className="cursor-pointer text-sm font-semibold text-slate-600">Show all {dates.length} performances as a list</summary>
+          <div className="space-y-8 mt-4">
             {[...byMonth.entries()].map(([month, list]) => (
               <div key={month}>
                 <h3 className="text-sm font-bold uppercase tracking-widest text-slate-500 mb-3">{month}</h3>
@@ -228,6 +241,7 @@ export default async function WestEndShowPage({ params }: { params: Promise<{ sh
               </div>
             ))}
           </div>
+          </details>
           {show.dateCount > MAX_DATES_SHOWN && (
             <p className="text-sm text-slate-500 mt-4">Showing the next {MAX_DATES_SHOWN} performances.</p>
           )}
