@@ -13,6 +13,8 @@ export interface CalendarPerformance {
   time: string         // HH:MM, London ('' when unknown)
   price: string | null // "from £37.26"
   soldOut: boolean
+  where?: string | null  // venue, when the run is not all at one venue
+  current?: boolean      // the page the visitor is on
 }
 
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
@@ -20,7 +22,7 @@ const monthKey = (day: string) => day.slice(0, 7)
 const monthLabel = (key: string) => new Date(`${key}-01T12:00:00Z`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' })
 const dayLabel = (day: string) => new Date(`${day}T12:00:00Z`).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' })
 
-export default function PerformanceCalendar({ performances, accent = '#E8003D' }: { performances: CalendarPerformance[]; accent?: string }) {
+export default function PerformanceCalendar({ performances, accent = '#E8003D', initialDay }: { performances: CalendarPerformance[]; accent?: string; initialDay?: string }) {
   const byDay = useMemo(() => {
     const m = new Map<string, CalendarPerformance[]>()
     for (const p of performances) m.set(p.day, [...(m.get(p.day) ?? []), p])
@@ -28,7 +30,7 @@ export default function PerformanceCalendar({ performances, accent = '#E8003D' }
     return m
   }, [performances])
   const months = useMemo(() => [...new Set(performances.map(p => monthKey(p.day)))].sort(), [performances])
-  const firstDay = performances.map(p => p.day).sort()[0] ?? ''
+  const firstDay = (initialDay && performances.some(p => p.day === initialDay) ? initialDay : performances.map(p => p.day).sort()[0]) ?? ''
   const [month, setMonth] = useState(monthKey(firstDay))
   const [selected, setSelected] = useState(firstDay)
   if (!performances.length) return null
@@ -80,10 +82,12 @@ export default function PerformanceCalendar({ performances, accent = '#E8003D' }
             {chosen.map(p => (
               <li key={p.id} className="flex items-center justify-between gap-3 px-4 py-3">
                 <div>
-                  <p className="font-extrabold text-slate-900">{p.time || 'Time to be confirmed'}</p>
-                  {p.price && <p className="text-xs text-slate-500">{p.price}</p>}
+                  <p className="font-extrabold text-slate-900">{p.time || 'Time to be confirmed'}{p.current ? <span className="ml-2 text-xs font-bold text-slate-500">(this page)</span> : null}</p>
+                  {(p.where || p.price) && <p className="text-xs text-slate-500">{[p.where, p.price].filter(Boolean).join(' · ')}</p>}
                 </div>
-                {p.soldOut
+                {p.current
+                  ? <a href="#tickets" className="text-sm font-bold text-white px-5 py-2.5 rounded-lg hover:opacity-90" style={{ backgroundColor: accent }}>Tickets ↓</a>
+                  : p.soldOut
                   ? <span className="text-xs font-bold px-3 py-2 rounded-lg bg-slate-200 text-slate-500">Sold out</span>
                   : <Link href={`/events/${p.slug}`} className="text-sm font-bold text-white px-5 py-2.5 rounded-lg hover:opacity-90" style={{ backgroundColor: accent }}>Get tickets</Link>}
               </li>
