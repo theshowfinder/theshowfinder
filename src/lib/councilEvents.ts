@@ -24,6 +24,7 @@ import { resolveEventCity } from './localEventCity'
 import { isSameShow } from './venueFamily'
 import { canonicalVenueId, findSameVenueInCity } from './venueAlias'
 import { ukDate } from './ukTime'
+import { cleanThirdPartyLink } from './ownLinkAffiliate'
 
 type DbClient = ReturnType<typeof createAdminClient>
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -288,7 +289,7 @@ async function upsertLocalEvent(db: DbClient, ev: ScrapedLocalEvent, source: Loc
       start_date: ev.startDate,
       image_url: ev.imageUrl,
       currency: 'GBP',
-      own_ticket_url: ev.ticketUrl,
+      own_ticket_url: cleanThirdPartyLink(ev.ticketUrl),
       status: ev.status as EventStatus,
       is_featured: false,
       source: source.event_source,
