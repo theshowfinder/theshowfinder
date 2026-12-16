@@ -11,7 +11,7 @@ import { demandScore } from './highDemandScore'
 type VenueJoin = { id: string; name: string; slug: string | null; city: string; postcode: string; capacity: number | null }
 type Row = Record<string, unknown> & {
   id: string; title: string; status: string; category: string | null; source: string | null; start_date: string; onsale_date: string | null
-  stubhub_url: string | null; stubhub_from: number | null; resale_from: number | null; gigsberg_inventory_status: string | null
+  stubhub_url: string | null; stubhub_from: number | null; resale_from: number | null; gigsberg_inventory_status: string | null; gigsberg_affiliate_url: string | null
   gigsberg_highlighted: boolean | null; gigsberg_highlight_until: string | null; venue: VenueJoin | null
 }
 
@@ -27,7 +27,8 @@ export async function fetchHighDemandEvents(supabase: SupabaseClient, { limit = 
     .gte('start_date', nowIso)
     .in('status', LIVE_EVENT_STATUSES)
     .is('merged_into', null)
-    .or('gigsberg_inventory_status.eq.available,stubhub_url.not.is.null')
+    // Gigsberg counts only with a link to send people to (15 Dec 2026 audit: 38 pages kept the flag after a merge moved the link).
+    .or('and(gigsberg_inventory_status.eq.available,gigsberg_affiliate_url.not.is.null),stubhub_url.not.is.null')
     .order('id')
     .range(from, to) as unknown as PromiseLike<{ data: Row[] | null; error: { message: string } | null }>)
 
@@ -36,10 +37,10 @@ export async function fetchHighDemandEvents(supabase: SupabaseClient, { limit = 
     const score = demandScore({
       title: r.title, status: r.status, category: r.category, source: r.source, start_date: r.start_date,
       onsale_date: r.onsale_date, capacity: r.venue?.capacity ?? null,
-      gigsberg_available: r.gigsberg_inventory_status === 'available', stubhub: !!r.stubhub_url,
+      gigsberg_available: r.gigsberg_inventory_status === 'available' && !!r.gigsberg_affiliate_url, stubhub: !!r.stubhub_url,
       gigsberg_highlighted: r.gigsberg_highlighted, gigsberg_highlight_until: r.gigsberg_highlight_until,
     }, now)
-    return { ...rowToEventWithVenue(r), demand_score: score, resale_from: cheapest(r.gigsberg_inventory_status === 'available' ? r.resale_from : null, r.stubhub_url ? r.stubhub_from : null) } as DemandEvent
+    return { ...rowToEventWithVenue(r), demand_score: score, resale_from: cheapest(r.gigsberg_inventory_status === 'available' && r.gigsberg_affiliate_url ? r.resale_from : null, r.stubhub_url ? r.stubhub_from : null) } as DemandEvent
   }).filter(e => e.demand_score > 0)
     .sort((a, b) => b.demand_score - a.demand_score || a.start_date.localeCompare(b.start_date))
 

@@ -34,6 +34,7 @@ export async function fetchGigsbergAvailableEvents(
     .from('events')
     .select('*, venue:venues(id, name, slug, city, postcode, capacity)')
     .eq('gigsberg_inventory_status', 'available')
+    .not('gigsberg_affiliate_url', 'is', null)   // no link, nothing to send people to (15 Dec 2026 audit)
     .gte('start_date', new Date().toISOString())
     .in('status', LIVE_EVENT_STATUSES)
     .order('gigsberg_highlighted', { ascending: false })
