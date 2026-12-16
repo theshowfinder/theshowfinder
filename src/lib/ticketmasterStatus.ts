@@ -25,3 +25,12 @@ export function mapTicketmasterStatus(
   }
   return hasPriceRanges ? 'on_sale' : 'upcoming'
 }
+
+/**
+ * Organisers often cancel by renaming the listing ("CANCELLED - The Eminem Show UK", "Slack Babbath - CANCELLED",
+ * "Sleeper *CANCELLED*") while Ticketmaster's status still says on sale (Geoff, 16 Dec 2026: 9 such shows had live
+ * ticket buttons). A title that says cancelled wins. "Rescheduled" is not cancelled: those listings carry the new date.
+ */
+export function cancelledByTitle(title: string | null | undefined): boolean {
+  return /(^|[^a-z])cancel+ed([^a-z]|$)/i.test(title ?? '') && !/\bnot\s+cancel+ed\b/i.test(title ?? '')
+}

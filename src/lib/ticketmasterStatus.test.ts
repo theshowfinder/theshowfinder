@@ -25,3 +25,11 @@ describe('mapTicketmasterStatus', () => {
     assert.equal(mapTicketmasterStatus(undefined, false, null, now), 'upcoming')
   })
 })
+
+test('a title that says cancelled is cancelled (16 Dec 2026)', async () => {
+  const { cancelledByTitle } = await import('./ticketmasterStatus.ts')
+  for (const t of ['CANCELLED - The Eminem Show UK (Tribute)', 'Slack Babbath - CANCELLED', 'Sleeper *CANCELLED*', 'Spunge - Cancelled', 'doof in the park 2027 *cancelled*', 'CANCELLED Bad Girls of Country'])
+    assert.equal(cancelledByTitle(t), true, t)
+  for (const t of ['Tropical Fuck Storm - RESCHEDULED', 'The Cancellations', 'Sound City', 'Not Cancelled: The Musical'])
+    assert.equal(cancelledByTitle(t), false, t)
+})

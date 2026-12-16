@@ -13,7 +13,7 @@ import {
   sameDayWindow,
 } from '@/lib/timeSlotCap'
 
-import { mapTicketmasterStatus } from '@/lib/ticketmasterStatus'
+import { mapTicketmasterStatus, cancelledByTitle } from '@/lib/ticketmasterStatus'
 import { extractEventDetails, extractVenueDetails, detailsKey, type TMEventExtras, type TMVenueExtras } from '@/lib/eventDetails'
 import { canonicalVenueId } from '@/lib/venueAlias'
 
@@ -221,6 +221,7 @@ function buildStartDate(event: TMEvent): string | null {
 }
 
 function mapStatus(event: TMEvent): ReturnType<typeof mapTicketmasterStatus> {
+  if (cancelledByTitle(event.name)) return 'cancelled'
   return mapTicketmasterStatus(event.dates?.status?.code, !!event.priceRanges?.length, event.sales?.public?.startDateTime)
 }
 
