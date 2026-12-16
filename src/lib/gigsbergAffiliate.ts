@@ -63,6 +63,8 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   // Read-only calls are retried: a single slow or briefly failing Gigsberg response (an 8s abort at
   // 02:45 UTC) used to fail the whole catalogue sync for the day. Calls with a body are never retried.
   const attempts = init.body ? 1 : 3
+  // A caller's signal (the sweep's time budget, 16 Dec 2026) stops the call and its retries outright.
+  const outer = init.signal ?? null
   let lastError: unknown
   for (let attempt = 1; attempt <= attempts; attempt++) {
     const controller = new AbortController()
@@ -70,7 +72,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     try {
       const response = await fetch(`${GIGSBERG_AFFILIATE_BASE}${path}`, {
         ...init,
-        signal: init.signal ?? controller.signal,
+        signal: outer ? AbortSignal.any([controller.signal, outer]) : controller.signal,
         headers: {
           Accept: 'application/json',
           'x-api-key': apiKey(),
@@ -92,6 +94,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
       return await (response.json() as Promise<T>)
     } catch (err) {
       lastError = err
+      if (outer?.aborted) throw new Error('stopped: time budget reached')
       const transient = err instanceof Error && (err.name === 'AbortError' || /aborted|fetch failed|ECONNRESET|ETIMEDOUT/i.test(err.message))
       if (attempt < attempts && transient) {
         await new Promise(r => setTimeout(r, 1500 * attempt))
@@ -123,12 +126,12 @@ export function searchGigsbergAffiliateEvents(params: {
   performer1?: string
   page?: number
   per_page?: number
-} = {}): Promise<GigsbergAffiliateEventSearch> {
-  return request<GigsbergAffiliateEventSearch>(`/event/search${query(params)}`, { method: 'POST' })
+} = {}, signal?: AbortSignal): Promise<GigsbergAffiliateEventSearch> {
+  return request<GigsbergAffiliateEventSearch>(`/event/search${query(params)}`, { method: 'POST', signal })
 }
 
-export function getGigsbergAffiliateEvent(eventId: number): Promise<GigsbergAffiliateEvent> {
-  return request<GigsbergAffiliateEvent>(`/event/${eventId}`)
+export function getGigsbergAffiliateEvent(eventId: number, signal?: AbortSignal): Promise<GigsbergAffiliateEvent> {
+  return request<GigsbergAffiliateEvent>(`/event/${eventId}`, { signal })
 }
 
 /** Retrieve the current listings for an event. A positive total means inventory is available. */

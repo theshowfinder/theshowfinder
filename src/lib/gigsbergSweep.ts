@@ -88,13 +88,13 @@ const WINDOW_ABOVE = 300
  * first query fails: split into date windows, each paged on its own, so one slow or failed window no longer
  * throws away the whole city. Big cities were failing every lap (London only +53 new shows from 1 Nov to 11 Dec).
  */
-async function fetchCityFast(city: string, from: string, to: string, stats: GigsbergSweepStats): Promise<{ events: GigsbergAffiliateEvent[]; pages: number; failedWindows: number }> {
+async function fetchCityFast(city: string, from: string, to: string, stats: GigsbergSweepStats, stop: AbortSignal): Promise<{ events: GigsbergAffiliateEvent[]; pages: number; failedWindows: number }> {
   const timed = async <T>(fn: () => Promise<T>): Promise<T> => {
     const t = Date.now()
     try { return await fn() } finally { stats.apiMs = (stats.apiMs ?? 0) + (Date.now() - t) }
   }
   const pagesOf = async (a: string, b: string, first?: Awaited<ReturnType<typeof searchGigsbergAffiliateEvents>>) => {
-    const p1 = first ?? await timed(() => searchGigsbergAffiliateEvents({ city, date_from: a, date_to: b, page: 1, per_page: PAGE_SIZE }))
+    const p1 = first ?? await timed(() => searchGigsbergAffiliateEvents({ city, date_from: a, date_to: b, page: 1, per_page: PAGE_SIZE }, stop))
     const events = [...(p1.items ?? [])]
     const total = Number(p1.total)
     if (events.length < PAGE_SIZE || !p1.nextPage) return { events, pages: 1 }
@@ -102,7 +102,7 @@ async function fetchCityFast(city: string, from: string, to: string, stats: Gigs
     let pages = 1
     for (let page = 2; page <= lastPage; page += PAGE_CONCURRENCY) {
       const batch = Array.from({ length: Math.min(PAGE_CONCURRENCY, lastPage - page + 1) }, (_, i) => page + i)
-      const results = await Promise.all(batch.map(n => timed(() => searchGigsbergAffiliateEvents({ city, date_from: a, date_to: b, page: n, per_page: PAGE_SIZE }))))
+      const results = await Promise.all(batch.map(n => timed(() => searchGigsbergAffiliateEvents({ city, date_from: a, date_to: b, page: n, per_page: PAGE_SIZE }, stop))))
       pages += batch.length
       let short = false
       for (const r of results) { events.push(...(r.items ?? [])); if ((r.items ?? []).length < PAGE_SIZE) short = true }
@@ -112,7 +112,7 @@ async function fetchCityFast(city: string, from: string, to: string, stats: Gigs
   }
 
   let first: Awaited<ReturnType<typeof searchGigsbergAffiliateEvents>> | null = null
-  try { first = await timed(() => searchGigsbergAffiliateEvents({ city, date_from: from, date_to: to, page: 1, per_page: PAGE_SIZE })) } catch { first = null }
+  try { first = await timed(() => searchGigsbergAffiliateEvents({ city, date_from: from, date_to: to, page: 1, per_page: PAGE_SIZE }, stop)) } catch { first = null }
   if (first && !(Number(first.total) > WINDOW_ABOVE)) {
     const r = await pagesOf(from, to, first)
     return { ...r, failedWindows: 0 }
@@ -121,6 +121,7 @@ async function fetchCityFast(city: string, from: string, to: string, stats: Gigs
   const events: GigsbergAffiliateEvent[] = []
   let pages = first ? 1 : 0, failedWindows = 0
   for (const [a, b] of dateWindows(from, to)) {
+    if (stop.aborted) { failedWindows++; continue }   // out of time: the rest count as failed, the lap moves on
     try {
       const r = await pagesOf(a, b)
       events.push(...r.events); pages += r.pages
@@ -234,10 +235,14 @@ export async function runGigsbergSweep(opts: { deadlineMs: number; force?: boole
       // date was on Gigsberg but never fetched, because only the 40 cities were searched: 3,600 shows in 270 towns).
       const places = await lapPlaces(loose)
 
+      // Hard stop at the deadline (16 Dec 2026). The deadline used to be checked only between city groups, so one slow
+      // big city (London: 12 date windows, each call up to 3 x 25s when Gigsberg is slow) ran past Vercel's 300s limit.
+      // The run was killed before saving its place, so every run from 14 Dec 07:50 restarted on London and died the same way.
+      const stop = AbortSignal.timeout(Math.max(1_000, opts.deadlineMs - Date.now()))
       while (cityIdx < places.length) {
         if (Date.now() + STOP_MARGIN_MS > opts.deadlineMs) { detail = 'time budget reached; resumes next run'; break }
         const group = places.slice(cityIdx, cityIdx + CITY_GROUP)
-        const settled = await Promise.allSettled(group.map(c => fetchCityFast(c, from, to, stats)))
+        const settled = await Promise.allSettled(group.map(c => fetchCityFast(c, from, to, stats, stop)))
         const unique = new Map<number, ReturnType<typeof toCatalogueRow>>()
         settled.forEach((r, i) => {
           if (r.status === 'rejected') {
@@ -295,9 +300,9 @@ interface Candidate { id: number; name: string; url: string | null; matched_even
 
 type Lookup = 'found' | 'gone' | 'error'
 
-async function lookup(id: number): Promise<Lookup> {
+async function lookup(id: number, signal?: AbortSignal): Promise<Lookup> {
   try {
-    await getGigsbergAffiliateEvent(id)
+    await getGigsbergAffiliateEvent(id, signal)
     return 'found'
   } catch (err) {
     return err instanceof Error && /HTTP 404\b/.test(err.message) ? 'gone' : 'error'
@@ -305,6 +310,8 @@ async function lookup(id: number): Promise<Lookup> {
 }
 
 export async function verifyStaleGigsbergEvents(opts: { deadlineMs: number; maxCandidates?: number }): Promise<GigsbergVerifyResult> {
+  // Hard stop at the deadline, as in the sweep: a slow lookup can no longer carry the run past Vercel's limit.
+  const verifyStop = AbortSignal.timeout(Math.max(1_000, opts.deadlineMs - Date.now()))
   const t0 = Date.now()
   const loose = createAdminClient() as unknown as Loose
   const out: GigsbergVerifyResult = { status: 'done', candidates: 0, refreshed: 0, removed: 0, errors: 0, durationMs: 0 }
@@ -364,7 +371,7 @@ export async function verifyStaleGigsbergEvents(opts: { deadlineMs: number; maxC
   for (let i = 0; i < candidates.length; i += CONCURRENCY) {
     if (Date.now() + STOP_MARGIN_MS > opts.deadlineMs) { out.status = 'partial'; out.detail = out.detail ?? 'time budget reached'; return finish() }
     const batch = candidates.slice(i, i + CONCURRENCY)
-    const results = await Promise.all(batch.map(async c => ({ c, r: await lookup(c.id) })))
+    const results = await Promise.all(batch.map(async c => ({ c, r: await lookup(c.id, verifyStop) })))
     for (const { c, r } of results) {
       checked++
       if (r === 'error') { out.errors++; continue }
