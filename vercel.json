@@ -136,32 +136,12 @@
       "schedule": "0 17 * * *"
     },
     {
-      "path": "/api/cron/news-alerts",
-      "schedule": "20 6 * * *"
-    },
-    {
-      "path": "/api/cron/news-alerts",
-      "schedule": "20 17 * * *"
-    },
-    {
-      "path": "/api/cron/event-reminders",
-      "schedule": "30 6 * * *"
-    },
-    {
       "path": "/api/cron/organiser-event-report",
       "schedule": "12 9 * * *"
     },
     {
       "path": "/api/cron/admin-digest",
       "schedule": "7 8 * * *"
-    },
-    {
-      "path": "/api/cron/onsale-now",
-      "schedule": "*/10 6-22 * * *"
-    },
-    {
-      "path": "/api/cron/weekend-email",
-      "schedule": "5 16 * * 4"
     },
     {
       "path": "/api/cron/organiser-boosts",
@@ -174,14 +154,6 @@
     {
       "path": "/api/cron/festival-lineups",
       "schedule": "50 5 * * *"
-    },
-    {
-      "path": "/api/cron/follow-alerts",
-      "schedule": "40 6 * * *"
-    },
-    {
-      "path": "/api/cron/weekly-digest",
-      "schedule": "0 7 * * 1"
     },
     {
       "path": "/api/cron/health-check",
@@ -234,6 +206,10 @@
     {
       "path": "/api/cron/refresh-city-pages",
       "schedule": "45 22 * * *"
+    },
+    {
+      "path": "/api/cron/daily-update",
+      "schedule": "10 7 * * *"
     }
   ]
 }

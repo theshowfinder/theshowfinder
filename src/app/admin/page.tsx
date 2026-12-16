@@ -23,7 +23,7 @@ const STEPS: Array<{ step: string; jobs: Array<[string, string]> }> = [
   { step: 'Merge duplicates', jobs: [['merge-duplicates', 'Merge']] },
   { step: 'Create new shows', jobs: [['import-feed-events', 'From Gigsberg / See Tickets']] },
   { step: 'Refresh', jobs: [['refresh-listings', 'Listings and sitemap'], ['indexnow', 'Search engines']] },
-  { step: 'News and emails', jobs: [['detect-new-shows', 'New shows and news'], ['event-reminders', 'Reminders'], ['follow-alerts', 'Follow alerts']] },
+  { step: 'News and emails', jobs: [['detect-new-shows', 'New shows and news'], ['daily-update', 'Daily subscriber email']] },
 ]
 
 const clock = (iso: string) => new Date(iso).toLocaleTimeString('en-GB', { timeZone: 'Europe/London', hour: '2-digit', minute: '2-digit' })

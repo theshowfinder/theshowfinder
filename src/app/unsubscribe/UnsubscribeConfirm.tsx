@@ -8,10 +8,17 @@
 // database change this triggers.
 
 import { useState } from 'react'
-import { unsubscribeNewsletter } from '@/app/actions/newsletter'
+import { unsubscribeNewsletter, setEmailFrequency } from '@/app/actions/newsletter'
 
-export default function UnsubscribeConfirm({ email }: { email: string }) {
-  const [state, setState] = useState<'idle' | 'loading' | 'done' | 'error'>('idle')
+export default function UnsubscribeConfirm({ email, offerWeekly = true }: { email: string; offerWeekly?: boolean }) {
+  const [state, setState] = useState<'idle' | 'loading' | 'done' | 'weekly' | 'error'>('idle')
+
+  // Fewer emails instead of none (16 Dec 2026): one on Mondays with everything from the week.
+  async function handleWeekly() {
+    setState('loading')
+    const result = await setEmailFrequency(email, 'weekly')
+    if (result.error) { setErrorMessage(result.error); setState('error') } else setState('weekly')
+  }
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
 
   async function handleConfirm() {
@@ -23,6 +30,18 @@ export default function UnsubscribeConfirm({ email }: { email: string }) {
     } else {
       setState('done')
     }
+  }
+
+  if (state === 'weekly') {
+    return (
+      <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-7 text-center">
+        <p className="text-3xl mb-2">✓</p>
+        <p className="font-extrabold text-slate-900 mb-1">Once a week it is</p>
+        <p className="text-slate-500 text-sm">
+          {email} will get one email on Mondays with everything from the week: new dates, what&apos;s going on sale and shows near you.
+        </p>
+      </div>
+    )
   }
 
   if (state === 'done') {
@@ -39,6 +58,19 @@ export default function UnsubscribeConfirm({ email }: { email: string }) {
 
   return (
     <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-7 text-center">
+      {offerWeekly && (
+        <div className="mb-6 pb-6 border-b border-slate-200">
+          <p className="text-slate-600 text-sm mb-4">Rather hear from us less often? Get one email a week, on Mondays, with everything from the week.</p>
+          <button
+            type="button"
+            onClick={handleWeekly}
+            disabled={state === 'loading'}
+            className="inline-block font-bold text-slate-900 bg-slate-100 border border-slate-300 px-6 py-3 rounded-xl hover:bg-slate-200 transition-colors text-sm disabled:opacity-60"
+          >
+            Once a week instead
+          </button>
+        </div>
+      )}
       <p className="text-slate-600 text-sm mb-5">
         Unsubscribe <span className="font-bold text-slate-900">{email}</span> from TheShowFinder emails?
       </p>

@@ -113,7 +113,18 @@ function matches(f: FollowRow, s: NewShow): boolean {
 // that matches several of someone's follows (an artist and the venue they play)
 // is listed once, under the artist. Only shows added after the follow's floor
 // and no later than runISO count.
-export function buildFollowAlerts(follows: FollowRow[], shows: NewShow[], runISO: string): FollowAlertBatch[] {
+export interface FollowAlertOptions {
+  /** Shows per follow (default MAX_SHOWS_PER_FOLLOW). */
+  perFollow?: number
+  /** Shows per email (default MAX_SHOWS_PER_EMAIL). */
+  perEmail?: number
+  /** The person's city: their dates there come first (daily email, 16 Dec 2026: a Birmingham fan got all 36 dates). */
+  cityFor?: (email: string) => string | null
+}
+
+export function buildFollowAlerts(follows: FollowRow[], shows: NewShow[], runISO: string, opts: FollowAlertOptions = {}): FollowAlertBatch[] {
+  const perFollow = opts.perFollow ?? MAX_SHOWS_PER_FOLLOW
+  const perEmail = opts.perEmail ?? MAX_SHOWS_PER_EMAIL
   const runT = new Date(runISO).getTime()
   const byEmail = new Map<string, FollowRow[]>()
   for (const f of follows) {
@@ -125,6 +136,8 @@ export function buildFollowAlerts(follows: FollowRow[], shows: NewShow[], runISO
 
   const batches: FollowAlertBatch[] = []
   for (const [email, rows] of byEmail) {
+    const city = opts.cityFor?.(email)?.trim().toLowerCase() || null
+    const near = (s: NewShow) => (city && s.city?.trim().toLowerCase() === city ? 0 : 1)
     // artists first so a show is credited to the artist, not just the venue
     const ordered = [...rows].sort((a, b) => (a.kind === b.kind ? a.targetName.localeCompare(b.targetName) : a.kind === 'artist' ? -1 : 1))
     const used = new Set<string>()
@@ -139,11 +152,11 @@ export function buildFollowAlerts(follows: FollowRow[], shows: NewShow[], runISO
           const t = new Date(s.createdISO).getTime()
           return t > floor && t <= runT
         })
-        .sort((a, b) => a.startISO.localeCompare(b.startISO))
+        .sort((a, b) => near(a) - near(b) || a.startISO.localeCompare(b.startISO))
       if (mine.length === 0) continue
 
-      const room = Math.max(0, MAX_SHOWS_PER_EMAIL - total)
-      const take = mine.slice(0, Math.min(MAX_SHOWS_PER_FOLLOW, room))
+      const room = Math.max(0, perEmail - total)
+      const take = mine.slice(0, Math.min(perFollow, room))
       for (const s of mine) used.add(s.id) // even left-out shows are not repeated under another follow
       if (take.length === 0) continue
       items.push({ followId: f.id, kind: f.kind, name: f.targetName, slug: f.targetSlug, shows: take, more: mine.length - take.length })

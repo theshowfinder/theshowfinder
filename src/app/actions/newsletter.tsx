@@ -1,5 +1,6 @@
 'use server'
 
+import { logEmail } from '@/lib/emailLog'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { resend, FROM_EMAIL } from '@/lib/resend'
 import { normalizeEmail, isValidEmail, resolveSubscriberCityTag, shouldBackfillCityTag, resolveSignupSource, resolveSignupInterest, isMissingColumnError } from '@/lib/subscribers'
@@ -101,6 +102,7 @@ async function sendWelcomeEmail(trimmed: string): Promise<boolean> {
       return false
     }
     console.log('[newsletter] welcome email sent — id:', data?.id, '— to:', trimmed)
+    await logEmail({ email: trimmed, kind: 'welcome', subject: 'Welcome to TheShowFinder 🎟️', resendId: data?.id ?? null })
     return true
   } catch (err) {
     console.error('[newsletter] resend threw exception:', err)
@@ -240,5 +242,20 @@ export async function unsubscribeNewsletter(email: string): Promise<{ error?: st
     .is('unsubscribed_at', null)
   if (followError) console.error('[newsletter] could not stop follow emails:', followError.message)
 
+  return {}
+}
+
+/** Daily or weekly (Mondays) subscriber email, from the link in the daily email (16 Dec 2026). Needs migration 145. */
+export async function setEmailFrequency(email: string, frequency: 'daily' | 'weekly'): Promise<{ error?: string }> {
+  const trimmed = normalizeEmail(email)
+  if (!isValidEmail(trimmed)) return { error: 'Please enter a valid email address.' }
+  if (frequency !== 'daily' && frequency !== 'weekly') return { error: 'Please choose daily or weekly.' }
+  const db = createAdminClient()
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const { error } = await (db as any).from('subscribers').update({ email_frequency: frequency }).eq('email', trimmed).is('unsubscribed_at', null)
+  if (error) {
+    console.error('[newsletter] frequency change failed:', error.message)
+    return { error: 'Something went wrong. Please try again.' }
+  }
   return {}
 }

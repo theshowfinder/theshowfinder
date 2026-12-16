@@ -1,5 +1,6 @@
 'use server'
 
+import { logEmail } from '@/lib/emailLog'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { resend, FROM_EMAIL } from '@/lib/resend'
 import { normalizeEmail, isValidEmail } from '@/lib/subscribers'
@@ -75,7 +76,8 @@ export async function followTarget(
     if (active.length === 0) {
       try {
         const mail = buildFollowConfirmEmail(target.name, kind, target.slug, buildUnsubscribeLink(address))
-        await resend.emails.send({ from: FROM_EMAIL, to: address, subject: mail.subject, html: mail.html, text: mail.text })
+        const { data } = await resend.emails.send({ from: FROM_EMAIL, to: address, subject: mail.subject, html: mail.html, text: mail.text })
+        await logEmail({ email: address, kind: 'follow_confirm', subject: mail.subject, resendId: data?.id ?? null, summary: { following: target.name } })
       } catch (err) {
         console.error('[follow] confirmation email failed', err)
       }

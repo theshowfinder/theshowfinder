@@ -28,20 +28,15 @@ export const JOB_EXPECTATIONS: Record<string, { label: string; maxHoursSinceSucc
   'link-send':                 { label: 'Backlink outreach sender',      maxHoursSinceSuccess: 80 },
   'link-check':                { label: 'Backlink checker',              maxHoursSinceSuccess: 30 },
   'indexnow':                  { label: 'IndexNow pings',                maxHoursSinceSuccess: 4 },
-  'event-reminders':           { label: 'Event reminders',               maxHoursSinceSuccess: 30 },
-  'follow-alerts':             { label: 'Follow alerts',                 maxHoursSinceSuccess: 30 },
+  'daily-update':              { label: 'Daily subscriber email',        maxHoursSinceSuccess: 30, addedAt: '2026-12-17T00:00:00Z' },
   'festival-lineups':          { label: 'Festival line-ups',             maxHoursSinceSuccess: 30 },
   'listing-check':             { label: 'Listings check',                maxHoursSinceSuccess: 30 },
   'organiser-boosts':          { label: 'Organiser boosts',              maxHoursSinceSuccess: 30 },
   'organiser-event-report':    { label: 'Organiser after-event emails',  maxHoursSinceSuccess: 30, addedAt: '2026-12-02T00:00:00Z' },
   'admin-digest':              { label: 'Morning to-do email',           maxHoursSinceSuccess: 30, addedAt: '2026-12-02T00:00:00Z' },
-  'onsale-now':                { label: 'On sale now emails',            maxHoursSinceSuccess: 12, addedAt: '2026-12-02T00:00:00Z' },
-  'weekend-email':             { label: 'This weekend emails',           maxHoursSinceSuccess: 192, addedAt: '2026-12-02T00:00:00Z' },
   'ticket-accounts':           { label: 'Organiser Stripe accounts',     maxHoursSinceSuccess: 8 },
   'organiser-find':            { label: 'Organiser finder (weekdays)',   maxHoursSinceSuccess: 80 },
-  'news-alerts':               { label: 'Just-announced alerts',         maxHoursSinceSuccess: 16 },
   'health-check':              { label: 'Health check (this alert job)', maxHoursSinceSuccess: 14 },
-  'weekly-digest':             { label: 'Weekly digest',                 maxHoursSinceSuccess: 192 },
 }
 
 export interface JobRunRow {

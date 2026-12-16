@@ -47,7 +47,7 @@ export function buildWelcomeEmailText(email: string): string {
     '',
     'WHAT YOU\'LL GET',
     '- On-sale alerts — know the moment tickets are released',
-    '- Weekly digests — the best upcoming shows near you',
+    '- One email a day, at most — the best shows near you (switch to weekly any time)',
     '- Venue & artist picks — curated events across 40 UK cities',
     '',
     'Browse events: https://www.theshowfinder.com',

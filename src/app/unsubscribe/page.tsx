@@ -9,7 +9,7 @@ export const metadata: Metadata = {
 }
 
 interface PageProps {
-  searchParams: Promise<{ email?: string }>
+  searchParams: Promise<{ email?: string; weekly?: string }>
 }
 
 // The target of the unsubscribe link every welcome email sends (see
@@ -19,7 +19,7 @@ interface PageProps {
 // "Confirm unsubscribe" in UnsubscribeConfirm, which revalidates the
 // address itself before writing anything.
 export default async function UnsubscribePage({ searchParams }: PageProps) {
-  const { email } = await searchParams
+  const { email, weekly } = await searchParams
   const normalized = email ? normalizeEmail(email) : ''
   const valid = isValidEmail(normalized)
 
@@ -31,7 +31,7 @@ export default async function UnsubscribePage({ searchParams }: PageProps) {
         </h1>
 
         {valid ? (
-          <UnsubscribeConfirm email={normalized} />
+          <UnsubscribeConfirm email={normalized} offerWeekly={weekly !== '0'} />
         ) : (
           <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-7 text-center">
             <p className="text-slate-500 text-sm">
