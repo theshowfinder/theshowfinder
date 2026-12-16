@@ -356,11 +356,8 @@ export async function verifyStaleGigsbergEvents(opts: { deadlineMs: number; maxC
     if (c.matched_event_id && c.url) {
       await loose.from('events').update({ gigsberg_affiliate_url: null, gigsberg_inventory_status: null }).eq('id', c.matched_event_id).eq('gigsberg_affiliate_url', c.url)
     }
-    // A page created from this Gigsberg listing (source 'gigsberg') has nothing left to sell once it is gone: take it off the site.
-    // Events from other sources that merely carried the link stay live.
-    if (c.matched_event_id) {
-      await loose.from('events').update({ status: 'cancelled' }).eq('id', c.matched_event_id).eq('source', 'gigsberg').neq('status', 'cancelled')
-    }
+    // A page created from this Gigsberg listing stays live when Gigsberg drops it (16 Dec 2026): the show is still on,
+    // and the page leads with the StubHub search instead. Only a real source marks a show cancelled.
   }
 
   const CONCURRENCY = 4

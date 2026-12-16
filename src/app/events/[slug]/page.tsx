@@ -571,7 +571,11 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
   // Sold out at Ticketmaster but Gigsberg has it: that is where we send people (and earn).
   // Sold out at Ticketmaster: lead with Gigsberg, else StubHub (13 Dec 2026: both pay the best commission). A StubHub
   // search counts too: it is the only way in for the small sold-out shows that are not in StubHub's feed.
-  const soldOutGigsberg = event.status === 'sold_out'
+  // Also a page made from a seller's feed (StubHub / Gigsberg / See Tickets) that the seller no longer lists: it has no
+  // official seller left, so resale leads (16 Dec 2026; these used to be marked "Cancelled").
+  const feedDropped = ['stubhub', 'gigsberg', 'see_tickets'].includes(event.source ?? '') && primary.length === 0
+    && !isCancelledOrPostponed && !isEventPast(event.start_date)
+  const soldOutGigsberg = event.status === 'sold_out' || feedDropped
     ? resale.find(r => r.name === 'Gigsberg') ?? resale.find(r => r.name === 'StubHub') ?? null
     : null
   const moreOptions = soldOutGigsberg ? resale.filter(r => r !== soldOutGigsberg) : resale
@@ -1237,7 +1241,7 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
             {/* Primary tickets */}
             {soldOutGigsberg ? (
               <div className="bg-white border-2 rounded-2xl p-5 shadow-sm" style={{ borderColor: '#1a1f6e' }}>
-                <p className="text-xs font-extrabold uppercase tracking-widest text-red-600 mb-1">Sold out at Ticketmaster</p>
+                <p className="text-xs font-extrabold uppercase tracking-widest text-red-600 mb-1">{event.status === 'sold_out' && event.tickets_url ? 'Sold out at Ticketmaster' : event.status === 'sold_out' ? 'Sold out' : 'Tickets on resale'}</p>
                 <p className="font-extrabold text-slate-900 text-lg leading-snug mb-4">
                   {soldOutGigsberg.name === 'StubHub'
                     ? (soldOutGigsberg.price === 'Search resale' ? 'Look for resale tickets on StubHub' : 'Tickets are still available on StubHub')

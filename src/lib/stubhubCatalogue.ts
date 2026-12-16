@@ -141,12 +141,9 @@ export async function syncStubHubCatalogue(options: { deadlineMs?: number } = {}
         const { error } = await db.from('stubhub_catalogue_events').update({ gone_at: now }).in('id', gone.slice(i, i + 200))
         if (!error) result.gone += Math.min(200, gone.length - i)
       }
-      // A page created from a StubHub listing has nothing left to sell once StubHub drops it.
-      for (let i = 0; i < gone.length; i += 200) {
-        const { data } = await db.from('stubhub_catalogue_events').select('matched_event_id').in('id', gone.slice(i, i + 200)).not('matched_event_id', 'is', null)
-        const ids = ((data ?? []) as Array<{ matched_event_id: string }>).map(r => r.matched_event_id)
-        if (ids.length) await db.from('events').update({ status: 'cancelled' }).in('id', ids).eq('source', 'stubhub').neq('status', 'cancelled')
-      }
+      // Pages created from a StubHub listing stay live when StubHub's feed drops it (16 Dec 2026). The feed is only part
+      // of StubHub's stock and drops shows that are still on (Disney On Ice Manchester 17 Dec was marked "Cancelled").
+      // The page keeps the StubHub search and any Gigsberg link, and leads with them. Only a real source marks cancelled.
     }
   } else {
     result.detail = 'time limit reached before the whole catalog was read; nothing removed'
