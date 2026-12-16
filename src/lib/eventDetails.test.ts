@@ -1,7 +1,7 @@
 import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  cleanTmText, cleanBoxOffice, cleanVenueNote, extractEventDetails, extractVenueDetails, detailsKey, buildEventFaq,
+  cleanTmText, cleanBoxOffice, cleanVenueNote, extractEventDetails, extractVenueDetails, detailsKey, buildEventFaq, ruleNamesAnotherShow,
 } from './eventDetails.ts'
 
 describe('cleanTmText', () => {
@@ -134,5 +134,20 @@ describe('cleanVenueNote', () => {
   })
   test('leaves clean notes alone', () => {
     assert.equal(cleanVenueNote('Level access at the main entrance.'), 'Level access at the main entrance.')
+  })
+})
+
+describe('ruleNamesAnotherShow (13 Dec 2026 link audit)', () => {
+  const disney = 'Children under two years old do not need to buy a ticket for Disney on Ice. Please obtain a free babe in arms ticket from the box office upon arrival.'
+  test('a rule about one show is not shown on another show at the venue', () => {
+    assert.equal(ruleNamesAnotherShow(disney, 'Jack Whitehall: Settle Down', 'Motorpoint Arena Nottingham'), true)
+    assert.equal(ruleNamesAnotherShow('For Sound City Festival concerts, under 14s must be with an adult.', 'Oxford Garden Party', 'South Park'), true)
+  })
+  test('it is shown on that show, and general rules are always shown', () => {
+    assert.equal(ruleNamesAnotherShow(disney, 'Disney On Ice: Let\'s Dance!', 'Motorpoint Arena Nottingham'), false)
+    assert.equal(ruleNamesAnotherShow('The recommended age limit for WICKED: The Hit Musical is 7 years old.', 'Wicked', 'Apollo Victoria Theatre'), false)
+    assert.equal(ruleNamesAnotherShow('For all productions at Nimax Theatres, children aged 14 and below must be accompanied.', 'The Mousetrap', 'Garrick Theatre'), false)
+    assert.equal(ruleNamesAnotherShow('Although there is no age limit at Usher Hall, the age restriction is at the discretion of the promoter.', 'Lewis Capaldi', 'Usher Hall'), false)
+    assert.equal(ruleNamesAnotherShow('Under 14s must be accompanied by an adult.', 'Anything', 'Any Venue'), false)
   })
 })

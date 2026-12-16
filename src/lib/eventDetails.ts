@@ -168,6 +168,25 @@ function joinNames(names: string[]): string {
   return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
 }
 
+/**
+ * True when a venue-wide rule from Ticketmaster is really about one show ("...do not need to buy a ticket for Disney on
+ * Ice" on every Motorpoint Arena Nottingham page; "For Sound City Festival concerts" at South Park Oxford; Geoff's link
+ * audit, 13 Dec 2026) and this page is a different show. Pure.
+ */
+export function ruleNamesAnotherShow(rule: string, title: string, venueName?: string | null): boolean {
+  const haystack = `${title} ${venueName ?? ''}`.toLowerCase()
+  const SKIP = /^(all|any|the|this|that|these|those|each|every|a|an|more|children|under|over|adults?|people|customers|guests)$/i
+  const re = /\b[Ff]or\s+([A-Z][\w'’]*(?:\s+(?:on|of|the|and|&|[A-Z][\w'’]*))*)/g
+  for (const m of rule.matchAll(re)) {
+    const words = m[1].split(/\s+/)
+    while (words.length && /^(on|of|the|and|&)$/i.test(words[words.length - 1])) words.pop()
+    if (!words.length || SKIP.test(words[0])) continue
+    const name = words.join(' ').toLowerCase()
+    if (!haystack.includes(name)) return true
+  }
+  return false
+}
+
 export function buildEventFaq(input: FaqInput): FaqItem[] {
   const { title, venueName, venueAddress, city, dateLabel, startLabel, doorsLabel, details, venueDetails, providerNames } = input
   const faq: FaqItem[] = []
@@ -218,7 +237,7 @@ export function buildEventFaq(input: FaqInput): FaqItem[] {
 
   if (details?.age) {
     faq.push({ q: `Is there an age limit for ${title}?`, a: details.age })
-  } else if (venueDetails?.childRule) {
+  } else if (venueDetails?.childRule && !ruleNamesAnotherShow(venueDetails.childRule, title, venueName)) {
     faq.push({ q: `Can children attend ${title}?`, a: venueDetails.childRule })
   }
 
