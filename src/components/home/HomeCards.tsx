@@ -46,14 +46,14 @@ export function PosterCard({ show }: { show: Show }) {
 }
 
 /** Events This Week: the week's biggest show large, the next few as a guide-style list. */
-export function WeekFeature({ events }: { events: EventWithVenue[] }) {
+export function WeekFeature({ events, leadLabel = 'This week\u2019s big one' }: { events: EventWithVenue[]; leadLabel?: string }) {
   const [lead, ...rest] = events
   if (!lead) return null
   return (
     <div className="grid gap-5 lg:grid-cols-[1.35fr_1fr]">
       <Overlay href={`/events/${lead.slug}`} image={img(lead)} className="min-h-[300px] sm:min-h-[380px]"
         top={chip(`${dayShort(lead.start_date)} ${dayNum(lead.start_date)} ${monShort(lead.start_date)}`, { backgroundColor: '#E8003D', color: '#fff' })}>
-        <span className="block text-xs font-bold uppercase tracking-widest text-white/70">This week&apos;s big one</span>
+        <span className="block text-xs font-bold uppercase tracking-widest text-white/70">{leadLabel}</span>
         <span className="block text-2xl sm:text-3xl font-extrabold leading-tight mt-1 line-clamp-2">{displayTitle(lead.title)}</span>
         <span className="block text-sm text-white/80 mt-1 truncate">{venueLabel(lead.venue_name, lead.venue_city)}</span>
         <span className="mt-3 inline-flex rounded-xl px-4 py-2 text-sm font-extrabold" style={{ backgroundColor: '#E8003D' }}>Get tickets →</span>

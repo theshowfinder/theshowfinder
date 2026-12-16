@@ -55,6 +55,9 @@ import { pickOnSaleMosaic } from '@/lib/onSaleMosaic'
 import { londonDayWithYear } from '@/lib/cityBrief'
 import { eventImageUrl, artistPhotoUrl } from '@/lib/eventImages'
 import { venueLabel } from '@/lib/displayTitle'
+import { isFestiveSeason, onePerShow } from '@/lib/festive'
+import { isFestiveShow } from '@/lib/citySeasonSeo'
+import { londonDaysAheadWindow } from '@/lib/intelligence'
 
 type FeaturedQueryResult = { data: EventWithVenue[] | null; error: { message: string } | null }
 
@@ -296,6 +299,55 @@ async function EventsThisWeekNational() {
   )
 }
 
+// Festive edition (Chris, 16 Dec 2026): during the festive season (src/lib/festive.ts) the week's section moves to the top
+// of the homepage as Christmas shows this week: pantos, Nutcrackers, carols, Christmas concerts, New Year's Eve. One card
+// per show, biggest venues first. Falls back to the normal Events This Week if there are too few festive shows.
+const FESTIVE_SEARCH = ['christmas', 'xmas', 'panto', 'carol', 'nutcracker', 'santa', 'festive', 'cinderella', 'aladdin', 'beanstalk',
+  'snow white', 'peter pan', 'sleeping beauty', 'whittington', 'beauty and the beast', 'mother goose', 'goldilocks', 'robin hood',
+  'puss in boots', 'babes in the wood', 'rapunzel', 'elf', 'new year', 'hogmanay', 'nye', 'winter wonderland', 'yule', 'reindeer']
+
+async function FestiveEdition() {
+  const supabase = createPublicClient()
+  const now = new Date()
+  const { data } = await supabase
+    .from('listed_events_with_venue')
+    .select('*')
+    .gte('start_date', now.toISOString())
+    .lt('start_date', londonDaysAheadWindow(now, 8).endISO)
+    .in('status', LIVE_EVENT_STATUSES)
+    .or(FESTIVE_SEARCH.map(w => `title.ilike.%${w}%`).join(','))
+    .order('venue_capacity', { ascending: false, nullsFirst: false })
+    .order('start_date', { ascending: true })
+    .limit(600) as unknown as { data: EventWithVenue[] | null }
+  // One show per venue as well, so a big venue's several Christmas nights don't fill the list.
+  const venues = new Set<string>()
+  const shows = onePerShow((data ?? []).filter(e => isFestiveShow({ title: e.title, category: e.category ?? null })))
+    .filter(e => { const v = e.venue_id ?? e.venue_name ?? e.id; if (venues.has(v)) return false; venues.add(v); return true })
+  if (shows.length < 3) return <EventsThisWeekNational />
+  const [lead, ...rest] = shows
+  const events = [lead, ...rest.slice(0, 5).sort((a, b) => a.start_date.localeCompare(b.start_date))]
+
+  return (
+    <section className="relative overflow-hidden py-10 sm:py-14" style={{ background: 'linear-gradient(160deg, #0b3d2c 0%, #12573f 55%, #7a0f1f 130%)' }}>
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative">
+        <div className="flex items-end justify-between mb-7 gap-4">
+          <div>
+            <p className="font-bold text-xs uppercase tracking-widest mb-1" style={{ color: '#FFD700' }}>
+              🎄 Festive edition · next 7 days
+            </p>
+            <h2 className="text-2xl sm:text-3xl font-extrabold text-white">Christmas Shows This Week</h2>
+            <p className="text-sm text-white/70 mt-1">Pantos, Nutcrackers, carols and Christmas concerts across the UK.</p>
+          </div>
+          <Link href="/this-week" className="text-sm font-semibold whitespace-nowrap text-white/80 hover:text-white hover:underline">
+            Everything this week →
+          </Link>
+        </div>
+        <WeekFeature events={events} leadLabel="This week's big Christmas show" />
+      </div>
+    </section>
+  )
+}
+
 async function JustAnnounced() {
   const supabase = createPublicClient()
   const now = new Date()
@@ -457,6 +509,13 @@ export default function HomePage() {
         </div>
       </section>
 
+      {/* ── FESTIVE EDITION: Christmas shows this week, straight under the hero during the festive season only ── */}
+      {isFestiveSeason() && (
+        <Suspense fallback={<HomeSectionSkeleton />}>
+          <FestiveEdition />
+        </Suspense>
+      )}
+
       {/* ── EMAIL SIGNUP: kept close to the hero without dominating the page ── */}
       <NewsletterSignup />
 
@@ -505,9 +564,12 @@ export default function HomePage() {
       </Suspense>
 
       {/* ── EVENTS THIS WEEK (national, biggest venues first) ───── */}
-      <Suspense fallback={<HomeSectionSkeleton />}>
-        <EventsThisWeekNational />
-      </Suspense>
+      {/* (During the festive season this is the Festive Edition near the top instead.) */}
+      {!isFestiveSeason() && (
+        <Suspense fallback={<HomeSectionSkeleton />}>
+          <EventsThisWeekNational />
+        </Suspense>
+      )}
 
       {/* ── JUST ANNOUNCED ──────────────────────── */}
       <Suspense fallback={<HomeSectionSkeleton />}>

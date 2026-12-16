@@ -8,6 +8,7 @@ import Toast from '@/components/Toast'
 import OutboundLinkMarker from '@/components/OutboundLinkMarker'
 import { jsonLdScript, buildWebsiteSchema, buildOrganizationSchema } from '@/lib/jsonld'
 import AddToPhoneBanner from '@/components/AddToPhoneBanner'
+import Snowfall from '@/components/Snowfall'
 
 const geistSans = Geist({ variable: '--font-geist-sans', subsets: ['latin'] })
 const geistMono = Geist_Mono({ variable: '--font-geist-mono', subsets: ['latin'] })
@@ -95,6 +96,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <AddToPhoneBanner />
         <Footer />
         <Toast />
+        {/* Festive season only (src/lib/festive.ts dates); turns itself off after Christmas. */}
+        <Snowfall />
 
         {/* Google Analytics 4 — beforeInteractive so Next.js injects these
             into the document <head> regardless of where they're written in

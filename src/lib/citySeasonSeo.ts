@@ -60,6 +60,13 @@ export function matchesSeason(s: Season, row: { title: string; category: string;
   return onTheNight || (NYE.test(row.title) && (date === `${y}-12-31` || date === `${y + 1}-01-01` || date === `${y}-12-30`))
 }
 
+/** A Christmas show, panto or New Year's Eve event by its title (homepage festive edition, 16 Dec 2026). */
+export function isFestiveShow(row: { title: string; category: string | null }): boolean {
+  if (CHRISTMAS.test(row.title) || NYE.test(row.title)) return true
+  const cat = row.category ?? ''
+  return (cat === 'theatre' || cat === 'family' || cat === 'local') && PANTO.test(row.title) && !NOT_PANTO.test(row.title)
+}
+
 export function seasonTitle(cityName: string, s: Season, now: Date = new Date()): string {
   const y = seasonYear(now)
   if (s.slug === 'panto') return `Panto in ${cityName} ${y}/${String(y + 1).slice(2)}: Dates & Tickets`
