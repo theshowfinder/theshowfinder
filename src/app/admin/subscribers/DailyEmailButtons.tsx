@@ -3,7 +3,7 @@
 // "What would go out today" (nothing is sent) and "Send me today's samples" (three to hello@). Both call the daily job.
 import { useState } from 'react'
 
-type Result = { success?: boolean; error?: string; mode?: string; emails?: number; skippedWeekly?: number; skippedEmpty?: number; skippedSent?: number; overview?: string[]; preview?: string }
+type Result = { success?: boolean; error?: string; mode?: string; emails?: number; skippedWeekly?: number; skippedEmpty?: number; skippedSent?: number; overview?: string[]; preview?: string; errors?: string[] }
 
 export default function DailyEmailButtons() {
   const [busy, setBusy] = useState<'dry' | 'preview' | null>(null)
@@ -31,6 +31,7 @@ export default function DailyEmailButtons() {
                 {result.preview ? `${result.preview}. ` : ''}{result.emails ?? 0} people would get an email today
                 {result.skippedWeekly ? ` · ${result.skippedWeekly} on weekly (Mondays)` : ''}{result.skippedSent ? ` · ${result.skippedSent} already sent today` : ''}{result.skippedEmpty ? ` · ${result.skippedEmpty} with nothing to send` : ''}
               </p>
+              {!!result.errors?.length && <ul className="mt-2 space-y-1 text-red-600">{result.errors.map(e => <li key={e}>{e}</li>)}</ul>}
               {!!result.overview?.length && <ul className="mt-2 space-y-1 text-slate-600">{result.overview.map(l => <li key={l}>{l}</li>)}</ul>}
             </>
           )}

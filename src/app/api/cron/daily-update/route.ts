@@ -31,11 +31,23 @@ export const dynamic = 'force-dynamic'
 type Loose = any // eslint-disable-line @typescript-eslint/no-explicit-any
 const PREVIEW_TO = process.env.DIGEST_PREVIEW_EMAIL || 'hello@theshowfinder.com'
 const SALE_BACK_H = 12, SALE_AHEAD_H = 29          // sales from last night up to tomorrow lunchtime
-const SEND_GAP_MS = 120
+const SEND_GAP_MS = 600                              // Resend allows 2 requests a second
 
 const norm = (e: string) => e.trim().toLowerCase()
 const mask = (e: string) => e.replace(/^(.{2}).*(@.*)$/, '$1***$2')
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
+/** Send one email, retrying once on Resend's rate limit. Returns the Resend id or throws with Resend's error. */
+async function sendOne(msg: Parameters<typeof resend.emails.send>[0]): Promise<string | null> {
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const { data, error } = await resend.emails.send(msg)
+    if (!error) return data?.id ?? null
+    const e = error as { name?: string; statusCode?: number; message?: string }
+    if (attempt < 3 && (e.statusCode === 429 || /rate/i.test(`${e.name} ${e.message}`))) { await sleep(1500 * attempt); continue }
+    throw new Error(JSON.stringify(error))
+  }
+  return null
+}
+
 const ATTRACTION = /\b(standard entry|entry ticket|admission|exhibition|museum|tour of|guided)\b/i
 
 interface Person { email: string; city: string | null; interest: string | null; weekly: boolean; subscriber: boolean }
@@ -224,30 +236,42 @@ async function run(opts: { dry: boolean; force: boolean; previewOnly?: boolean }
 
   if (mode === 'preview') {
     // Three samples to hello@: the richest personal ones first. Nothing is logged against subscribers and nothing moves.
-    const { data: had } = await db.from('email_log').select('id').eq('email', norm(PREVIEW_TO)).eq('kind', 'daily_preview').eq('ref', day).limit(1)
+    const { data: had } = await db.from('email_log').select('id').eq('email', norm(PREVIEW_TO)).eq('kind', 'daily_preview').eq('status', 'sent').gte('sent_at', new Date(now.getTime() - 20 * 3_600_000).toISOString()).limit(1)
     if (had?.length && !opts.force) return { success: true, ...base, preview: 'already sent today' }
     const score = (c: DailyContent) => c.sales.length * 4 + c.newDates.length * 3 + c.news.length * 2 + (c.picks.length ? 1 : 0)
     const samples = [...plans].sort((a, b) => score(b.c) - score(a.c)).slice(0, 3)
+    // 17 Dec 2026: the first run said "3 samples sent" but nothing arrived; Resend's answer was not checked. Now it is,
+    // and each sample is logged with its Resend id or the error.
+    let ok = 0
+    const errors: string[] = []
     for (const { p, c } of samples) {
       const mail = buildDailyEmail(c, { unsubscribe: buildUnsubscribeLink(p.email), weekly: weeklyLink(p.email) }, now)
-      await resend.emails.send({ from: FROM_EMAIL, to: PREVIEW_TO, subject: `[PREVIEW for ${mask(p.email)}] ${mail.subject}`, html: mail.html, text: mail.text })
+      const subject = `[PREVIEW for ${mask(p.email)}] ${mail.subject}`
+      try {
+        const id = await sendOne({ from: FROM_EMAIL, to: PREVIEW_TO, subject, html: mail.html, text: mail.text })
+        ok++
+        await db.from('email_log').insert({ email: norm(PREVIEW_TO), kind: 'daily_preview', ref: null, subject, summary: dailySummary(c), resend_id: id })
+      } catch (err) {
+        errors.push(String(err).slice(0, 300))
+        console.error('[daily-update] preview send failed', err)
+        await db.from('email_log').insert({ email: norm(PREVIEW_TO), kind: 'daily_preview', ref: null, subject, summary: { error: String(err).slice(0, 300) }, status: 'failed' })
+      }
       await sleep(SEND_GAP_MS)
     }
-    await db.from('email_log').upsert({ email: norm(PREVIEW_TO), kind: 'daily_preview', ref: day, subject: `${samples.length} sample daily emails`, summary: { overview } }, { onConflict: 'email,kind,ref', ignoreDuplicates: true })
-    return { success: true, ...base, preview: `${samples.length} samples sent to ${PREVIEW_TO}` }
+    return { success: ok > 0, ...base, preview: `${ok} of ${samples.length} samples sent to ${PREVIEW_TO}`, errors }
   }
 
   let sent = 0, failed = 0
   for (const { p, c, storyIds } of plans) {
     const mail = buildDailyEmail(c, { unsubscribe: buildUnsubscribeLink(p.email), weekly: p.subscriber ? weeklyLink(p.email) : null }, now)
     try {
-      const { data, error } = await resend.emails.send({ from: FROM_EMAIL, to: p.email, subject: mail.subject, html: mail.html, text: mail.text,
+      const resendId = await sendOne({ from: FROM_EMAIL, to: p.email, subject: mail.subject, html: mail.html, text: mail.text,
         headers: listUnsubscribeHeaders(p.email), tags: [{ name: 'kind', value: 'daily' }] })
-      if (error) throw new Error(JSON.stringify(error))
       sent++
       const stamp = new Date().toISOString()
-      await db.from('email_log').upsert({ email: p.email, kind: 'daily', ref: day, subject: mail.subject, summary: dailySummary(c), resend_id: data?.id ?? null },
-        { onConflict: 'email,kind,ref', ignoreDuplicates: true })
+      // Plain insert: the once-a-day index is partial (ref not null), which an upsert's ON CONFLICT cannot target.
+      const { error: logErr } = await db.from('email_log').insert({ email: p.email, kind: 'daily', ref: day, subject: mail.subject, summary: dailySummary(c), resend_id: resendId })
+      if (logErr) console.error('[daily-update] log failed', mask(p.email), logErr.message)
       const s = sales.get(p.email)
       if (s?.reminderOn.length) await db.from('event_reminders').update({ sent_at: stamp, onsale_sent_at: stamp }).in('id', s.reminderOn)
       if (s?.reminderPre.length) await db.from('event_reminders').update({ sent_at: stamp, presale_sent_at: stamp }).in('id', s.reminderPre)
