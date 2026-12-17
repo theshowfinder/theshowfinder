@@ -19,18 +19,23 @@ const cheapest = (...p: Array<number | null | undefined>) => { const v = p.filte
 
 export type DemandEvent = EventWithVenue & { demand_score: number; resale_from: number | null }
 
-export async function fetchHighDemandEvents(supabase: SupabaseClient, { limit = 60 }: { limit?: number } = {}): Promise<DemandEvent[]> {
+export async function fetchHighDemandEvents(supabase: SupabaseClient, { limit = 60, city }: { limit?: number; city?: string } = {}): Promise<DemandEvent[]> {
   const nowIso = new Date().toISOString()
-  const rows = await fetchAllPages<Row>((from, to) => supabase
-    .from('events')
-    .select('*, venue:venues(id, name, slug, city, postcode, capacity)')
+  // city: one city's hot tickets (city pages, 17 Dec 2026), matched on the venue's city.
+  const rows = await fetchAllPages<Row>((from, to) => {
+    let q = supabase
+      .from('events')
+      .select(city ? '*, venue:venues!inner(id, name, slug, city, postcode, capacity)' : '*, venue:venues(id, name, slug, city, postcode, capacity)')
+    if (city) q = q.ilike('venue.city', city)
+    return q
     .gte('start_date', nowIso)
     .in('status', LIVE_EVENT_STATUSES)
     .is('merged_into', null)
     // Gigsberg counts only with a link to send people to (15 Dec 2026 audit: 38 pages kept the flag after a merge moved the link).
     .or('and(gigsberg_inventory_status.eq.available,gigsberg_affiliate_url.not.is.null),stubhub_url.not.is.null')
     .order('id')
-    .range(from, to) as unknown as PromiseLike<{ data: Row[] | null; error: { message: string } | null }>)
+    .range(from, to) as unknown as PromiseLike<{ data: Row[] | null; error: { message: string } | null }>
+  })
 
   const now = Date.now()
   const scored = rows.filter(r => r.venue).map(r => {

@@ -39,7 +39,9 @@ import TonightEventCard from '@/components/TonightEventCard'
 import WestEndStrip from '@/components/WestEndStrip'
 import { pickNewsForCityPage, CITY_NEWS_MAX_AGE_DAYS } from '@/lib/newsPublishing'
 import ScrollRail from '@/components/ScrollRail'
-import { WeekFeature, EventTile, OnSaleTile, leadFirst } from '@/components/home/HomeCards'
+import { WeekFeature, EventTile, OnSaleTile, ResaleCard, leadFirst } from '@/components/home/HomeCards'
+import { fetchHighDemandEvents } from '@/lib/highDemand'
+import { demandLabel } from '@/lib/highDemandScore'
 import { isAttraction } from '@/lib/eventMix'
 import { eventImageUrl } from '@/lib/eventImages'
 import CityIntro from '@/components/CityIntro'
@@ -626,6 +628,12 @@ export default async function CityPage({
           </section>
         )}
 
+        {/* ── HOT TICKETS in this city: big shows that sell out, with resale tickets listed now (Gigsberg / StubHub pay the
+            best commission). Falls back to the UK list when the city has fewer than three. ── */}
+        <Suspense fallback={null}>
+          <CityHotTickets cityName={cityName} />
+        </Suspense>
+
         {/* ── WHAT'S ON LOCALLY: council / venue / tourist-board listings (hidden when none) ── */}
         {localEvents.length > 0 && (
           <section id="local" className="scroll-mt-40 order-10">
@@ -833,5 +841,28 @@ export default async function CityPage({
 
       </div>
     </div>
+  )
+}
+
+async function CityHotTickets({ cityName }: { cityName: string }) {
+  const supabase = createPublicClient()
+  let events = await fetchHighDemandEvents(supabase, { city: cityName, limit: 12 })
+  const local = events.length >= 3
+  if (!local) events = await fetchHighDemandEvents(supabase, { limit: 12 })
+  if (!events.length) return null
+  return (
+    <section id="hot-tickets" className="scroll-mt-40 order-4 rounded-3xl px-4 py-7 sm:px-8 sm:py-9" style={{ backgroundColor: '#1a1f6e' }}>
+      <div className="flex items-end justify-between gap-4 mb-7">
+        <div>
+          <p className="font-bold text-xs uppercase tracking-widest mb-1" style={{ color: '#FFD23F' }}>Hot tickets</p>
+          <h2 className="text-2xl sm:text-3xl font-extrabold text-white">{local ? `Sold out in ${cityName}? Still available.` : 'Sold out? Still available.'}</h2>
+          <p className="text-white/70 mt-2 text-sm">{local ? `Big ${cityName} shows that sell fast, with tickets listed by fans right now.` : 'Big UK shows that sell fast, with tickets listed by fans right now.'}</p>
+        </div>
+        <Link href="/hot-tickets" className="text-sm font-semibold whitespace-nowrap text-white/60 hover:text-white transition-colors">See all →</Link>
+      </div>
+      <ScrollRail label={`Hot tickets${local ? ` in ${cityName}` : ''}`} columns={4}>
+        {events.map(event => <ResaleCard key={event.id} event={event} label={demandLabel(event)} />)}
+      </ScrollRail>
+    </section>
   )
 }
