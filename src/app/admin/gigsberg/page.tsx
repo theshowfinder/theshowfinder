@@ -17,6 +17,7 @@ import {
   type GigsbergAffiliateEvent,
 } from '@/lib/gigsbergAffiliate'
 import { ukToday } from '@/lib/ukTime'
+import { money } from '@/lib/gigsbergOrders'
 
 function formatDate(date: string, time?: string) {
   const value = new Date(`${date}${time ? `T${time}` : 'T00:00:00'}`)
@@ -91,6 +92,13 @@ export default async function GigsbergAdminPage({
     catalogueCounts.set(normalise(cityItem.name), result?.error ? 0 : (result?.count ?? 0))
   })
 
+  // Sales through our links (gigsberg-orders job, migration 146).
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const { data: salesData } = await (db as any).from('gigsberg_orders').select('order_key, event_name, quantity, amount, commission, commission_estimated, currency, status, ordered_at, first_seen_at')
+    .order('first_seen_at', { ascending: false }).limit(50)
+  const sales = (salesData ?? []) as Array<{ order_key: string; event_name: string | null; quantity: number | null; amount: number | null; commission: number | null; commission_estimated: boolean; currency: string | null; status: string | null; ordered_at: string | null; first_seen_at: string }>
+  const salesCommission = sales.reduce((t, o) => t + (Number(o.commission) || 0), 0)
+
   const [eventResult, orderResult] = await Promise.allSettled([
     query || cityQuery
       ? searchGigsbergAffiliateEvents({ name: query || undefined, city: cityQuery || undefined, per_page: 50 })
@@ -130,6 +138,32 @@ export default async function GigsbergAdminPage({
             </p>
             <p className="text-xs text-slate-500 mt-1">API key stays server-side</p>
           </div>
+        </section>
+
+        <section className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
+          <div className="flex items-baseline justify-between gap-4 flex-wrap">
+            <h2 className="text-lg font-extrabold text-slate-900">Sales through our links</h2>
+            <p className="text-sm text-slate-500">{sales.length ? `${sales.length} order${sales.length === 1 ? '' : 's'} · ${money(salesCommission, sales[0]?.currency ?? 'GBP')} commission` : 'Checked every 3 hours; you get an email for each new sale.'}</p>
+          </div>
+          {sales.length === 0 ? <p className="text-sm text-slate-400 mt-3">No sales yet.</p> : (
+            <div className="overflow-x-auto mt-4">
+              <table className="w-full text-sm">
+                <thead><tr className="border-b border-slate-100 text-left">{['When', 'Show', 'Tickets', 'Order', 'Commission', 'Status'].map(h => <th key={h} className="py-2 pr-4 font-semibold text-slate-500">{h}</th>)}</tr></thead>
+                <tbody>
+                  {sales.map(o => (
+                    <tr key={o.order_key} className="border-b border-slate-100 last:border-0">
+                      <td className="py-2 pr-4 text-slate-500 whitespace-nowrap">{new Date(o.ordered_at ?? o.first_seen_at).toLocaleDateString('en-GB', { timeZone: 'Europe/London', day: 'numeric', month: 'short' })}</td>
+                      <td className="py-2 pr-4 font-semibold text-slate-800">{o.event_name ?? `Order ${o.order_key}`}</td>
+                      <td className="py-2 pr-4 text-slate-600">{o.quantity ?? '—'}</td>
+                      <td className="py-2 pr-4 text-slate-600">{money(o.amount == null ? null : Number(o.amount), o.currency)}</td>
+                      <td className="py-2 pr-4 font-semibold text-green-700">{money(o.commission == null ? null : Number(o.commission), o.currency)}{o.commission_estimated ? <span className="text-xs font-normal text-slate-400"> est.</span> : null}</td>
+                      <td className="py-2 pr-4 text-slate-500">{o.status ?? '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </section>
 
         {synced && <div className="bg-green-50 border border-green-200 text-green-800 rounded-xl px-5 py-3 text-sm font-semibold">✓ {importCity || 'City'} import complete: {synced} current/future UK events fetched, {updated ?? synced} records saved. Existing catalogue records were preserved. Next city: {nextCity || 'the first city in the queue'}.</div>}

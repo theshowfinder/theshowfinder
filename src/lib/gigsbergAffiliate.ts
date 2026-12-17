@@ -151,6 +151,7 @@ export function getGigsbergAffiliateOrders(params: {
   currency_id?: number
   sort_by?: 'id' | 'order_id'
   sort_order?: 'asc' | 'desc'
+  page?: number
 } = {}): Promise<GigsbergAffiliateOrderSearch> {
   return request<GigsbergAffiliateOrderSearch>(`/affiliate-order/search${query(params)}`)
 }
