@@ -84,6 +84,7 @@ export type TicketClickSection =
   | 'also_available'
   | 'secondary_market'
   | 'artist_dates'
+  | 'last_minute'
 
 export interface TicketClickParams {
   provider: string

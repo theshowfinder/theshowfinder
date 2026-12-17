@@ -579,6 +579,13 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
     ? resale.find(r => r.name === 'Gigsberg') ?? resale.find(r => r.name === 'StubHub') ?? null
     : null
   const moreOptions = soldOutGigsberg ? resale.filter(r => r !== soldOutGigsberg) : resale
+  // Last-minute resale box for shows in the next 10 days (above the set-times answer): Gigsberg and StubHub first,
+  // real listings before searches, two at most.
+  const daysToGo = Math.floor((new Date(event.start_date).getTime() - Date.parse(new Date().toISOString().slice(0, 10))) / 86_400_000)
+  const RESALE_RANK: Record<string, number> = { Gigsberg: 0, StubHub: 1, Viagogo: 2, 'Vivid Seats': 3 }
+  const lastMinute = !isCancelledOrPostponed && !isEventPast(event.start_date) && daysToGo <= 10
+    ? [...resale].sort((a, b) => Number(a.price === 'Search resale') - Number(b.price === 'Search resale') || (RESALE_RANK[a.name] ?? 9) - (RESALE_RANK[b.name] ?? 9)).slice(0, 2)
+    : []
   // Search buttons (Viagogo / StubHub / Vivid Seats searches) are not sellers that hold this show.
   const sellerResale = resale.filter(r => r.price !== 'Search resale')
   const sellerCount = primary.length + sellerResale.length
@@ -1055,6 +1062,36 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
                     {directionsUrl && <a href={directionsUrl} target="_blank" rel="noopener nofollow" style={{ color: '#E8003D' }}>Get directions →</a>}
                     {event.details?.seatmapUrl && <a href={event.details.seatmapUrl} target="_blank" rel="noopener nofollow" style={{ color: '#E8003D' }}>View seating map →</a>}
                   </div>
+                </div>
+              </div>
+            )}
+
+            {/* Last-minute resale, right above the set-times answer (Chris, 17 Dec 2026). "X set times" searches are our
+                biggest Google source and land here in the days before a show, when resale is often the only way in.
+                Gigsberg and StubHub pay the best commission. */}
+            {lastMinute.length > 0 && (
+              <div className="rounded-2xl p-5 sm:p-6" style={{ backgroundColor: '#1a1f6e' }}>
+                <p className="text-xs font-extrabold uppercase tracking-widest mb-1" style={{ color: '#FFD23F' }}>{daysToGo <= 0 ? 'Tonight' : daysToGo === 1 ? 'Tomorrow' : `In ${daysToGo} days`}</p>
+                <h2 className="text-xl font-extrabold text-white">Still need tickets?</h2>
+                <p className="text-sm text-white/70 mt-1 mb-4">Fans are selling tickets for {event.title}. Prices are set by sellers and may be above face value.</p>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {lastMinute.map(r => (
+                    <TrackedTicketLink
+                      key={r.name}
+                      href={r.href}
+                      provider={r.name}
+                      section="last_minute"
+                      context={event.slug}
+                      className="flex items-center justify-between rounded-xl px-5 py-4 text-white hover:opacity-90 transition-opacity min-h-[60px] ring-1 ring-white/20"
+                      style={{ backgroundColor: r.bg }}
+                    >
+                      <div>
+                        <p className="font-extrabold text-base leading-none">{r.name}</p>
+                        <p className="text-xs mt-0.5 opacity-80">{r.price && r.price !== 'Search resale' ? r.price : r.price === 'Search resale' ? 'Search resale tickets' : 'Resale tickets'}</p>
+                      </div>
+                      <span className="text-xl ml-3" aria-hidden="true">→</span>
+                    </TrackedTicketLink>
+                  ))}
                 </div>
               </div>
             )}
