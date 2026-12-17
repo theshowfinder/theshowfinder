@@ -214,6 +214,14 @@
     {
       "path": "/api/cron/gigsberg-orders",
       "schedule": "25 */3 * * *"
+    },
+    {
+      "path": "/api/cron/merge-artists",
+      "schedule": "40 4 * * *"
+    },
+    {
+      "path": "/api/cron/merge-artists",
+      "schedule": "40 16 * * *"
     }
   ]
 }

@@ -10,12 +10,13 @@ const PAGE = 1000
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export async function fetchAllArtists(supabase: SupabaseClient<any, any, any>): Promise<Artist[]> {
-  const { count } = await supabase.from('artists').select('*', { count: 'exact', head: true })
+  // Merged duplicates (migration 147) are left out: their shows and followers live on the kept record.
+  const { count } = await supabase.from('artists').select('*', { count: 'exact', head: true }).is('merged_into', null)
   const total = count ?? 0
   if (total === 0) return []
   const pages = await Promise.all(
     Array.from({ length: Math.ceil(total / PAGE) }, (_, i) =>
-      supabase.from('artists').select('*').order('id').range(i * PAGE, i * PAGE + PAGE - 1) as unknown as Promise<{ data: Artist[] | null }>,
+      supabase.from('artists').select('*').is('merged_into', null).order('id').range(i * PAGE, i * PAGE + PAGE - 1) as unknown as Promise<{ data: Artist[] | null }>,
     ),
   )
   return pages.flatMap(p => p.data ?? [])

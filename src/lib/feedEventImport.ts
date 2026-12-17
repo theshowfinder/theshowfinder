@@ -121,8 +121,9 @@ async function linkArtist(db: Loose, eventId: string, name: string | null, photo
   if (clean.length < 2 || clean.length > 80) return null
   const slug = slugify(clean)
   if (!slug) return null
-  const { data: existing } = await db.from('artists').select('id, image_url').eq('slug', slug).maybeSingle()
-  let id = existing?.id as string | undefined
+  const { data: existing } = await db.from('artists').select('id, image_url, merged_into').eq('slug', slug).maybeSingle()
+  // A merged duplicate (migration 147): link the act's kept record instead.
+  let id = (existing?.merged_into ?? existing?.id) as string | undefined
   if (!id) id = (await db.from('artists').insert({ name: clean, slug, ...(photoForNew ? { image_url: photoForNew } : {}) }).select('id').single()).data?.id
   if (id) await db.from('event_artists').insert({ event_id: eventId, artist_id: id, is_headliner: true, order: 0 })
   return (existing?.image_url as string | null | undefined) ?? null

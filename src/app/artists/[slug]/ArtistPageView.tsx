@@ -3,7 +3,7 @@ import SetBrowseCity from '@/components/browse/SetBrowseCity'
 import { artistPageTitle, tourYearSpan } from '@/lib/artistTitle'
 import { cache } from 'react'
 import { CityFirstDates, CityNextShowButton } from '@/components/browse/CityFirstDates'
-import { notFound, redirect } from 'next/navigation'
+import { notFound, redirect, permanentRedirect } from 'next/navigation'
 import { after } from 'next/server'
 import Link from 'next/link'
 import type { Metadata } from 'next'
@@ -125,6 +125,12 @@ export async function ArtistPageView({ slug, city }: { slug: string; city?: stri
     .single() as unknown as { data: Artist | null }
 
   if (!artist) notFound()
+  // A duplicate record merged into another (src/lib/artistMerge.ts): its page moves there for good.
+  const mergedInto = (artist as Artist & { merged_into?: string | null }).merged_into
+  if (mergedInto) {
+    const { data: kept } = await supabase.from('artists').select('slug').eq('id', mergedInto).maybeSingle() as unknown as { data: { slug: string } | null }
+    if (kept?.slug) permanentRedirect(`/artists/${kept.slug}${city ? `/in/${encodeURIComponent(city)}` : ''}`)
+  }
 
   const { data: tours } = await supabase
     .from('tours')

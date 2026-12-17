@@ -91,6 +91,7 @@ async function resolveArtist(db: Db, act: LineupAct): Promise<{ id: string; crea
   const { data } = await db
     .from('artists')
     .select('id, name, ticketmaster_id, created_at')
+    .is('merged_into', null)
     .or(variants.map(v => `name.ilike.${escapeIlike(v).replace(/[,()]/g, m => `\\${m}`)}`).join(','))
     .limit(20)
   const matches = ((data ?? []) as { id: string; name: string; ticketmaster_id: string | null; created_at: string }[])

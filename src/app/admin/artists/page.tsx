@@ -19,6 +19,7 @@ export default async function AdminArtistsPage({ searchParams }: { searchParams:
   return (
     <div className="min-h-screen bg-slate-50">
       <main className="max-w-5xl mx-auto px-4 sm:px-6 py-10 space-y-8">
+        <Link href="/admin/artists/duplicates" className="inline-block text-sm font-semibold text-slate-600 hover:underline">Duplicate artists →</Link>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h1 className="text-2xl font-extrabold text-slate-900">Artists</h1>
           <form className="flex-1 min-w-[200px] max-w-sm">
