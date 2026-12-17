@@ -12,6 +12,7 @@ export async function generateStaticParams() {
   return []
 }
 
+import { plausibleResaleFrom } from '@/lib/resalePrice'
 import { cache } from 'react'
 import SetBrowseCity from '@/components/browse/SetBrowseCity'
 import { notFound, permanentRedirect, redirect } from 'next/navigation'
@@ -276,7 +277,23 @@ async function loadStubHubFrom(eventId: string): Promise<number | null> {
   } catch { return null }
 }
 
-function buildProviders(event: Pick<EventDetail, 'slug' | 'title' | 'status' | 'category' | 'source' | 'ttd_url' | 'ttd_price' | 'price_from' | 'price_source' | 'resale_from' | 'presale_start' | 'public_onsale_start' | 'onsale_date' | 'tickets_url' | 'viagogo_url' | 'stubhub_url' | 'gigsberg_url' | 'gigsberg_affiliate_url' | 'see_tickets_affiliate_url' | 'gigsberg_inventory_status'>, stubhubFrom: number | null = null) {
+/** True when StubHub's catalogue has this act on other dates but nothing on this show's date. Error-tolerant. */
+async function stubhubHasOnlyOtherDates(title: string, startISO: string): Promise<boolean> {
+  const stem = title.replace(/\s+[-–|:(].*$/, '').trim()
+  if (stem.length < 4) return false
+  try {
+    const day = new Date(startISO).toLocaleDateString('en-CA', { timeZone: 'Europe/London' })
+    const today = new Date().toISOString().slice(0, 10)
+    // Admin client (server only): the catalogue table is not public.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const { data } = await (createAdminClient() as any).from('stubhub_catalogue_events').select('event_date')
+      .ilike('name', `${stem.replace(/[\\%_]/g, '\\$&')}%`).gte('event_date', today).is('gone_at', null).limit(200)
+    const dates = ((data ?? []) as Array<{ event_date: string | null }>).map(r => r.event_date).filter(Boolean)
+    return dates.length > 0 && !dates.includes(day)
+  } catch { return false }
+}
+
+function buildProviders(event: Pick<EventDetail, 'slug' | 'title' | 'status' | 'category' | 'source' | 'ttd_url' | 'ttd_price' | 'price_from' | 'price_source' | 'resale_from' | 'presale_start' | 'public_onsale_start' | 'onsale_date' | 'tickets_url' | 'viagogo_url' | 'stubhub_url' | 'gigsberg_url' | 'gigsberg_affiliate_url' | 'see_tickets_affiliate_url' | 'gigsberg_inventory_status'>, stubhubFrom: number | null = null, opts: { noStubhubSearch?: boolean } = {}) {
   const mainPrimary = event.tickets_url
     ? [{ name: 'Ticketmaster', tagline: 'Official UK tickets', bg: '#026CDF', href: ticketmasterOutLink(event.tickets_url, `evt-${event.slug}`) }]
     : event.gigsberg_affiliate_url
@@ -328,7 +345,7 @@ function buildProviders(event: Pick<EventDetail, 'slug' | 'title' | 'status' | '
   // StubHub search when the nightly catalog import has no page for this show (11 Dec 2026). The affiliate feed is only
   // part of StubHub's UK stock (Mastodon at Brixton: on StubHub, not in the feed). stubhub.co.uk/find/s/?q= is the UK
   // site's own search (checked 11 Dec), so it goes through the same Impact template as the catalog links.
-  if (!has('StubHub')) resale.push({ name: 'StubHub', bg: '#400078', href: outLink('sh', `https://www.stubhub.co.uk/find/s/?q=${q}`), price: 'Search resale' })
+  if (!has('StubHub') && !opts.noStubhubSearch) resale.push({ name: 'StubHub', bg: '#400078', href: outLink('sh', `https://www.stubhub.co.uk/find/s/?q=${q}`), price: 'Search resale' })
   resale.push({ name: 'Vivid Seats', bg: '#02044a', href: outLink('vs', `https://www.vividseats.com/search?searchTerm=${q}`), price: 'Search resale' })
   return { primary, resale }
 }
@@ -567,7 +584,10 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
   const priceLabel = ttdCheaper ? fmtPrice(Number(event.ttd_price), null, event.currency) : fmtPrice(event.price_from, event.price_to, event.currency)
   const priceSourceLabel = ttdCheaper ? 'Theatre Tickets Direct' : event.price_source ?? null
   const imageUrl = eventImageUrl(event.image_url, event.category, event.title)
-  const { primary, resale } = buildProviders(event, event.stubhub_url ? await loadStubHubFrom(event.id) : null)
+  // StubHub lists this act but not this date (André Rieu: Nottingham not on StubHub, other dates are): a StubHub search
+  // would only show other dates, so it is left off (13 Dec 2026).
+  const stubhubOtherDatesOnly = !event.stubhub_url && await stubhubHasOnlyOtherDates(event.title, event.start_date)
+  const { primary, resale } = buildProviders(event, event.stubhub_url ? plausibleResaleFrom(await loadStubHubFrom(event.id), event.price_from) : null, { noStubhubSearch: stubhubOtherDatesOnly })
   // Sold out at Ticketmaster but Gigsberg has it: that is where we send people (and earn).
   // Sold out at Ticketmaster: lead with Gigsberg, else StubHub (13 Dec 2026: both pay the best commission). A StubHub
   // search counts too: it is the only way in for the small sold-out shows that are not in StubHub's feed.

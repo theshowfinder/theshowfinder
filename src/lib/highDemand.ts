@@ -1,5 +1,6 @@
 // "High demand: tickets on resale": big or new shows where Gigsberg or StubHub has tickets, confirmed sold-out
 // shows first (scoring in highDemandScore.ts). Used by /hot-tickets and the homepage strip.
+import { plausibleResaleFrom } from '@/lib/resalePrice'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { EventWithVenue } from './types/database'
 import { LIVE_EVENT_STATUSES, dropDuplicateEvents } from './listedEvents'
@@ -45,7 +46,7 @@ export async function fetchHighDemandEvents(supabase: SupabaseClient, { limit = 
       gigsberg_available: r.gigsberg_inventory_status === 'available' && !!r.gigsberg_affiliate_url, stubhub: !!r.stubhub_url,
       gigsberg_highlighted: r.gigsberg_highlighted, gigsberg_highlight_until: r.gigsberg_highlight_until,
     }, now)
-    return { ...rowToEventWithVenue(r), demand_score: score, resale_from: cheapest(r.gigsberg_inventory_status === 'available' && r.gigsberg_affiliate_url ? r.resale_from : null, r.stubhub_url ? r.stubhub_from : null) } as DemandEvent
+    return { ...rowToEventWithVenue(r), demand_score: score, resale_from: cheapest(r.gigsberg_inventory_status === 'available' && r.gigsberg_affiliate_url ? r.resale_from : null, r.stubhub_url ? plausibleResaleFrom(r.stubhub_from, (r as { price_from?: number | null }).price_from) : null) } as DemandEvent
   }).filter(e => e.demand_score > 0)
     .sort((a, b) => b.demand_score - a.demand_score || a.start_date.localeCompare(b.start_date))
 
