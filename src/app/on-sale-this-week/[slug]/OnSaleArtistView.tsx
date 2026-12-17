@@ -26,7 +26,7 @@ export async function buildOnSaleMetadata(slug: string): Promise<Metadata> {
   // which only "Presales Open Now" looks back that far for) could 404 here.
   // See src/lib/on-sale.ts for the window/merge helpers.
   const [onSaleEvents, presaleEvents, arResult] = await Promise.all([
-    fetchOnSaleThisWeekEvents(supabase, { fetchLimit: 1000 }),
+    fetchOnSaleThisWeekEvents(supabase, { fetchLimit: 1000, wholeWeek: true }),
     fetchPresalesOpenNowEvents(supabase, { fetchLimit: 1000 }),
     fetchAllArtists(supabase).then(data => ({ data })),
   ])
@@ -79,7 +79,7 @@ export async function OnSaleArtistView({ slug, city = null }: { slug: string; ci
   // could 404 here. See src/lib/on-sale.ts for onSaleThisWeekWindow /
   // presaleOpenNowWindow / mergeEventsById.
   const [onSaleEvents, presaleEvents, arResult] = await Promise.all([
-    fetchOnSaleThisWeekEvents(supabase, { fetchLimit: 1000 }),
+    fetchOnSaleThisWeekEvents(supabase, { fetchLimit: 1000, wholeWeek: true }),
     fetchPresalesOpenNowEvents(supabase, { fetchLimit: 1000 }),
     fetchAllArtists(supabase).then(data => ({ data })),
   ])

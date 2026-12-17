@@ -51,7 +51,7 @@ export async function checkOnSaleLinkHealth(
   // ── 1. The resolving pool: exactly what the /on-sale-this-week/[slug]
   //    detail page checks a slug against. ────────────────────────────────
   const [onSaleEvents, presaleEvents] = await Promise.all([
-    fetchOnSaleThisWeekEvents(supabase, { fetchLimit: 1000 }),
+    fetchOnSaleThisWeekEvents(supabase, { fetchLimit: 1000, wholeWeek: true }),
     fetchPresalesOpenNowEvents(supabase, { fetchLimit: 1000 }),
   ])
   const resolvableSlugs = new Set(

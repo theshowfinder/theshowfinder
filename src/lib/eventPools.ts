@@ -10,7 +10,7 @@ import type { EventWithVenue, Artist } from './types/database'
 import {
   groupEventsByArtist, type OnSaleGroup,
   onSaleThisWeekWindow, presaleOpenNowWindow,
-  capGroupsBySeries, dropPastSales, dropPackageListings, dropReReleases, mergeTourDates, onSaleSlugOf,
+  capGroupsBySeries, dropPastSales, dropPackageListings, dropReReleases, mergeTourDates, onSaleSlugOf, JUST_RELEASED_GRACE_HOURS,
 } from './on-sale.ts'
 import { londonDayWindow, londonDaysAheadWindow, londonWeekendDayWindows, type DateWindow } from './intelligence.ts'
 import { isTonightEvent, sortTonightEvents } from './tonight.ts'
@@ -585,10 +585,17 @@ interface OnSaleThisWeekOpts {
 // regardless of what its onsale_date says.
 export async function fetchOnSaleThisWeekEvents(
   supabase: SupabaseClient,
-  { city, fetchLimit = 500 }: { city?: string; fetchLimit?: number },
+  { city, fetchLimit = 500, wholeWeek = false }: { city?: string; fetchLimit?: number; wholeWeek?: boolean },
 ): Promise<EventWithVenue[]> {
-  const { floorISO, ceilISO } = onSaleThisWeekWindow()
+  const { floorISO: weekStartISO, ceilISO } = onSaleThisWeekWindow()
   const nowISO = new Date().toISOString()
+  // Sales that opened more than JUST_RELEASED_GRACE_HOURS ago are dropped later anyway (dropPastSales), so they are not
+  // fetched (17 Dec 2026: the page said "Nothing on sale right now". 1,000+ listings had sale dates this week; the
+  // first 500 by date had all opened before yesterday, filled the fetch limit and were then all dropped, so the 180
+  // shows going on sale on Friday never made it into the pool).
+  const graceISO = new Date(Date.now() - JUST_RELEASED_GRACE_HOURS * 3_600_000).toISOString()
+  // wholeWeek: an act's own page (links in emails and posts from earlier in the week keep working).
+  const floorISO = !wholeWeek && graceISO > weekStartISO ? graceISO : weekStartISO
 
   let query = supabase
     .from('listed_events_with_venue')
