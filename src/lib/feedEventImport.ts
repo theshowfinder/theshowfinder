@@ -160,9 +160,11 @@ export function stubhubTitle(name: string, city: string | null | undefined): str
 }
 
 // Only StubHub performer photos are specific to the act; their category pictures are generic stock.
-function stubhubImage(url: string | null): string | null {
-  if (!url || !/stubcloudstatic\.com\/.+\/performer\//i.test(url)) return null
-  return url.replace(/^http:\/\//i, 'https://')
+// StubHub's affiliate terms (newsletter, 18 Dec 2026): 'Using images from any of our websites is not allowed.' So pages
+// made from the StubHub catalogue never use StubHub's pictures; they take the act's own photo or the category picture.
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+function stubhubImage(_url: string | null): string | null {
+  return null
 }
 
 async function createStubHubEvent(db: Loose, row: StubHubRow): Promise<string> {

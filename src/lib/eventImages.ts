@@ -128,13 +128,18 @@ export function isStockTmImage(url: string | null | undefined): boolean {
   return !!url && /ticketm\.net\/dam\/c\//.test(url)
 }
 
+/** A StubHub picture, which StubHub's affiliate terms do not let us use (18 Dec 2026). */
+export function isStubHubImage(url: string | null | undefined): boolean {
+  return !!url && /(stubcloudstatic\.com|ebayimg\.com|stubhub\.)/i.test(url)
+}
+
 const ACT_PHOTO = /ticketm\.net\/dam\/a\//
 const SHOW_PHOTO = /ticketm\.net\/dam\/e\//
 
 /** The photo for one act from what we hold (fill-event-photos, src/lib/eventPhotos.ts): its own photo, Ticketmaster's
  * act photo on another of its shows, then another show's picture; never the stock one. Pure. */
 export function pickActPhoto(artistImage: string | null | undefined, siblingImages: string[]): { url: string; source: 'artist' | 'act' | 'show' } | null {
-  if (artistImage && !isStockTmImage(artistImage) && !/og-image\.png$/.test(artistImage)) return { url: artistImage, source: 'artist' }
+  if (artistImage && !isStockTmImage(artistImage) && !isStubHubImage(artistImage) && !/og-image\.png$/.test(artistImage)) return { url: artistImage, source: 'artist' }
   const act = siblingImages.find(u => ACT_PHOTO.test(u))
   if (act) return { url: act, source: 'act' }
   const show = siblingImages.find(u => SHOW_PHOTO.test(u))

@@ -5,26 +5,29 @@
 //   2. Ticketmaster's photo of the act ('/dam/a/', attraction image) on another of the act's shows;
 //   3. Gigsberg's performer photo for the show (affiliate catalogue);
 //   4. Ticketmaster's picture of another show by the same act ('/dam/e/'), only when it is the act's headline show;
-//   5. StubHub's or See Tickets' picture for the show (affiliate catalogues; See Tickets' is a 300px square).
+//   5. See Tickets' picture for the show (Awin feed; a 300px square).
+// Never StubHub's pictures: its affiliate terms forbid using them (18 Dec 2026). Shows and artists that already carry one
+// get a permitted picture instead, or none (the page then shows its category picture).
 // The artist record also gets the act photo when it only had a stock one. The Ticketmaster import keeps a real photo
 // instead of putting the stock one back (src/lib/ticketmaster.ts).
 import { createAdminClient } from '@/lib/supabase/admin'
 import { fetchAllPages } from '@/lib/pagedFetch'
-import { isStockTmImage, pickActPhoto, seeTicketsFeedImage } from '@/lib/eventImages'
+import { isStockTmImage, isStubHubImage, pickActPhoto, seeTicketsFeedImage } from '@/lib/eventImages'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Db = any
 
-export interface FillPhotosResult { dryRun: boolean; stockShows: number; filled: number; artistsUpdated: number; bySource: Record<string, number>; left: number; examples: string[] }
+export interface FillPhotosResult { dryRun: boolean; stockShows: number; filled: number; artistsUpdated: number; stubhubRemoved: number; bySource: Record<string, number>; left: number; examples: string[] }
 
 export async function fillEventPhotos(opts: { dryRun?: boolean } = {}): Promise<FillPhotosResult> {
   const db: Db = createAdminClient()
   const nowIso = new Date().toISOString()
   const stock = await fetchAllPages<any>((from, to) => db.from('events')
     .select('id, title, image_url, event_artists(artist_id, is_headliner)')
-    .gte('start_date', nowIso).is('merged_into', null).like('image_url', '%ticketm.net/dam/c/%')
+    .gte('start_date', nowIso).is('merged_into', null)
+    .or('image_url.like.%ticketm.net/dam/c/%,image_url.like.%stubcloudstatic.com%,image_url.like.%ebayimg.com%')
     .order('id').range(from, to))
-  const res: FillPhotosResult = { dryRun: !!opts.dryRun, stockShows: stock.length, filled: 0, artistsUpdated: 0, bySource: {}, left: 0, examples: [] }
+  const res: FillPhotosResult = { dryRun: !!opts.dryRun, stockShows: stock.length, filled: 0, artistsUpdated: 0, stubhubRemoved: 0, bySource: {}, left: 0, examples: [] }
   if (!stock.length) return res
 
   // The act for each show: its headliner, else its only act.
@@ -52,22 +55,21 @@ export async function fillEventPhotos(opts: { dryRun?: boolean } = {}): Promise<
   }
 
   // Pictures our affiliate partners give for each show (Gigsberg, StubHub, See Tickets catalogues).
-  const feed = new Map<string, { gb?: string; sh?: string; st?: string }>()
+  const feed = new Map<string, { gb?: string; st?: string }>()
   const ids = stock.map((e: any) => e.id)
   for (let i = 0; i < ids.length; i += 200) {
     const part = ids.slice(i, i + 200)
-    const [{ data: gb }, { data: sh }, { data: st }] = await Promise.all([
+    const [{ data: gb }, { data: st }] = await Promise.all([
       db.from('gigsberg_catalogue_events').select('matched_event_id, image_url').in('matched_event_id', part).not('image_url', 'is', null),
-      db.from('stubhub_catalogue_events').select('matched_event_id, image_url').in('matched_event_id', part).not('image_url', 'is', null),
       db.from('see_tickets_catalogue_events').select('matched_event_id, raw').in('matched_event_id', part),
     ])
-    const put = (id: string, k: 'gb' | 'sh' | 'st', url: string | null | undefined) => { if (url && /^https?:\/\//.test(url)) feed.set(id, { ...(feed.get(id) ?? {}), [k]: feed.get(id)?.[k] ?? url.replace(/^http:\/\//, 'https://') }) }
+    const put = (id: string, k: 'gb' | 'st', url: string | null | undefined) => { if (url && /^https?:\/\//.test(url)) feed.set(id, { ...(feed.get(id) ?? {}), [k]: feed.get(id)?.[k] ?? url.replace(/^http:\/\//, 'https://') }) }
     for (const r of (gb ?? []) as any[]) put(r.matched_event_id, 'gb', r.image_url)
-    for (const r of (sh ?? []) as any[]) put(r.matched_event_id, 'sh', r.image_url)
     for (const r of (st ?? []) as any[]) put(r.matched_event_id, 'st', seeTicketsFeedImage(r.raw?.aw_image_url))
   }
 
   const byUrl = new Map<string, string[]>()
+  const stubhubOnly: string[] = []
   const artistFix = new Map<string, string>()
   for (const e of stock) {
     const act = actOf.get(e.id)
@@ -77,20 +79,31 @@ export async function fillEventPhotos(opts: { dryRun?: boolean } = {}): Promise<
     const pick: { url: string; source: string } | null =
       actPick && actPick.source !== 'show' ? actPick
       : f?.gb ? { url: f.gb, source: 'gigsberg' }
-      : actPick ?? (f?.sh ? { url: f.sh, source: 'stubhub' } : f?.st ? { url: f.st, source: 'see_tickets' } : null)
-    if (!pick) { res.left++; continue }
+      : actPick ?? (f?.st ? { url: f.st, source: 'see_tickets' } : null)
+    if (!pick) {
+      // A StubHub picture with nothing permitted to replace it is removed (the page shows its category picture).
+      if (isStubHubImage(e.image_url)) stubhubOnly.push(e.id)
+      else res.left++
+      continue
+    }
     res.filled++
     res.bySource[pick.source] = (res.bySource[pick.source] ?? 0) + 1
     byUrl.set(pick.url, [...(byUrl.get(pick.url) ?? []), e.id])
-    if (act && pick.source === 'act' && (!a?.image_url || isStockTmImage(a.image_url))) artistFix.set(act, pick.url)
+    if (act && pick.source === 'act' && (!a?.image_url || isStockTmImage(a.image_url) || isStubHubImage(a.image_url))) artistFix.set(act, pick.url)
     if (res.examples.length < 25) res.examples.push(`${e.title} <- ${pick.source}${a ? ` (${a.name})` : ''}`)
   }
   res.artistsUpdated = artistFix.size
+  res.stubhubRemoved = stubhubOnly.length
   if (opts.dryRun) return res
+
+  for (let i = 0; i < stubhubOnly.length; i += 200) await db.from('events').update({ image_url: null }).in('id', stubhubOnly.slice(i, i + 200))
+  // Artist records still carrying a StubHub picture lose it (their pages fall back to the act's shows' pictures).
+  await db.from('artists').update({ image_url: null }).or('image_url.like.%stubcloudstatic.com%,image_url.like.%ebayimg.com%')
+  await db.from('events').update({ image_url: null }).lt('start_date', nowIso).or('image_url.like.%stubcloudstatic.com%,image_url.like.%ebayimg.com%')
 
   for (const [url, ids] of byUrl) {
     for (let i = 0; i < ids.length; i += 200) {
-      const { error } = await db.from('events').update({ image_url: url }).in('id', ids.slice(i, i + 200)).like('image_url', '%ticketm.net/dam/c/%')
+      const { error } = await db.from('events').update({ image_url: url }).in('id', ids.slice(i, i + 200))
       if (error) throw new Error(`update shows: ${error.message}`)
     }
   }
