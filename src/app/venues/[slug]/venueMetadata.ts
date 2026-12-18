@@ -1,4 +1,5 @@
 import type { Metadata } from 'next'
+import { VENUE_MIN_UPCOMING } from '@/lib/pageValue'
 import { createPublicClient } from '@/lib/supabase/public'
 import { LIVE_EVENT_STATUSES } from '@/lib/eventPools'
 import { venueSeoTitle, venueSeoDescription } from '@/lib/venueSeo'
@@ -52,7 +53,8 @@ export async function buildVenueMetadata(slug: string): Promise<Metadata> {
     description,
     alternates:  { canonical },
     // A venue with nothing on is a thin page: keep it out of the index (links still followed).
-    ...(upcomingCount === 0 ? { robots: { index: false, follow: true } } : {}),
+    // A venue with only one or two shows on is a thin page: kept for visitors, out of the index (pageValue.ts).
+    ...(upcomingCount < VENUE_MIN_UPCOMING ? { robots: { index: false, follow: true } } : {}),
     openGraph: {
       title,
       description: ogDescription,

@@ -33,6 +33,23 @@ export default function AboutPage() {
             We cover <strong className="text-slate-900">40 cities</strong> across the UK with thousands
             of upcoming events updated daily.
           </p>
+          <h2 id="where-our-information-comes-from" className="text-2xl font-extrabold text-slate-900 pt-4">Where our information comes from</h2>
+          <p>
+            Show details come from the official listings: Ticketmaster, See Tickets and other ticket sellers, resale
+            sites such as StubHub and Gigsberg, and organisers who list their own events with us. Listings are
+            checked and updated every day, and cancelled or rescheduled shows are marked as soon as the seller changes them.
+          </p>
+          <p>
+            We only show times the listing gives us: the start time, and doors, finish or set times where the
+            organiser has published them. If a time hasn&apos;t been announced, we say so rather than guess. Prices
+            are the lowest we found when we last checked, and the seller&apos;s own page always has the final price.
+          </p>
+          <p>
+            Our tour news is written from the dates and on-sale details in those listings. If you spot something
+            wrong, email{' '}
+            <a href="mailto:hello@theshowfinder.com" className="font-semibold underline">hello@theshowfinder.com</a>{' '}
+            and we&apos;ll put it right.
+          </p>
           <h2 id="how-we-make-money" className="text-2xl font-extrabold text-slate-900 pt-4">How we make money</h2>
           <p>
             TheShowFinder is free to use. Some of the links on the site are affiliate links: when you buy tickets,
@@ -43,6 +60,10 @@ export default function AboutPage() {
           <p>
             Local businesses can also pay to appear on our city and event pages. Those listings are always marked
             as sponsored.
+          </p>
+          <h2 className="text-2xl font-extrabold text-slate-900 pt-4">Who runs TheShowFinder</h2>
+          <p>
+            TheShowFinder is run by Chamieville LLC.
           </p>
           <h2 className="text-2xl font-extrabold text-slate-900 pt-4">Get in touch</h2>
           <p>

@@ -12,6 +12,8 @@ export async function generateStaticParams() {
   return []
 }
 
+import { isTicketmasterDestination } from '@/lib/outboundGuard'
+import { eventWorthIndexing } from '@/lib/pageValue'
 import { plausibleResaleFrom } from '@/lib/resalePrice'
 import { looksLikeFootballFixture } from '@/lib/stubhubDomain'
 import { cache } from 'react'
@@ -352,6 +354,11 @@ function buildProviders(event: Pick<EventDetail, 'slug' | 'title' | 'status' | '
   const q = encodeURIComponent(event.title.replace(/\s+[-–|:].*$/, '').trim() || event.title)
   const has = (name: string) => resale.some(r => r.name === name)
   if (isLocal) return { primary, resale }
+  // Blind "Search resale" buttons only where resale is likely to have this show (Google's Dec 2026 rater guidance: a
+  // button that leads nowhere fails the visitor). Small gigs sold only through See Tickets or a venue box office are
+  // rarely resold, so they get no empty searches; shows on Ticketmaster, sport, or shows already on resale keep them.
+  const resaleLikely = isTicketmasterDestination(event.tickets_url) || event.category === 'sports' || !!event.stubhub_url || !!event.gigsberg_affiliate_url || event.resale_from != null || event.status === 'sold_out'
+  if (!resaleLikely) return { primary, resale }
   if (!has('Viagogo')) resale.push({ name: 'Viagogo', bg: '#00a650', href: outLink('vg', `https://www.viagogo.co.uk/search?q=${q}`), price: 'Search resale' })
   // StubHub search when the nightly catalog import has no page for this show (11 Dec 2026). The affiliate feed is only
   // part of StubHub's UK stock (Mastodon at Brixton: on StubHub, not in the feed). stubhub.co.uk/find/s/?q= is the UK
@@ -464,7 +471,8 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
     title,
     description,
     alternates: { canonical },
-    ...(repeat || isDuplicate || isEventPast(event.start_date) || event.status === 'cancelled' ? { robots: { index: false, follow: true } } : {}),
+    // Pages that add nothing over the seller's own page stay on the site but out of Google's index (pageValue.ts).
+    ...(repeat || isDuplicate || isEventPast(event.start_date) || event.status === 'cancelled' || !eventWorthIndexing({ ...event, support: event.details?.support ?? null }) ? { robots: { index: false, follow: true } } : {}),
     openGraph: {
       title:       `${title} | TheShowFinder`,
       description,

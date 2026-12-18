@@ -1,5 +1,6 @@
 export const revalidate = 86400
 
+import { storyWorthIndexing } from '@/lib/pageValue'
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
@@ -41,6 +42,8 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const image = storyImage(story, true)
   const standfirst = storyEditorial(story.slug)?.standfirst ?? story.standfirst
   return {
+    // Only headline stories (bigger tours, last 90 days) are indexed; the rest repeat the artist page (pageValue.ts).
+    ...(storyWorthIndexing(story) ? {} : { robots: { index: false, follow: true } }),
     title: story.template_headline,
     description: standfirst.slice(0, 160),
     alternates: { canonical: url },

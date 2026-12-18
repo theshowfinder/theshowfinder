@@ -1,4 +1,5 @@
 import { GUIDES } from '@/lib/guides'
+import { eventWorthIndexing, storyWorthIndexing, VENUE_MIN_UPCOMING, type EventValueInput } from '@/lib/pageValue'
 import { organiserSlugsWithEvents } from '@/lib/organiserGroup'
 import { CITY_TYPES, MIN_INDEXABLE, cityTypeUrl } from '@/lib/cityTypeSeo'
 import { SEASONS, seasonWindow, matchesSeason } from '@/lib/citySeasonSeo'
@@ -35,15 +36,15 @@ const PAGE_SIZE = 1000
 
 type VenueRow       = { id: string; slug: string; city: string | null }
 type ArtistRow      = { id: string; slug: string; name: string | null; is_featured: boolean | null }
-type SlugUpdatedRow = { id: string; slug: string; title: string; created_at: string; page_changed_at: string | null; venue_id: string | null; start_date: string; category: string; source: string | null; event_artists?: Array<{ artists: { genre: string | null } | null }> | null }
+type SlugUpdatedRow = { id: string; slug: string; title: string; created_at: string; page_changed_at: string | null; venue_id: string | null; start_date: string; category: string; source: string | null; event_artists?: Array<{ artists: { genre: string | null } | null }> | null } & EventValueInput
 type DbClient       = ReturnType<typeof createPublicClient>
 
 // Published news stories from the last year (tour announcements): Bing flagged them as missing (Nov 2026).
-async function fetchNewsStories(supabase: DbClient): Promise<{ slug: string; published_at: string | null }[]> {
+async function fetchNewsStories(supabase: DbClient): Promise<{ slug: string; published_at: string | null; is_headline: boolean | null }[]> {
   const since = new Date(Date.now() - 365 * 86_400_000).toISOString()
-  const { data, error } = await (supabase.from('news_stories').select('slug, published_at').eq('status', 'published')
-    .gte('published_at', since).order('published_at', { ascending: false }).limit(3000) as unknown as Promise<{ data: { slug: string; published_at: string | null }[] | null; error: unknown }>)
-  return error ? [] : data ?? []
+  const { data, error } = await (supabase.from('news_stories').select('slug, published_at, is_headline').eq('status', 'published')
+    .gte('published_at', since).order('published_at', { ascending: false }).limit(3000) as unknown as Promise<{ data: { slug: string; published_at: string | null; is_headline: boolean | null }[] | null; error: unknown }>)
+  return error ? [] : (data ?? []).filter(n => storyWorthIndexing(n))
 }
 
 async function fetchAllEvents(supabase: DbClient, nowISO: string): Promise<SlugUpdatedRow[]> {
@@ -60,7 +61,7 @@ async function fetchAllEvents(supabase: DbClient, nowISO: string): Promise<SlugU
       const from = i * PAGE_SIZE
       return supabase
         .from('events')
-        .select('id, slug, title, created_at, page_changed_at, venue_id, start_date, category, source, event_artists(artists(genre))')
+        .select('id, slug, title, created_at, page_changed_at, venue_id, start_date, category, source, tickets_url, see_tickets_affiliate_url, gigsberg_affiliate_url, stubhub_url, ttd_url, own_ticket_url, price_from, resale_from, stubhub_from, doors_time, support:details->support, event_artists(artists(genre))')
         .gte('start_date', nowISO)
         // Cancelled / postponed shows are not sitemap material.
         .in('status', LIVE_EVENT_STATUSES)
@@ -264,7 +265,8 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const isLocalListing = (e: SlugUpdatedRow) => e.source !== 'organiser' && (e.category === 'local' || /_council$/.test(e.source ?? ''))
   const repeatSlugs = repeatPerformanceSlugs(eventRows)
   // lastModified = when what the page shows last changed (migration 107), not when a sync last touched the row.
-  const eventPages: MetadataRoute.Sitemap = eventRows.filter(e => !repeatSlugs.has(e.slug) && !isLocalListing(e)).map(e => ({
+  // Only event pages that add something over the seller's own page (pageValue.ts, 18 Dec 2026).
+  const eventPages: MetadataRoute.Sitemap = eventRows.filter(e => !repeatSlugs.has(e.slug) && !isLocalListing(e) && eventWorthIndexing(e)).map(e => ({
     url:             `${BASE}/events/${e.slug}`,
     lastModified:    new Date(e.page_changed_at ?? e.created_at),
     changeFrequency: 'weekly' as const,
@@ -284,8 +286,9 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   // field for the whole sitemap (including events, where it IS accurate).
   // Only venues with something on: a venue with no upcoming events is a thin page
   // (and is served noindex), so it should not spend crawl budget.
-  const venuesWithEvents = new Set(eventRows.map(e => e.venue_id).filter(Boolean))
-  const venuePages: MetadataRoute.Sitemap = venueRows.filter(v => venuesWithEvents.has(v.id)).map(v => ({
+  const venueShowCounts = new Map<string, number>()
+  for (const e of eventRows) if (e.venue_id) venueShowCounts.set(e.venue_id, (venueShowCounts.get(e.venue_id) ?? 0) + 1)
+  const venuePages: MetadataRoute.Sitemap = venueRows.filter(v => (venueShowCounts.get(v.id) ?? 0) >= VENUE_MIN_UPCOMING).map(v => ({
     url:             `${BASE}/venues/${v.slug}`,
     changeFrequency: 'weekly' as const,
     priority:        0.7,

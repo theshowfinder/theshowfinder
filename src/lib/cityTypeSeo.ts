@@ -6,7 +6,8 @@
 // Pure module (no '@/' imports) so it runs under node --test.
 
 export const SITE = 'https://www.theshowfinder.com'
-export const MIN_INDEXABLE = 5
+// Raised from 5 to 10 (18 Dec 2026): thin list pages that mostly repeat the city page stay out of the index.
+export const MIN_INDEXABLE = 10
 
 export interface CityType {
   slug: string          // URL part
