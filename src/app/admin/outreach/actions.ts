@@ -210,3 +210,32 @@ export async function sendTestOutreachAction(form: FormData) {
     : box ? await sendOutreachEmailMailbox(box, sample, 'first') : { ok: false as const, error: 'Unknown sending route' }
   back(r.ok ? `Test outreach email sent to ${to} via ${route}.` : `Test via ${route} failed: ${r.error}`, r.ok)
 }
+
+/** Batch review (outreach plan, 18 Dec 2026): every lead in the batch is either approved (to be sent by the Zoho
+ *  mailboxes, with any name or address Chris corrected) or left out ("rejected": never emailed, kept as a record). */
+export async function approveBatchAction(form: FormData) {
+  await checkAuth()
+  const city = str(form, 'city')
+  const to = (msg: string, ok = true) => redirect(`/admin/outreach/batch?${new URLSearchParams({ ...(city ? { city } : {}), msg, ok: ok ? '1' : '0' }).toString()}`)
+  const ids = form.getAll('id').map(String).filter(Boolean)
+  const out = new Set(form.getAll('out').map(String))
+  if (!ids.length) to('Nothing to approve.', false)
+  const now = new Date().toISOString()
+  let approved = 0, left = 0
+  const bad: string[] = []
+  for (const id of ids) {
+    if (out.has(id)) {
+      const { data } = await db().from('outreach_prospects').update({ status: 'rejected', updated_at: now }).eq('id', id).eq('status', 'to_check').is('sent_via', null).select('id')
+      left += data?.length ?? 0
+      continue
+    }
+    const email = str(form, `email_${id}`).toLowerCase()
+    if (!/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(email)) { bad.push(email || '(empty address)'); continue }
+    const name = str(form, `name_${id}`)
+    const { data } = await db().from('outreach_prospects').update({ status: 'approved', email, contact_name: name || null, updated_at: now })
+      .eq('id', id).eq('status', 'to_check').is('sent_via', null).select('id')
+    approved += data?.length ?? 0
+  }
+  revalidatePath('/admin/outreach')
+  to(`${approved} approved: they go out from the Zoho mailboxes, Tuesday to Thursday daytime. ${left} left out.${bad.length ? ` Not approved, the address looks wrong: ${bad.join(', ')}.` : ''}`, bad.length === 0)
+}

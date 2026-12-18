@@ -43,6 +43,9 @@ export async function runOutreachSend(channelOrMailbox: 'resend' | 'zoho' | Mail
   const dry = Boolean(opts.dry)
   const db = createAdminClient() as Loose
   const sent: string[] = [], failed: string[] = []
+  // Resend is never used for cold email (outreach plan, 18 Dec 2026): its bounces put the subscriber, Lusso and
+  // Acrylics emails at risk. Everything goes from the Zoho mailboxes after Chris approves it in a batch.
+  if (channelOrMailbox === 'resend') return { success: true, channel: 'resend' as Channel, dry, sent, failed, note: 'Resend is not used for cold email (outreach plan, 18 Dec 2026)' }
   const mailbox = typeof channelOrMailbox === 'object' ? channelOrMailbox : null
   const channel: Channel = mailbox ? mailboxChannel(mailbox) as Channel : channelOrMailbox as Channel
   const dailyLimit = mailbox ? warmupLimit(mailbox) : channel === 'resend' ? DAILY_LIMIT : ZOHO_DAILY_LIMIT

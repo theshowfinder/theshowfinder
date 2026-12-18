@@ -311,7 +311,9 @@ async function handleGet(request: Request) {
       const siteStated = !hasKey && numbers.length > 0 && names.length > 0
       // Every independent business with a real business inbox is emailed (Chris, 5 Nov 2026); company_type records how
       // sure we are. Chains and multi-site groups wait for a person (Admin → Outreach): head office decides, not a branch.
-      result = group ? 'to_check' : 'approved'
+      // Every new lead waits for Chris's batch review (Admin → Outreach → Batch, outreach plan 18 Dec 2026); nothing
+      // found here is sent without it. Chains and groups are marked so the review flags them.
+      result = 'to_check'
       const address = [tags['addr:housenumber'], tags['addr:street'], tags['addr:postcode']].filter(Boolean).join(' ') || null
       row = {
         business_name: c.name, category: categoryFromOsm(tags), city: c.city, email, website: c.website, address,
