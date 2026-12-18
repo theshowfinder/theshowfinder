@@ -1,4 +1,6 @@
 import { createAdminClient } from '@/lib/supabase/admin'
+import { isFootballMatch, toStubHubIe } from '@/lib/stubhubDomain'
+import { stubhubEventId } from '@/lib/stubhubMoves'
 import { decideProviderOutbound, isAllowedDestination, SEE_TICKETS_HOME, type OutProvider } from '@/lib/outboundGuard'
 
 // Shared handler for /out/<provider> (see outboundGuard.ts for the rules).
@@ -28,12 +30,34 @@ async function seeTicketsPlainPage(feedLink: string): Promise<string> {
   return SEE_TICKETS_HOME
 }
 
+// UK football match pages go to stubhub.ie (stubhubDomain.ts): stubhub.co.uk shows only the team page for them. Decided
+// here at the click, from the catalogue row's labels, so every StubHub button (event pages, emails, lists) is covered
+// and the stored links stay as the catalogue has them. Any failure leaves the link as it was.
+async function stubhubFootballToIe(dest: string | null): Promise<string | null> {
+  let host = ''
+  try { host = dest ? new URL(dest).hostname : '' } catch { return dest }
+  if (!/(^|\.)stubhub\.co\.uk$/i.test(host)) return dest
+  const id = stubhubEventId(dest)
+  if (!id) return dest
+  try {
+    const { data } = await Promise.race([
+      createAdminClient().from('stubhub_catalogue_events').select('name, labels').like('url', `%/event/${id}/%`).limit(1).maybeSingle(),
+      new Promise<{ data: null }>(resolve => setTimeout(() => resolve({ data: null }), 800)),
+    ]) as { data: { name: string | null; labels: string[] | null } | null }
+    return data && isFootballMatch(data.labels, data.name) ? toStubHubIe(dest as string) : dest
+  } catch {
+    return dest
+  }
+}
+
 export async function handleOutbound(request: Request, provider: OutProvider): Promise<Response> {
   const url = new URL(request.url)
   const tag = url.searchParams.get('s') ?? undefined
   const human = url.searchParams.get('h') === '1'
   const shared = url.searchParams.get('v') === 's'
-  const decision = decideProviderOutbound(provider, request, url.searchParams.get('u'), tag, human, shared)
+  const rawDest = url.searchParams.get('u')
+  const dest = provider === 'sh' ? await stubhubFootballToIe(rawDest) : rawDest
+  const decision = decideProviderOutbound(provider, request, dest, tag, human, shared)
 
   let location: string | null = null
   let outcome: 'invalid' | 'tracked' | 'plain' = 'invalid'

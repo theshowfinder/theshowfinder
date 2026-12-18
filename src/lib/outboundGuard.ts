@@ -81,7 +81,7 @@ const TICKETMASTER_HOSTS = [
 const HOSTS: Record<Exclude<OutProvider, 'tm' | 'st'>, string[]> = {
   gb: ['gigsberg.com'],
   vg: ['viagogo.co.uk', 'viagogo.com'],
-  sh: ['stubhub.co.uk', 'stubhub.com'],
+  sh: ['stubhub.co.uk', 'stubhub.ie', 'stubhub.com'],  // .ie: UK football (src/lib/stubhubDomain.ts)
   vs: ['vividseats.com'],
   ev: ['eventim.co.uk', 'eventim.com'],
   td: ['theatreticketsdirect.co.uk'],

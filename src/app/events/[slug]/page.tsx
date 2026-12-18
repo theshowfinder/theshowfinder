@@ -13,6 +13,7 @@ export async function generateStaticParams() {
 }
 
 import { plausibleResaleFrom } from '@/lib/resalePrice'
+import { looksLikeFootballFixture } from '@/lib/stubhubDomain'
 import { cache } from 'react'
 import SetBrowseCity from '@/components/browse/SetBrowseCity'
 import { notFound, permanentRedirect, redirect } from 'next/navigation'
@@ -345,7 +346,9 @@ function buildProviders(event: Pick<EventDetail, 'slug' | 'title' | 'status' | '
   // StubHub search when the nightly catalog import has no page for this show (11 Dec 2026). The affiliate feed is only
   // part of StubHub's UK stock (Mastodon at Brixton: on StubHub, not in the feed). stubhub.co.uk/find/s/?q= is the UK
   // site's own search (checked 11 Dec), so it goes through the same Impact template as the catalog links.
-  if (!has('StubHub') && !opts.noStubhubSearch) resale.push({ name: 'StubHub', bg: '#400078', href: outLink('sh', `https://www.stubhub.co.uk/find/s/?q=${q}`), price: 'Search resale' })
+  // Football fixtures search stubhub.ie: stubhub.co.uk does not list UK league matches (18 Dec 2026, stubhubDomain.ts).
+  const stubhubSite = looksLikeFootballFixture(event.category, event.title) ? 'www.stubhub.ie' : 'www.stubhub.co.uk'
+  if (!has('StubHub') && !opts.noStubhubSearch) resale.push({ name: 'StubHub', bg: '#400078', href: outLink('sh', `https://${stubhubSite}/find/s/?q=${q}`), price: 'Search resale' })
   resale.push({ name: 'Vivid Seats', bg: '#02044a', href: outLink('vs', `https://www.vividseats.com/search?searchTerm=${q}`), price: 'Search resale' })
   return { primary, resale }
 }
