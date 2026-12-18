@@ -26,9 +26,14 @@ function fitTitle(a: { title: string; venueStr: string | null; venueName?: strin
   return `${cut}… – ${a.shortDate}`
 }
 
-export function eventSeoTitle(a: { title: string; venueStr: string | null; venueName?: string | null; shortDate: string; daysAway: number }): string {
+// "Set Times" only means something for gigs and comedy (SEO check, 18 Dec 2026: "Crystal Palace vs Bournemouth Set
+// Times" on a football match). Other kinds of show keep the plain title.
+const SET_TIMES_CATEGORIES = new Set(['concert', 'comedy', 'festival', 'club', 'nightlife'])
+
+export function eventSeoTitle(a: { title: string; venueStr: string | null; venueName?: string | null; shortDate: string; daysAway: number; category?: string | null }): string {
   const base = fitTitle(a)
   if (a.daysAway < 0 || a.daysAway > SET_TIMES_WINDOW_DAYS) return base
+  if (a.category && !SET_TIMES_CATEGORIES.has(a.category)) return base
   const options = [
     a.venueStr ? `${a.title}, ${a.venueStr}: Set Times & Tickets – ${a.shortDate}` : null,
     a.venueName ? `${a.title}, ${a.venueName}: Set Times – ${a.shortDate}` : null,

@@ -414,7 +414,7 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
   })
   // Shows in the next 30 days say "Set Times" (what people search for close to a show); see src/lib/eventSeo.ts.
   const daysAway = Math.floor((Date.parse(event.start_date) - Date.now()) / 86_400_000)
-  const title = eventSeoTitle({ title: displayTitle(event.title), venueStr, venueName: venue?.name ?? null, shortDate, daysAway })
+  const title = eventSeoTitle({ title: displayTitle(event.title), venueStr, venueName: venue?.name ?? null, shortDate, daysAway, category: event.category })
 
   const description = venue
     ? eventSeoDescription({

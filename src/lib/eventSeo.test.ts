@@ -21,3 +21,9 @@ test('description leads with date, doors, start and support', () => {
   const plain = eventSeoDescription({ title: 'Panto', venueName: 'Leeds Grand Theatre', city: 'Leeds', dateStr: 'Friday 4 December 2026', doors: null, start: null })
   assert.equal(plain, 'Panto at Leeds Grand Theatre on Friday 4 December 2026. Find tickets from official sellers.')
 })
+
+test('no "Set Times" on football, theatre or family shows', () => {
+  const a = { title: 'Crystal Palace vs Bournemouth', venueStr: 'Selhurst Park, London', venueName: 'Selhurst Park', shortDate: '30 Dec 2026', daysAway: 12 }
+  assert.doesNotMatch(eventSeoTitle({ ...a, category: 'sports' }), /Set Times/)
+  assert.match(eventSeoTitle({ ...a, title: 'Polecats', category: 'concert' }), /Set Times/)
+})
