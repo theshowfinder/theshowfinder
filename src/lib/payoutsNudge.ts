@@ -16,7 +16,8 @@ export async function nudgeUnfinishedPayouts(opts: { dryRun?: boolean } = {}): P
   const now = Date.now()
   // Upcoming organiser shows with a paid ticket type.
   const { data: paid } = await db.from('ticket_types').select('price_pence, events!inner(id, title, start_date, organiser_id)')
-    .gt('price_pence', 0).gte('events.start_date', new Date(now + 6 * 3_600_000).toISOString()).limit(2000)
+    .gt('price_pence', 0).gte('events.start_date', new Date(now + 6 * 3_600_000).toISOString())
+    .in('events.status', ['upcoming', 'on_sale']).is('events.merged_into', null).limit(2000)
   const byOrg = new Map<string, { title: string; start: string }>()
   for (const t of (paid ?? []) as any[]) {
     const e = t.events, cur = byOrg.get(e.organiser_id)
