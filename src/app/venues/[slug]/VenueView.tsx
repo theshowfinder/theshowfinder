@@ -1,4 +1,5 @@
 import { notFound, permanentRedirect } from 'next/navigation'
+import VenueViewBeacon from '@/components/VenueViewBeacon'
 import SetBrowseCity from '@/components/browse/SetBrowseCity'
 import Link from 'next/link'
 import { createPublicClient } from '@/lib/supabase/public'
@@ -118,6 +119,7 @@ export default async function VenueView({ slug, page }: { slug: string; page: nu
   return (
     <div className="min-h-screen" style={{ backgroundColor: '#F5F5F0' }}>
       <SetBrowseCity city={venue.city} />
+      <VenueViewBeacon venueId={venue.id} />
       {schemas.map((s, i) => (
         <script key={i} type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdScript(s) }} />
       ))}

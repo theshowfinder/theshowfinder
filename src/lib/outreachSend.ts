@@ -45,11 +45,11 @@ function zoho() {
   return transport
 }
 
-export async function sendOutreachEmailZoho(p: Prospect, kind: OutreachKind, show?: OutreachShow): Promise<SendResult> {
+export async function sendOutreachEmailZoho(p: Prospect, kind: OutreachKind, show?: OutreachShow, venueVisitors?: number): Promise<SendResult> {
   if (!canEmail(p)) return { ok: false, error: 'not allowed to email this business (company type or status)' }
   if (!zohoConfigured()) return { ok: false, error: 'Zoho is not set up (ZOHO_SMTP_USER / ZOHO_SMTP_PASS)', fatal: true }
   // Plain text only: reads like a person's email, which is what it is.
-  const { subject, text } = buildOutreachEmail(p, kind, { show })
+  const { subject, text } = buildOutreachEmail(p, kind, { show, venueVisitors })
   const user = process.env.ZOHO_SMTP_USER!
   try {
     const info = await zoho().sendMail({
@@ -94,9 +94,9 @@ function mailboxTransport(m: Mailbox) {
   return t
 }
 
-export async function sendOutreachEmailMailbox(m: Mailbox, p: Prospect, kind: OutreachKind, show?: OutreachShow): Promise<SendResult> {
+export async function sendOutreachEmailMailbox(m: Mailbox, p: Prospect, kind: OutreachKind, show?: OutreachShow, venueVisitors?: number): Promise<SendResult> {
   if (!canEmail(p)) return { ok: false, error: 'not allowed to email this business (company type or status)' }
-  const { subject, text } = buildOutreachEmail(p, kind, { show })
+  const { subject, text } = buildOutreachEmail(p, kind, { show, venueVisitors })
   try {
     const info = await mailboxTransport(m).sendMail({ from: m.from, to: p.email, replyTo: m.replyTo, subject, text, headers: unsubscribeHeaders(p) })
     return { ok: true, id: info.messageId }

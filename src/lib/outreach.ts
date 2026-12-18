@@ -13,6 +13,8 @@ export const DAILY_LIMIT = 60   // Resend: first emails + follow-ups a weekday (
 /** Chris's Zoho mailbox, on top of Resend (12 Nov 2026): plain one-to-one emails, spaced through the morning. */
 export const ZOHO_DAILY_LIMIT = 25
 export const FOLLOW_UP_AFTER_DAYS = 4
+/** Venue visitors (30 days) needed before the first email quotes the number. */
+export const VISITORS_TO_QUOTE = 100
 /** Founding-offer update emails to businesses emailed before the offer existed: at most this many a day (Resend). */
 export const OFFER_UPDATES_PER_DAY = 20
 /** No reply this long after the first email (follow-up sent in between): marked "No response", never chased again. */
@@ -278,7 +280,7 @@ export function offerUpdateSubject(p: Pick<Prospect, 'business_name'>): string {
 /** A personal message in the same visual email (warm leads, e.g. someone who replied): own subject, greeting and words. */
 export interface PersonalNote { subject: string; greeting: string; paragraphs: string[]; afterPreview?: string[] }
 
-export function buildOutreachEmail(p: Prospect, kind: OutreachKind, opts: { show?: OutreachShow; now?: Date; personal?: PersonalNote } = {}): { subject: string; text: string; html: string } {
+export function buildOutreachEmail(p: Prospect, kind: OutreachKind, opts: { show?: OutreachShow; now?: Date; personal?: PersonalNote; venueVisitors?: number } = {}): { subject: string; text: string; html: string } {
   const show = opts.show
   // Founding partner offer (until 31 Dec 2026): first month free, then monthly, cancel any time.
   const founding = foundingOfferOpen(opts.now)
@@ -300,6 +302,8 @@ export function buildOutreachEmail(p: Prospect, kind: OutreachKind, opts: { show
     : kind === 'first'
     ? [
         hi,
+        // A number about them first (outreach plan, 18 Dec 2026): visitors to their nearest venue on our site, 30 days.
+        ...(venue && (opts.venueVisitors ?? 0) >= VISITORS_TO_QUOTE ? [`${(opts.venueVisitors ?? 0).toLocaleString('en-GB')} people looked at shows at ${venue} on TheShowFinder in the last 30 days, and ${b} is ${p.distance_label ? `${/^\d/.test(p.distance_label) ? 'a ' : ''}${p.distance_label.replace(/ from .*$/, '')} away` : 'close by'}.`] : []),
         `Places like ${b} are what make a night out in ${p.city}, and that's exactly who we want to work with.`,
         `TheShowFinder helps people find every concert, show, comedy night and match in ${p.city}, and plan the night around it. We're all about local businesses, so we feature a handful of local places right next to the tickets, at the moment people decide where to ${visitPhrase(p.category)}.`,
         'Your listing can include an offer of your choice (say, 10% off with a show ticket) that they claim on their phone and use at your door. Roughly like this:',

@@ -5,6 +5,7 @@ import { requireAdmin } from '@/lib/admin-auth'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { buildOutreachEmail, subjectVariantFor, type Prospect } from '@/lib/outreach'
 import { loadOutreachShow } from '@/lib/outreachShow'
+import { loadVenueVisitors, visitorsFor } from '@/lib/venueVisitors'
 
 // The outreach email exactly as the sender would build it right now, including the real upcoming show at the
 // business's nearest venue. Nothing is sent from here.
@@ -19,7 +20,8 @@ export default async function OutreachPreview({ params }: { params: Promise<{ id
   const kind = ['sent'].includes(p.status) ? 'follow_up' : 'first'
   const prospect = (kind === 'first' ? { ...p, subject_variant: p.subject_variant ?? subjectVariantFor(p.id) } : p) as Prospect
   const show = await loadOutreachShow(db, prospect)
-  const email = buildOutreachEmail(prospect, kind, { show })
+  const visitors = await loadVenueVisitors(db)
+  const email = buildOutreachEmail(prospect, kind, { show, venueVisitors: visitorsFor(visitors, prospect.near_venue) })
   return (
     <div className="min-h-screen bg-slate-100 p-4">
       <div className="max-w-[640px] mx-auto space-y-3">

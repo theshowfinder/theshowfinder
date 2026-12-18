@@ -6,6 +6,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { buildOutreachEmail, type Prospect } from '@/lib/outreach'
 import { loadOutreachShow } from '@/lib/outreachShow'
 import { outreachAreas } from '@/lib/outreachAreas'
+import { loadVenueVisitors, visitorsFor } from '@/lib/venueVisitors'
 import { BATCH_SIZE, leadScore, leadWarnings } from '@/lib/outreachBatch'
 import PendingButton from '@/components/admin/PendingButton'
 import { approveBatchAction } from '../actions'
@@ -27,7 +28,9 @@ export default async function BatchPage({ searchParams }: { searchParams: Promis
   const { data } = area
     ? await db.from('outreach_prospects').select(COLS).eq('status', 'to_check').is('sent_via', null).eq('city', area.city).ilike('notes', '%[contact checked]%').limit(500)
     : { data: [] }
-  const rows = ((data ?? []) as Row[]).sort((a, b) => leadScore({ ...b, contact_name: b.contact_name ?? null }) - leadScore({ ...a, contact_name: a.contact_name ?? null }) || a.business_name.localeCompare(b.business_name)).slice(0, BATCH_SIZE)
+  const visitors = await loadVenueVisitors(db)
+  const lead = (r: Row) => ({ ...r, contact_name: r.contact_name ?? null, venueVisitors: visitorsFor(visitors, r.near_venue) })
+  const rows = ((data ?? []) as Row[]).sort((a, b) => leadScore(lead(b)) - leadScore(lead(a)) || a.business_name.localeCompare(b.business_name)).slice(0, BATCH_SIZE)
   const shows = await Promise.all(rows.map(r => loadOutreachShow(db, r)))
   const host = (u: string | null) => { try { return u ? new URL(u).hostname.replace(/^www\./, '') : '' } catch { return '' } }
   const contactNote = (n: string | null) => (n ?? '').match(/\[contact checked\] ([^|]*)/)?.[1]?.trim() ?? ''
@@ -45,7 +48,7 @@ export default async function BatchPage({ searchParams }: { searchParams: Promis
         <div className="flex flex-wrap gap-1.5 text-xs">
           {areas.map(a => (
             <Link key={a.city} href={`/admin/outreach/batch?city=${encodeURIComponent(a.city)}`} className={`rounded-full px-2.5 py-1 font-semibold ${area?.city === a.city ? 'bg-rose-600 text-white' : 'bg-white border border-slate-300 text-slate-700'}`}>
-              {a.city} · {a.checked} ready of {a.waiting}{a.named ? ` · ${a.named} named` : ''}
+              {a.city} · {a.checked} ready of {a.waiting}{a.named ? ` · ${a.named} named` : ''}{a.visitors ? ` · ${a.visitors.toLocaleString('en-GB')} visitors` : ''}
             </Link>
           ))}
         </div>
@@ -58,7 +61,7 @@ export default async function BatchPage({ searchParams }: { searchParams: Promis
           <form className="space-y-3">
             <input type="hidden" name="city" value={area?.city ?? ''} />
             {rows.map((r, i) => {
-              const email = buildOutreachEmail(r, 'first', { show: shows[i] })
+              const email = buildOutreachEmail(r, 'first', { show: shows[i], venueVisitors: visitorsFor(visitors, r.near_venue) })
               const warn = leadWarnings({ ...r, contact_name: r.contact_name ?? null })
               const leaveOut = warn.includes('chain?') || warn.includes('hotel')
               return (
@@ -67,7 +70,7 @@ export default async function BatchPage({ searchParams }: { searchParams: Promis
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div>
                       <p className="font-bold text-slate-900">{i + 1}. {r.business_name}{warn.map(w => <span key={w} className="ml-1 rounded bg-amber-200 px-1 text-[10px] font-bold uppercase text-amber-900">{w}</span>)}</p>
-                      <p className="text-xs text-slate-500">{r.category}{r.distance_label ? ` · ${r.distance_label}` : ''}{r.website ? <> · <a href={r.website} target="_blank" rel="noreferrer" className="text-blue-600">{host(r.website)}</a></> : null}</p>
+                      <p className="text-xs text-slate-500">{r.category}{r.distance_label ? ` · ${r.distance_label}` : ''}{visitorsFor(visitors, r.near_venue) ? ` · ${visitorsFor(visitors, r.near_venue).toLocaleString('en-GB')} visitors to ${r.near_venue} in 30 days` : ''}{r.website ? <> · <a href={r.website} target="_blank" rel="noreferrer" className="text-blue-600">{host(r.website)}</a></> : null}</p>
                       {contactNote(r.notes) && <p className="text-xs text-slate-500">Found: {contactNote(r.notes)}</p>}
                     </div>
                     <label className="flex items-center gap-1.5 text-sm font-bold text-red-700"><input type="checkbox" name="out" value={r.id} defaultChecked={leaveOut} className="out h-5 w-5" /> Leave out</label>

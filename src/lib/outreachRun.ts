@@ -17,6 +17,7 @@ import { loadOutreachShow } from '@/lib/outreachShow'
 import { foundingOfferOpen } from '@/lib/advertisingPackages'
 import { advertEmailProblem } from '@/lib/outreachFind'
 import { addressLooksDeliverable } from '@/lib/mailDomain'
+import { loadVenueVisitors, visitorsFor } from '@/lib/venueVisitors'
 
 type Loose = any // eslint-disable-line @typescript-eslint/no-explicit-any
 // A mailbox channel is 'mbx:<address>' (outreachMailboxes.ts, 26 Nov 2026).
@@ -92,6 +93,7 @@ export async function runOutreachSend(channelOrMailbox: 'resend' | 'zoho' | Mail
   const sentByCity = new Map<string, number>()
   for (const r of sentRows) sentByCity.set(r.city, (sentByCity.get(r.city) ?? 0) + 1)
   const busy = await venueShows(db, [...new Set(firsts.map(f => f.near_venue).filter((v): v is string => Boolean(v)))])
+  const visitors = await loadVenueVisitors(db)
   const isChain = (r: Prospect) => looksLikeChain({ name: r.business_name, email: r.email })
   // Never pitch a booking desk, a big chain or an institution, even if it was approved before that rule (20 Nov 2026).
   const ordered = [...firsts].filter(f => !f.email || !advertEmailProblem(f.email)).sort((a, b) => Number(isChain(a)) - Number(isChain(b)) || (busy.get(b.near_venue ?? '') ?? 0) - (busy.get(a.near_venue ?? '') ?? 0))
@@ -126,7 +128,7 @@ export async function runOutreachSend(channelOrMailbox: 'resend' | 'zoho' | Mail
     const variant = kind === 'first' ? subjectVariantFor(p.id) : null
     const show = await loadOutreachShow(db, p)
     const prospect = variant ? { ...p, subject_variant: variant } : p
-    const r: SendResult = mailbox ? await sendOutreachEmailMailbox(mailbox, prospect, kind, show) : channel === 'zoho' ? await sendOutreachEmailZoho(prospect, kind, show) : await sendOutreachEmail(prospect, kind, show)
+    const r: SendResult = mailbox ? await sendOutreachEmailMailbox(mailbox, prospect, kind, show, visitorsFor(visitors, p.near_venue)) : channel === 'zoho' ? await sendOutreachEmailZoho(prospect, kind, show, visitorsFor(visitors, p.near_venue)) : await sendOutreachEmail(prospect, kind, show)
     const now = new Date().toISOString()
     if (r.ok) {
       sent.push(`${kind}: ${p.business_name}`)

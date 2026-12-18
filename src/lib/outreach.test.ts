@@ -190,3 +190,11 @@ test('personal follow-up to a business that clicked (1 Dec 2026)', async () => {
   assert.match(m.text, /Unsubscribe: https:\/\/www\.theshowfinder\.com\/unsubscribe\/tok/)
   assert.match(clickerFollowUp({ business_name: 'X', ref_code: 'a', unsubscribe_token: 't', contact_name: 'Sophie Thomson' }).text, /^Hi Sophie,/)
 })
+
+test('first email opens with the venue visitors when there are enough', () => {
+  const withNumber = buildOutreachEmail(p, 'first', { venueVisitors: 1240 })
+  assert.match(withNumber.text, /1,240 people looked at shows at Co-op Live on TheShowFinder in the last 30 days, and .+ is a 6-minute walk away\./)
+  assert.doesNotMatch(buildOutreachEmail(p, 'first', { venueVisitors: 40 }).text, /people looked at shows/)
+  assert.doesNotMatch(buildOutreachEmail(p, 'first').text, /people looked at shows/)
+  assert.match(buildOutreachEmail({ ...p, distance_label: '3 min walk from Co-op Live' }, 'first', { venueVisitors: 500 }).text, /is a 3 min walk away\./)
+})

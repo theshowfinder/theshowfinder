@@ -67,6 +67,7 @@ import { isListingAddon } from '@/lib/listingAddons'
 import { parseDoorsTime } from '@/lib/doorsTime'
 import ClaimTickets from '@/components/tickets/ClaimTickets'
 import OrganiserEventStats from '@/components/OrganiserEventStats'
+import VenueViewBeacon from '@/components/VenueViewBeacon'
 import { loadOrganiserGroup, loadOrganiserEvents } from '@/lib/organiserGroup'
 import { buildSiblingOffers, type SiblingEvent, type SiblingOffer } from '@/lib/eventOffers'
 
@@ -765,6 +766,7 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
   return (
     <>
       {isOrganiserListing && <OrganiserEventStats eventId={event.id} />}
+      {event.venue && <VenueViewBeacon eventId={event.id} />}
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: jsonLdScript(eventSchema) }}
