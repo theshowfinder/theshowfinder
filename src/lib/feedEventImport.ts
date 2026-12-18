@@ -17,7 +17,7 @@ import { LIVE_EVENT_STATUSES } from '@/lib/listedEvents'
 import { CITIES } from '@/lib/cities'
 import { poundsFrom } from '@/lib/stubhubCatalogue'
 import { canonicalVenueId } from '@/lib/venueAlias'
-import { cleanFeedDescription, comparableVenue, feedCategory, feedPriceFrom, londonToUtcIso, normalize, overlap, postcodeFrom, resolveFeedCity, skipReason, gigsbergImageIsFor, slugify, venueBusy, type FeedRow, type KnownEvent, type SkipReason } from '@/lib/feedImportRules'
+import { cleanFeedDescription, comparableVenue, eveningFix, feedCategory, feedPriceFrom, londonToUtcIso, normalize, overlap, postcodeFrom, resolveFeedCity, skipReason, gigsbergImageIsFor, slugify, venueBusy, type FeedRow, type KnownEvent, type SkipReason } from '@/lib/feedImportRules'
 
 type Mode = 'off' | 'dry' | 'live'
 
@@ -226,7 +226,7 @@ async function createSeeTicketsEvent(db: Loose, row: SeeTicketsRow): Promise<str
     title: row.name, slug, category, venue_id: venueId,
     description: cleanFeedDescription(row.feed_description) ?? `Live event in ${row.city}. Check See Tickets for current ticket availability.`,
     price_from: priceFrom, price_to: priceTo,
-    start_date: londonToUtcIso(row.event_date!, row.event_time), currency: 'GBP', see_tickets_affiliate_url: row.url,
+    start_date: londonToUtcIso(row.event_date!, eveningFix(row.event_time, { category, title: row.name, venue: row.venue })), currency: 'GBP', see_tickets_affiliate_url: row.url,
     source: 'see_tickets', source_url: row.url, status: 'upcoming', image_url: fallbackEventImage(category, row.name),
   }).select('id').single()
   if (error || !event) throw new Error(error?.message ?? 'Could not create event')

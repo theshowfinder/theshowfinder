@@ -215,3 +215,17 @@ test("a Gigsberg match photo is only given to the team it shows", () => {
   assert.equal(gigsbergImageIsFor('https://www.gigsberg.com/files/images/performers/theatre____9.jpg', 'The Guilty Feminist'), false)
   assert.equal(gigsbergImageIsFor(null, 'Leeds United'), false)
 })
+
+test('evening gigs typed without pm move to the evening; daytime events stay', async () => {
+  const { eveningFix } = await import('./feedImportRules.ts')
+  assert.equal(eveningFix('07:30', { category: 'concert', title: 'Jack J Hutchinson Band', venue: 'The Castle Hotel' }), '19:30')
+  assert.equal(eveningFix('08:15:00', { category: 'concert', title: 'Civic Green + Special Guests', venue: 'McChuills' }), '20:15:00')
+  assert.equal(eveningFix('07:45', { category: 'concert', title: 'Queen & Elton John Tribute - Lichfield Cathedral', venue: 'Lichfield Cathedral' }), '19:45')
+  assert.equal(eveningFix('08:30', { category: 'concert', title: "Fearne Cotton's : Happy Place Festival - Saturday", venue: 'Tatton Park' }), '08:30')
+  assert.equal(eveningFix('08:00', { category: 'concert', title: 'Royal Air Force Air Show', venue: 'RAF Cosford' }), '08:00')
+  assert.equal(eveningFix('08:45', { category: 'concert', title: 'CYD? Norwich Regional', venue: 'UEA Norwich' }), '08:45')
+  assert.equal(eveningFix('08:00', { category: 'family', title: 'The Thomas Family London Arena & General Entry Tickets', venue: 'x' }), '08:00')
+  assert.equal(eveningFix('19:30', { category: 'concert', title: 'Band', venue: 'Pub' }), '19:30')
+  assert.equal(eveningFix('09:30', { category: 'concert', title: 'Band', venue: 'Pub' }), '09:30')
+  assert.equal(eveningFix(null, { category: 'concert', title: 'Band', venue: 'Pub' }), null)
+})

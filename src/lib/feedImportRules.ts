@@ -109,6 +109,26 @@ export function londonToUtcIso(date: string, time: string | null | undefined): s
   return new Date(guess - offset).toISOString()
 }
 
+// Daytime words: a show with one of these in its title or venue really can start in the morning.
+const DAYTIME = /\b(festival|fest|rally|regional|championships?|air ?show|motocross|marathon|race|run|golf|flower|fair|expo|exhibition|convention|market|car show|breakfast|brunch|morning|coffee|toddler|baby|kids?|family|workshop|class|course|guided tour|walking tour|park|circuit|showground|racecourse|school|day ticket|entry tickets?|admission|arena & general)\b/i
+const EVENING_CATEGORIES = new Set(['concert', 'comedy', 'theatre', 'club', 'nightlife', 'music'])
+
+/**
+ * See Tickets promoters sometimes type an evening start without am/pm, so the feed says 07:30 for a 7:30pm gig
+ * ("Jack J Hutchinson Band", Castle Hotel Manchester; "Electron live at Cart & Horses"), and the site showed 07:30
+ * (Chris, 18 Dec 2026). A gig, comedy or theatre show listed from 06:00 to 08:59 with nothing daytime about it is
+ * read as the evening (+12 hours). Anything else is left as the feed says.
+ */
+export function eveningFix(time: string | null | undefined, show: { category: string | null; title: string; venue?: string | null }): string | null | undefined {
+  const m = /^(\d{2}):(\d{2})(:\d{2})?$/.exec(time ?? '')
+  if (!m) return time
+  const h = Number(m[1])
+  if (h < 6 || h > 8) return time
+  if (!EVENING_CATEGORIES.has((show.category ?? '').toLowerCase())) return time
+  if (DAYTIME.test(show.title) || DAYTIME.test(show.venue ?? '')) return time
+  return `${String(h + 12).padStart(2, '0')}:${m[2]}${m[3] ?? ''}`
+}
+
 export function slugify(value: string): string {
   return value.toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 90)
 }

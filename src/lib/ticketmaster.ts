@@ -14,6 +14,7 @@ import {
 } from '@/lib/timeSlotCap'
 
 import { mapTicketmasterStatus, cancelledByTitle } from '@/lib/ticketmasterStatus'
+import { eveningFix, londonToUtcIso } from '@/lib/feedImportRules'
 import { extractEventDetails, extractVenueDetails, detailsKey, type TMEventExtras, type TMVenueExtras } from '@/lib/eventDetails'
 import { canonicalVenueId } from '@/lib/venueAlias'
 import { isStockTmImage } from '@/lib/eventImages'
@@ -616,10 +617,13 @@ async function upsertEvent(
   eventCache: Map<string, ExistingEventSnapshot | null>,
   touchIds?: string[],
 ): Promise<UpsertResult> {
-  const startDate = buildStartDate(tmEvent)
-  if (!startDate) return 'skipped'
-
   const category    = mapCategory(tmEvent, defaultCategory)
+  // A gig or comedy night Ticketmaster lists at 07:30 is almost always 7:30pm typed without pm (Chris, 18 Dec 2026):
+  // read it as the evening (feedImportRules.eveningFix), from the local date and time.
+  const local = tmEvent.dates?.start
+  const fixedTime = local?.localDate && local.localTime ? eveningFix(local.localTime, { category, title: tmEvent.name, venue: tmEvent._embedded?.venues?.[0]?.name ?? null }) : null
+  const startDate = local?.localDate && fixedTime && fixedTime !== local.localTime ? londonToUtcIso(local.localDate, fixedTime) : buildStartDate(tmEvent)
+  if (!startDate) return 'skipped'
   const price       = tmEvent.priceRanges?.find(p => p.type === 'standard') ?? tmEvent.priceRanges?.[0]
   const presaleInfo = buildPresaleInfo(tmEvent)
   const pubStart    = tmEvent.sales?.public?.startDateTime ?? null
