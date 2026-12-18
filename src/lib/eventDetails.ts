@@ -159,6 +159,8 @@ export interface FaqInput {
   details: EventDetails | null
   venueDetails: VenueDetails | null
   providerNames: string[]
+  finishLabel?: string | null
+  actTimes?: Array<{ act: string; time: string }>
 }
 
 export interface FaqItem { q: string; a: string }
@@ -189,6 +191,8 @@ export function ruleNamesAnotherShow(rule: string, title: string, venueName?: st
 
 export function buildEventFaq(input: FaqInput): FaqItem[] {
   const { title, venueName, venueAddress, city, dateLabel, startLabel, doorsLabel, details, venueDetails, providerNames } = input
+  const finish = input.finishLabel ? ` The listing says it finishes by ${input.finishLabel}.` : ''
+  const acts = input.actTimes ?? []
   const faq: FaqItem[] = []
   const where = venueName ? `${venueName}${city ? `, ${city}` : ''}` : city
   const cancelled = input.status === 'cancelled' || input.status === 'postponed'
@@ -215,9 +219,11 @@ export function buildEventFaq(input: FaqInput): FaqItem[] {
 
   faq.push({
     q: `What are the set times for ${title}?`,
-    a: doorsLabel
-      ? `Official set times for ${title} haven't been published. Doors open at ${doorsLabel} and the listed start is ${startLabel}. Running orders are usually confirmed by the venue or artist closer to the date, so check their social channels, and arrive for doors if you want to catch the support.`
-      : `Official set times for ${title} haven't been published. The listed start is ${startLabel}. Running orders are usually confirmed by the venue or artist closer to the date, so check their social channels.`,
+    a: acts.length
+      ? `From the listing: ${acts.map(a => `${a.act} at ${a.time}`).join(', ')}${doorsLabel ? `, with doors at ${doorsLabel}` : ''}.${finish} Times can change on the night, so check the venue's social channels on the day.`
+      : doorsLabel
+      ? `Set times for ${title} haven't been published yet. Doors open at ${doorsLabel} and the listed start is ${startLabel}.${finish} Running orders are usually confirmed by the venue or artist closer to the date, so check their social channels, and arrive for doors if you want to catch the support.`
+      : `Set times for ${title} haven't been published yet. The listed start is ${startLabel}.${finish} Running orders are usually confirmed by the venue or artist closer to the date, so check their social channels.`,
   })
   }
 

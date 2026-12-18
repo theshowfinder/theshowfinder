@@ -65,6 +65,7 @@ import { isSeeTicketsRunPage } from '@/lib/seeTicketsWestEnd'
 import { isEventPast } from '@/lib/pastEvents'
 import { isListingAddon } from '@/lib/listingAddons'
 import { parseDoorsTime } from '@/lib/doorsTime'
+import { parseFinishTime, parseActTimes, type ActTime } from '@/lib/showTimes'
 import ClaimTickets from '@/components/tickets/ClaimTickets'
 import OrganiserEventStats from '@/components/OrganiserEventStats'
 import VenueViewBeacon from '@/components/VenueViewBeacon'
@@ -96,6 +97,9 @@ interface EventDetail {
   presale_start: string | null
   public_onsale_start: string | null
   doors_time: string | null
+  /** From the listing text (showTimes.ts): the stated finish time and act-by-act times, never guessed. */
+  finish_time?: string | null
+  act_times?: ActTime[]
   details: EventDetails | null
   image_url: string | null
   price_from: number | null
@@ -161,6 +165,11 @@ const getEvent = cache(async (slug: string): Promise<EventDetail | null> => {
   if (event.venue) event.venue.details = event.venue.details ?? null
   // The feed rarely fills doors_time, but the listing text often says it ("DOORS: 19:00 START: 20:00").
   event.doors_time = event.doors_time ?? parseDoorsTime(`${event.description ?? ''} ${event.details ? JSON.stringify(event.details) : ''}`, event.start_date)
+  // Finish time and act times only when the listing states them (Chris, 18 Dec 2026: no misleading set times).
+  const listingText = `${event.description ?? ''} ${event.details ? JSON.stringify(event.details) : ''}`
+  const startHHMM = londonTimeOrNull(event.start_date)
+  event.finish_time = parseFinishTime(listingText, startHHMM)
+  event.act_times = parseActTimes(listingText, startHHMM)
 
   // Ticketmaster's UK feed almost never supplies a price. When this event is
   // matched to a See Tickets listing, use that listing's face-value minimum so
@@ -412,15 +421,16 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
   const shortDate = new Date(event.start_date).toLocaleDateString('en-GB', {
     day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Europe/London',
   })
-  // Shows in the next 30 days say "Set Times" (what people search for close to a show); see src/lib/eventSeo.ts.
+  // Gigs in the next 30 days say "Start Time", or "Set Times" only when the listing gives act times; see src/lib/eventSeo.ts.
   const daysAway = Math.floor((Date.parse(event.start_date) - Date.now()) / 86_400_000)
-  const title = eventSeoTitle({ title: displayTitle(event.title), venueStr, venueName: venue?.name ?? null, shortDate, daysAway, category: event.category })
+  const title = eventSeoTitle({ title: displayTitle(event.title), venueStr, venueName: venue?.name ?? null, shortDate, daysAway, category: event.category, hasStart: !!londonTimeOrNull(event.start_date), hasActTimes: !!event.act_times?.length })
 
   const description = venue
     ? eventSeoDescription({
         title: displayTitle(event.title), venueName: venue.name, city: venue.city, dateStr,
         doors: event.doors_time ? fmtTime(event.doors_time) : null, start: londonTimeOrNull(event.start_date),
         support: event.details?.support ?? null,
+        finish: event.finish_time ?? null, hasActTimes: !!event.act_times?.length,
       })
     : event.description ?? `${event.title} — find tickets on TheShowFinder`
 
@@ -732,6 +742,8 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
     dateLabel: fmtDate(event.start_date),
     startLabel: fmtTime(event.start_date),
     doorsLabel,
+    finishLabel: event.finish_time ?? null,
+    actTimes: event.act_times ?? [],
     status: event.status,
     details: event.details,
     venueDetails: venue?.details ?? null,
@@ -1042,6 +1054,18 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
                   <div className="bg-white border border-slate-200 rounded-xl p-4">
                     <dt className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-1">Doors open</dt>
                     <dd className="font-semibold text-slate-800">{fmtTime(event.doors_time)}</dd>
+                  </div>
+                )}
+                {event.finish_time && (
+                  <div className="bg-white border border-slate-200 rounded-xl p-4">
+                    <dt className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-1">Finishes by</dt>
+                    <dd className="font-semibold text-slate-800">{event.finish_time}</dd>
+                  </div>
+                )}
+                {!!event.act_times?.length && (
+                  <div className="bg-white border border-slate-200 rounded-xl p-4 sm:col-span-2">
+                    <dt className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-1">Set times (from the listing)</dt>
+                    <dd className="text-sm font-semibold text-slate-800">{event.act_times.map(a => `${a.act} ${a.time}`).join(' · ')}</dd>
                   </div>
                 )}
                 {extraFacts.map(f => (
