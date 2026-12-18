@@ -70,8 +70,9 @@ export default async function ListingDonePage({ searchParams }: { searchParams: 
             ) : (
               <>
                 <p className="font-extrabold text-slate-900">Set up payouts to start selling</p>
-                <p className="mt-1 text-sm text-slate-600">Stripe, the payment company, checks your details and the bank account your ticket money goes to. It takes about 5 minutes. {stripe === 'back' ? 'Stripe still needs a few details from you.' : ''}{stripe === 'error' || stripe === 'unavailable' ? 'Stripe couldn’t be opened just now. Please try again in a few minutes.' : ''}</p>
-                <a href={`/api/organisers/stripe-connect?s=${sub.id}&t=${sub.manage_token}`} className="mt-3 inline-flex rounded-xl bg-slate-950 px-5 py-3 text-sm font-extrabold text-white">Set up payouts with Stripe →</a>
+                <p className="mt-1 text-sm text-slate-600">Stripe, the payment company, checks your details and the bank account your ticket money goes to. It takes about 5 minutes. Have ready: your date of birth, home address, and the sort code and account number to be paid into. Stripe asks only for what it needs now; you keep your full ticket price. {stripe === 'back' ? 'Stripe still needs a few details from you: the button below takes you back to where you left off.' : ''}{stripe === 'error' || stripe === 'unavailable' ? 'Stripe couldn’t be opened just now. Please try again in a few minutes.' : ''}</p>
+                <a href={`/api/organisers/stripe-connect?s=${sub.id}&t=${sub.manage_token}`} className="mt-3 inline-flex rounded-xl bg-slate-950 px-5 py-3 text-sm font-extrabold text-white">{stripe === 'back' ? 'Finish setting up payouts →' : 'Set up payouts with Stripe →'}</a>
+                <p className="mt-2 text-xs text-slate-500">Stuck on a step? Email <a href="mailto:hello@theshowfinder.com" className="underline">hello@theshowfinder.com</a> and we&apos;ll talk you through it.</p>
               </>
             )}
             <div className="mt-3 flex flex-wrap gap-2">

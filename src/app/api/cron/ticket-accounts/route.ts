@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { withJobRun } from '@/lib/jobRuns'
 import { refreshStripeAccount, ticketsStripeReady } from '@/lib/ticketPayments'
+import { nudgeUnfinishedPayouts } from '@/lib/payoutsNudge'
 
 export const maxDuration = 120
 export const dynamic = 'force-dynamic'
@@ -21,7 +22,10 @@ async function handleGet(request: Request) {
   for (const o of (orgs ?? []) as Array<{ stripe_account_id: string }>) {
     try { if ((await refreshStripeAccount(db, o.stripe_account_id)).chargesEnabled) enabled++ } catch { failed++ }
   }
-  return NextResponse.json({ success: failed === 0, checked: (orgs ?? []).length, enabled, failed }, { status: failed ? 500 : 200 })
+  // Then remind organisers whose paid tickets still can't go on sale (src/lib/payoutsNudge.ts).
+  let nudges: Awaited<ReturnType<typeof nudgeUnfinishedPayouts>> | { error: string }
+  try { nudges = await nudgeUnfinishedPayouts() } catch (err) { nudges = { error: err instanceof Error ? err.message : String(err) } }
+  return NextResponse.json({ success: failed === 0, checked: (orgs ?? []).length, enabled, failed, nudges }, { status: failed ? 500 : 200 })
 }
 
 export const GET = withJobRun('ticket-accounts', handleGet)

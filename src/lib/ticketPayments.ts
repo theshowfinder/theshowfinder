@@ -85,7 +85,12 @@ export async function ensureStripeAccount(db: Db, org: OrganiserForStripe): Prom
 
 /** Stripe's own sign-up pages for the organiser (identity, bank details); they come back to returnUrl. */
 export async function onboardingLink(accountId: string, returnUrl: string, refreshUrl: string): Promise<string> {
-  const link = await stripeTickets<{ url: string }>('/account_links', { params: { account: accountId, type: 'account_onboarding', return_url: returnUrl, refresh_url: refreshUrl } })
+  // Only what Stripe needs now to take payments (18 Dec 2026: two promoters started set-up and stopped part-way). Stripe
+  // asks for anything else later, by email, only if it becomes needed.
+  const link = await stripeTickets<{ url: string }>('/account_links', { params: {
+    account: accountId, type: 'account_onboarding', return_url: returnUrl, refresh_url: refreshUrl,
+    'collection_options[fields]': 'currently_due', 'collection_options[future_requirements]': 'omit',
+  } })
   return link.url
 }
 
