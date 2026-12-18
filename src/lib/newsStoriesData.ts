@@ -45,6 +45,11 @@ export async function fetchLatestStories(db: Db, opts: { limit: number; headline
  * first, topped up with the latest UK-wide headline stories so the strip is never empty or stale.
  */
 export async function fetchCityStories(db: Db, city: string, limit = 5): Promise<NewsStory[]> {
+  return (await fetchCityStoriesSplit(db, city, limit)).stories
+}
+
+/** fetchCityStories, plus how many of them are about this city (the rest are UK-wide top-ups). */
+export async function fetchCityStoriesSplit(db: Db, city: string, limit = 5): Promise<{ stories: NewsStory[]; local: number }> {
   let local: NewsStory[] = []
   const { data: ids, error } = await (db as unknown as { rpc: (f: string, a: Record<string, unknown>) => Promise<{ data: { id: string }[] | null; error: { message: string } | null }> })
     .rpc('city_story_ids', { p_city: city, p_days: 60, p_limit: limit * 2 })
@@ -54,10 +59,10 @@ export async function fetchCityStories(db: Db, city: string, limit = 5): Promise
     const order = new Map(ids.map((r, i) => [r.id, i]))
     local = ((data ?? []) as unknown as NewsStory[]).sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0)).slice(0, limit)
   }
-  if (local.length >= limit) return local
+  if (local.length >= limit) return { stories: local, local: local.length }
   const seen = new Set(local.map(s => s.id))
   const national = (await fetchLatestStories(db, { limit: limit * 2, headlineOnly: true })).filter(s => !seen.has(s.id))
-  return [...local, ...national].slice(0, limit)
+  return { stories: [...local, ...national].slice(0, limit), local: local.length }
 }
 
 /** Published image-backed stories linked to events in one city. */

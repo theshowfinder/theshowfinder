@@ -1,14 +1,20 @@
 import Link from 'next/link'
 import { createPublicClient } from '@/lib/supabase/public'
-import { fetchLatestStories, storyImage } from '@/lib/newsStoriesData'
+import { fetchLatestStories, storyImage, type NewsStory } from '@/lib/newsStoriesData'
 import StoryCard, { saleChip } from '@/components/StoryCard'
 
 // The top of the homepage: our newest headline tour news, newest first. The lead story is the biggest of the
 // latest run; as new stories arrive they take the top spot and older ones move down and then off the strip.
 export default async function HeadlineNews() {
   const stories = await fetchLatestStories(createPublicClient(), { limit: 5, headlineOnly: true })
+  return <HeadlineNewsStrip stories={stories} heading="Latest tour news" />
+}
+
+/** The headline news strip itself: the homepage's, and (Chris, 18 Dec 2026) the top of every city page with that
+ *  city's own tour news first. */
+export function HeadlineNewsStrip({ stories, heading }: { stories: NewsStory[]; heading: string }) {
   if (!stories.length) return null
-  const [lead, ...rest] = stories
+  const [lead, ...rest] = stories.slice(0, 5)
   const chip = saleChip(lead)
 
   return (
@@ -17,7 +23,7 @@ export default async function HeadlineNews() {
         <div className="flex items-center justify-between mb-4">
           <h2 id="headline-news" className="flex items-center gap-2 text-sm font-extrabold uppercase tracking-widest text-white">
             <span className="h-2 w-2 rounded-full animate-pulse" style={{ backgroundColor: '#E8003D' }} aria-hidden="true" />
-            Latest tour news
+            {heading}
           </h2>
           <Link href="/news" className="text-sm font-semibold text-white/60 hover:text-white transition-colors">All news →</Link>
         </div>

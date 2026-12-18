@@ -56,8 +56,8 @@ import CityTicketSources from '@/components/CityTicketSources'
 import { excludePreviouslyShown } from '@/lib/cityDisplayRows'
 import CityMorningEdition from '@/components/CityMorningEdition'
 import { buildEdition } from '@/lib/cityBrief'
-import { fetchCityStories } from '@/lib/newsStoriesData'
-import CityNewsMosaic from '@/components/CityNewsMosaic'
+import { fetchCityStoriesSplit } from '@/lib/newsStoriesData'
+import { HeadlineNewsStrip } from '@/components/HeadlineNews'
 import LocalBusinessAds from '@/components/LocalBusinessAds'
 import { fetchMainVenues } from '@/lib/mainVenuesQuery'
 
@@ -269,7 +269,7 @@ export default async function CityPage({
   const newsPick = pickNewsForCityPage(dropNonUkNews(cityNewsResult.data ?? []), dropNonUkNews(nationalNewsResult.data ?? []), now.getTime(), { limit: 8, minLocal: 3 })
   const cityNews = newsPick.items
   // Our own image-led stories about shows in this city, topped up with UK-wide headlines (newsStoriesData.ts).
-  const cityStories = await fetchCityStories(supabase, cityName, 5)
+  const { stories: cityStories, local: localStoryCount } = await fetchCityStoriesSplit(supabase, cityName, 5)
   const newsIsLocal = newsPick.localCount >= 3
 
   // The "morning edition" block was removed (29 Oct 2026): it repeated the On sale this week and Top events
@@ -386,6 +386,10 @@ export default async function CityPage({
         />
       )}
 
+      {/* ── HEADLINE NEWS (Chris, 18 Dec 2026): city pages open with news like the homepage, this city's own tour news
+           first, topped up with the latest UK-wide headlines. Replaces the news mosaic that sat after the listings. ── */}
+      <HeadlineNewsStrip stories={cityStories} heading={localStoryCount > 0 ? `${cityName} tour news` : 'Latest tour news'} />
+
         {/* ── HERO ── */}
       <div
         className="relative py-6 sm:py-14 px-4 sm:px-6 lg:px-8 overflow-hidden"
@@ -493,8 +497,6 @@ export default async function CityPage({
           </section>
         )}
 
-        {/* ── LOCAL ENTERTAINMENT NEWS: image-led when city stories match (after the listings on every screen) ── */}
-        <div className="order-8"><CityNewsMosaic cityName={cityName} stories={cityStories} /></div>
         {cityNews.length > 0 && (
           <section id={cityStories.length > 0 ? 'local-headlines' : 'news'} className="scroll-mt-40 order-9">
             <div className="mb-5">
