@@ -14,6 +14,9 @@ const nextConfig: NextConfig = {
       { protocol: 'https', hostname: 'gigsberg.com'              },
       // Stephen Joseph Theatre (Scarborough) blocks hotlinked images, so ours are served through /_next/image.
       { protocol: 'https', hostname: 'sjt.uk.com'                },
+      // Show photos from our affiliate partners' catalogues (src/lib/eventPhotos.ts, 18 Dec 2026).
+      { protocol: 'https', hostname: 'c.ststat.net'              },
+      { protocol: 'https', hostname: 'i.ebayimg.com'             },
       // Our own storage: posters organisers upload or that we copy from their page ("List your event").
       { protocol: 'https', hostname: 'efnoorjacnrcjsmgywgs.supabase.co', pathname: '/storage/v1/object/public/**' },
     ],

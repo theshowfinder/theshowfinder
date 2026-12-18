@@ -122,3 +122,38 @@ export function cardImageUrl(url: string): string {
   const m = TM_BIG_16_9.exec(url)
   return m ? `${m[1]}_RETINA_PORTRAIT_16_9.jpg` : url
 }
+
+/** Ticketmaster's stock category picture (…/dam/c/…): a generic concert or theatre photo, not the act. */
+export function isStockTmImage(url: string | null | undefined): boolean {
+  return !!url && /ticketm\.net\/dam\/c\//.test(url)
+}
+
+const ACT_PHOTO = /ticketm\.net\/dam\/a\//
+const SHOW_PHOTO = /ticketm\.net\/dam\/e\//
+
+/** The photo for one act from what we hold (fill-event-photos, src/lib/eventPhotos.ts): its own photo, Ticketmaster's
+ * act photo on another of its shows, then another show's picture; never the stock one. Pure. */
+export function pickActPhoto(artistImage: string | null | undefined, siblingImages: string[]): { url: string; source: 'artist' | 'act' | 'show' } | null {
+  if (artistImage && !isStockTmImage(artistImage) && !/og-image\.png$/.test(artistImage)) return { url: artistImage, source: 'artist' }
+  const act = siblingImages.find(u => ACT_PHOTO.test(u))
+  if (act) return { url: act, source: 'act' }
+  const show = siblingImages.find(u => SHOW_PHOTO.test(u))
+  if (show) return { url: show, source: 'show' }
+  return null
+}
+
+
+/**
+ * The real image behind a See Tickets feed thumbnail: the Awin feed wraps it in productserve.com
+ * ("...&url=ssl%3Ac.ststat.net%2Fcontent%2F%2FEntImg%2F%2F--322725055-70x70.jpg..."); the file itself is 300x300 on
+ * See Tickets' own server. Null for anything else. Pure.
+ */
+export function seeTicketsFeedImage(awImageUrl: string | null | undefined): string | null {
+  if (!awImageUrl) return null
+  try {
+    const inner = new URL(awImageUrl).searchParams.get('url')
+    if (!inner) return null
+    const m = /^(?:ssl:)?(?:https?:\/\/)?(c\.ststat\.net\/.+\.(?:jpe?g|png|webp))$/i.exec(inner)
+    return m ? `https://${m[1]}` : null
+  } catch { return null }
+}

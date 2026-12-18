@@ -16,6 +16,7 @@ import {
 import { mapTicketmasterStatus, cancelledByTitle } from '@/lib/ticketmasterStatus'
 import { extractEventDetails, extractVenueDetails, detailsKey, type TMEventExtras, type TMVenueExtras } from '@/lib/eventDetails'
 import { canonicalVenueId } from '@/lib/venueAlias'
+import { isStockTmImage } from '@/lib/eventImages'
 
 export type DbClient = ReturnType<typeof createAdminClient>
 
@@ -680,6 +681,9 @@ async function upsertEvent(
   // A show keeps the address it was first given. Ticketmaster renames shows (title changes), and rebuilding the slug
   // from the new title broke every link already shared or indexed for it.
   if (existing?.slug) eventData.slug = existing.slug
+  // Keep a real photo we found for the show (fill-event-photos, 18 Dec 2026) when Ticketmaster only has its generic
+  // category picture ('/dam/c/') for it.
+  if (existing?.image_url && isStockTmImage(eventData.image_url) && !isStockTmImage(existing.image_url)) eventData.image_url = existing.image_url
 
   // Brand-new event: skip extra time slots of the same title at the same venue
   // on the same day (timed-entry attractions list dozens per day).
