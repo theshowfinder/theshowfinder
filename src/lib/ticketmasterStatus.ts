@@ -31,6 +31,11 @@ export function mapTicketmasterStatus(
  * "Sleeper *CANCELLED*") while Ticketmaster's status still says on sale (Geoff, 16 Dec 2026: 9 such shows had live
  * ticket buttons). A title that says cancelled wins. "Rescheduled" is not cancelled: those listings carry the new date.
  */
+/** A title Ticketmaster marks as postponed ("The Orb - POSTPONED", 18 Dec 2026), unless it says it is not. */
+export function postponedByTitle(title: string | null | undefined): boolean {
+  return /(^|[^a-z])postponed([^a-z]|$)/i.test(title ?? '') && !/\bnot\s+postponed\b/i.test(title ?? '')
+}
+
 export function cancelledByTitle(title: string | null | undefined): boolean {
   return /(^|[^a-z])cancel+ed([^a-z]|$)/i.test(title ?? '') && !/\bnot\s+cancel+ed\b/i.test(title ?? '')
 }

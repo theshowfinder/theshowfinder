@@ -5,6 +5,7 @@ import {
   collectIssues, evaluateJobs,
   type CityStalenessRow, type HealthIssue, type TmFreshness, type JobRunRow, type JobStatus, type NewsErrorRow,
 } from '@/lib/jobHealth'
+import { accuracyIssues } from '@/lib/factsCheck'
 
 export interface HealthSnapshot {
   now: Date
@@ -49,6 +50,8 @@ export async function loadHealthSnapshot(now = new Date()): Promise<HealthSnapsh
   const tmFreshness: TmFreshness | null = fr ? { future_tm: Number(fr.future_tm), stale_48h: Number(fr.stale_48h), lap_completed: !!fr.lap_completed, lap_completed_at: fr.lap_completed_at } : null
 
   const jobs = evaluateJobs(runs, now, monitoringSince)
-  const issues = collectIssues({ jobs, staleness, newsErrors, db: dbStats, tmFreshness, newsHooks })
+  // Facts check (migration 149): things visitors would see that are wrong or out of date. Fails soft before the migration.
+  const { data: accuracy } = await db.rpc('health_accuracy').then(r => r, () => ({ data: null })) as { data: Record<string, unknown> | null }
+  const issues = [...collectIssues({ jobs, staleness, newsErrors, db: dbStats, tmFreshness, newsHooks }), ...accuracyIssues(accuracy)]
   return { now, jobs, staleness, tmFreshness, newsErrors, db: dbStats, monitoringSince, issues }
 }

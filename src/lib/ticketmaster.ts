@@ -13,7 +13,7 @@ import {
   sameDayWindow,
 } from '@/lib/timeSlotCap'
 
-import { mapTicketmasterStatus, cancelledByTitle } from '@/lib/ticketmasterStatus'
+import { mapTicketmasterStatus, cancelledByTitle, postponedByTitle } from '@/lib/ticketmasterStatus'
 import { eveningFix, londonToUtcIso } from '@/lib/feedImportRules'
 import { extractEventDetails, extractVenueDetails, detailsKey, type TMEventExtras, type TMVenueExtras } from '@/lib/eventDetails'
 import { canonicalVenueId } from '@/lib/venueAlias'
@@ -224,6 +224,7 @@ function buildStartDate(event: TMEvent): string | null {
 
 function mapStatus(event: TMEvent): ReturnType<typeof mapTicketmasterStatus> {
   if (cancelledByTitle(event.name)) return 'cancelled'
+  if (postponedByTitle(event.name)) return 'postponed'
   return mapTicketmasterStatus(event.dates?.status?.code, !!event.priceRanges?.length, event.sales?.public?.startDateTime)
 }
 

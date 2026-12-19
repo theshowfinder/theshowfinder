@@ -2,6 +2,16 @@ IMPORTANT: Never change git config. Always commit as user "theshowfinder" with e
 
 @AGENTS.md
 
+## Site principles (Chris, 18 Dec 2026)
+
+The site must always be factual, clean, useful, intuitive and up to date. Never show or promise anything we don't hold:
+- Titles, descriptions, FAQs and buttons say only what the page has (no "Set Times" without real set times; no times,
+  prices or claims that are guessed). If something isn't known, say so plainly.
+- No dead ends: no empty boxes, no buttons that lead to nothing, no stale "on sale" or "tickets listed" badges.
+- Cancelled, postponed, sold-out and past shows are shown as such.
+- Every change that adds data to a page must keep it correct over time, and the facts check (cron facts-check,
+  src/lib/factsCheck.ts, health panel and alert email) must be extended to monitor it.
+
 ## Database migrations (Supabase)
 
 Migrations live in `supabase/migration_NNN_<name>.sql` and are applied by hand to the live project. From 30 Oct 2026 Supabase no longer auto-grants API access to new tables in `public`, so every migration that creates a table, view or materialized view must grant it in the same file:

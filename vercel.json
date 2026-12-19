@@ -218,6 +218,10 @@
     {
       "path": "/api/cron/outreach-contacts",
       "schedule": "20,50 7-19 * * *"
+    },
+    {
+      "path": "/api/cron/facts-check",
+      "schedule": "40 6 * * *"
     }
   ]
 }

@@ -356,8 +356,9 @@ function buildProviders(event: Pick<EventDetail, 'slug' | 'title' | 'status' | '
   if (isLocal) return { primary, resale }
   // Blind "Search resale" buttons only where resale is likely to have this show (Google's Dec 2026 rater guidance: a
   // button that leads nowhere fails the visitor). Small gigs sold only through See Tickets or a venue box office are
-  // rarely resold, so they get no empty searches; shows on Ticketmaster, sport, or shows already on resale keep them.
-  const resaleLikely = isTicketmasterDestination(event.tickets_url) || event.category === 'sports' || !!event.stubhub_url || !!event.gigsberg_affiliate_url || event.resale_from != null || event.status === 'sold_out'
+  // rarely resold, so they get no empty searches; shows on Ticketmaster, sport, shows already on resale, and shows no
+  // official seller lists any more (usually sold out: resale is the only way in) keep them.
+  const resaleLikely = primary.length === 0 || isTicketmasterDestination(event.tickets_url) || event.category === 'sports' || !!event.stubhub_url || !!event.gigsberg_affiliate_url || event.resale_from != null || event.status === 'sold_out'
   if (!resaleLikely) return { primary, resale }
   if (!has('Viagogo')) resale.push({ name: 'Viagogo', bg: '#00a650', href: outLink('vg', `https://www.viagogo.co.uk/search?q=${q}`), price: 'Search resale' })
   // StubHub search when the nightly catalog import has no page for this show (11 Dec 2026). The affiliate feed is only
@@ -1369,7 +1370,13 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
               </div>
             ) : primary.length === 0 && (localListingUrl || hasOurTickets) ? null : (
               <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
-                <h3 className="text-xs font-extrabold uppercase tracking-widest text-slate-400 mb-4">{event.tickets_url ? 'Official Tickets' : 'Ticket Marketplace'}</h3>
+                <h3 className="text-xs font-extrabold uppercase tracking-widest text-slate-400 mb-4">{primary.length === 0 ? 'Tickets' : event.tickets_url ? 'Official Tickets' : 'Ticket Marketplace'}</h3>
+                {primary.length === 0 && (
+                  // Say so plainly instead of an empty box (Chris, 18 Dec 2026: factual, no dead ends).
+                  <p className="text-sm text-slate-600 leading-relaxed">
+                    None of the ticket sellers we check is selling tickets for this show right now. It may have sold out{moreOptions.length > 0 ? ': resale options are below' : ''}. Check the venue&apos;s own website for returns.
+                  </p>
+                )}
                 <div className="flex flex-col gap-3">
                   {primary.map(({ name, tagline, bg, href }) => (
                     <div key={name}>

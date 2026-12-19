@@ -33,3 +33,10 @@ test('a title that says cancelled is cancelled (16 Dec 2026)', async () => {
   for (const t of ['Tropical Fuck Storm - RESCHEDULED', 'The Cancellations', 'Sound City', 'Not Cancelled: The Musical'])
     assert.equal(cancelledByTitle(t), false, t)
 })
+
+test('postponed titles', async () => {
+  const { postponedByTitle } = await import('./ticketmasterStatus.ts')
+  assert.equal(postponedByTitle('The Orb - POSTPONED'), true)
+  assert.equal(postponedByTitle('The Orb'), false)
+  assert.equal(postponedByTitle('Show NOT postponed'), false)
+})
