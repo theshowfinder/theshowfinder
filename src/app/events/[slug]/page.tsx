@@ -74,6 +74,7 @@ import VenueViewBeacon from '@/components/VenueViewBeacon'
 import { loadOrganiserGroup, loadOrganiserEvents } from '@/lib/organiserGroup'
 import { buildSiblingOffers, type SiblingEvent, type SiblingOffer } from '@/lib/eventOffers'
 import { withDbRetry, throwIfDbFailure } from '@/lib/dbResult'
+import { multiDayStem, multiDayLabel, datesConfirmed, sortDayOptions, isPass } from '@/lib/multiDay'
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -239,6 +240,26 @@ const getCanonicalInfo = cache(async (eventId: string, own: { tickets_url: strin
   } catch (err) {
     console.error('[event] canonical grouping lookup failed', err)
     return none
+  }
+})
+
+// ── Multi-day events ────────────────────────────────────────────────────────
+// The days and passes of one event (Royal Ascot Day 1-5, Country to Country Friday/Saturday/Sunday, Continental Cup
+// Day 1-4) are folded onto this page by the nightly facts check (src/lib/multiDay.ts). List them as ticket options.
+type DayOption = { id: string; slug: string; title: string; start_date: string; tickets_url: string | null; see_tickets_affiliate_url: string | null; gigsberg_affiliate_url: string | null }
+const getDayOptions = cache(async (event: DayOption): Promise<DayOption[]> => {
+  const stem = multiDayStem(event.title)
+  if (!stem) return []
+  try {
+    const { data } = await createPublicClient().from('events')
+      .select('id, slug, title, start_date, tickets_url, see_tickets_affiliate_url, gigsberg_affiliate_url')
+      .eq('merged_into', event.id).in('status', LIVE_EVENT_STATUSES).gte('start_date', new Date().toISOString()).limit(30) as unknown as { data: DayOption[] | null }
+    const key = (t: string) => (multiDayStem(t) ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+    const days = (data ?? []).filter(d => key(d.title) === key(event.title))
+    return days.length ? sortDayOptions([event, ...days]) : []
+  } catch (err) {
+    console.error('[event] day options lookup failed', err)
+    return []
   }
 })
 
@@ -428,7 +449,9 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
   })
   // Gigs in the next 30 days say "Start Time", or "Set Times" only when the listing gives act times; see src/lib/eventSeo.ts.
   const daysAway = Math.floor((Date.parse(event.start_date) - Date.now()) / 86_400_000)
-  const title = eventSeoTitle({ title: displayTitle(event.title), venueStr, venueName: venue?.name ?? null, shortDate, daysAway, category: event.category, hasStart: !!londonTimeOrNull(event.start_date), hasActTimes: !!event.act_times?.length })
+  // A multi-day event's page is about the whole event (all days folded here), not just its first day.
+  const metaDays = await getDayOptions(event)
+  const title = eventSeoTitle({ title: displayTitle(metaDays.length ? multiDayStem(event.title) ?? event.title : event.title), venueStr, venueName: venue?.name ?? null, shortDate, daysAway, category: event.category, hasStart: !!londonTimeOrNull(event.start_date), hasActTimes: !!event.act_times?.length })
 
   const description = venue
     ? eventSeoDescription({
@@ -630,6 +653,9 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
   const sellerResale = resale.filter(r => r.price !== 'Search resale')
   const sellerCount = primary.length + sellerResale.length
   const grouping = await getCanonicalInfo(event.id, event)
+  const dayOptions = await getDayOptions(event)
+  const daysStem = dayOptions.length ? multiDayStem(event.title) : null
+  const daysConfirmed = dayOptions.length ? datesConfirmed(dayOptions) : true
   // Local events (council / tourism-board listings: Visit Bristol, Visit Leicester...) keep their listing page in
   // own_ticket_url. That is the organiser's information page, not tickets we hold, so it is never shown as
   // "Buy Direct": it gets a plain "Event details & booking" link below any real ticket sellers instead.
@@ -826,11 +852,15 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
           </div>
 
           <h1 className="text-3xl sm:text-4xl md:text-5xl font-extrabold leading-tight mb-6 max-w-3xl">
-            {displayTitle(event.title)}
+            {displayTitle(daysStem ?? event.title)}
           </h1>
 
           <div className="flex flex-col sm:flex-row gap-4 sm:gap-8 text-white/80 text-sm mb-8">
-            <span className="flex items-center gap-2">📅 <span>{fmtDate(event.start_date)}</span></span>
+            <span className="flex items-center gap-2">📅 <span>{daysStem
+              ? daysConfirmed
+                ? `${fmtDate(dayOptions[0].start_date)} to ${fmtDate(dayOptions.filter(d => !isPass(d.title)).at(-1)?.start_date ?? dayOptions.at(-1)!.start_date)}`
+                : `From ${fmtDate(event.start_date)} · ${dayOptions.length} ticket options (the seller has not confirmed each day's date)`
+              : fmtDate(event.start_date)}</span></span>
             {event.venue && <span className="flex items-center gap-2">📍 <span>{venueLabel(event.venue.name, venueTownFor(event.venue, event.source))}</span></span>}
             {priceLabel && <span className="flex items-center gap-2">💷 <span className="font-bold text-white">{priceLabel}</span>{priceSourceLabel && <span className="text-white/60 text-xs">{priceSourceLabel} price{event.tickets_url && priceSourceLabel !== 'Ticketmaster' ? ' guide' : ''}</span>}</span>}
           </div>
@@ -1478,6 +1508,37 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
                   <span className="text-xl ml-3">↗</span>
                 </TrackedTicketLink>
               </div>
+            )}
+
+            {/* Multi-day event: each day's tickets (and any pass), folded onto this page. */}
+            {!isCancelledOrPostponed && dayOptions.length > 0 && (
+            <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
+              <h3 className="text-xs font-extrabold uppercase tracking-widest text-slate-400 mb-1">Tickets By Day</h3>
+              <p className="text-xs text-slate-400 mb-4">{daysConfirmed ? 'Each day is sold separately:' : 'Each day is sold separately. The seller lists every day under the first date, so check the day on the ticket page:'}</p>
+              <div className="flex flex-col gap-2">
+                {dayOptions.map(d => {
+                  const link = d.tickets_url ? { href: ticketmasterOutLink(d.tickets_url, `evt-${d.slug}`), provider: 'Ticketmaster', bg: '#026CDF' }
+                    : d.see_tickets_affiliate_url ? { href: outLink('st', d.see_tickets_affiliate_url, `evt-${d.slug}`), provider: 'See Tickets', bg: '#E4022D' }
+                    : d.gigsberg_affiliate_url ? { href: outLink('gb', d.gigsberg_affiliate_url), provider: 'Gigsberg', bg: '#1a1f6e' }
+                    : null
+                  const label = multiDayLabel(d.title)
+                  return (
+                    <div key={d.id} className="flex items-center justify-between gap-3 border border-slate-100 rounded-xl px-4 py-3">
+                      <div className="min-w-0">
+                        <p className="font-bold text-slate-900 text-sm leading-snug">{label}</p>
+                        {daysConfirmed && <p className="text-xs text-slate-500">{fmtDate(d.start_date)}</p>}
+                      </div>
+                      {link ? (
+                        <TrackedTicketLink href={link.href} provider={link.provider} section="primary" context={event.slug}
+                          className="shrink-0 text-white text-xs font-bold rounded-lg px-3 py-2 hover:opacity-90" style={{ backgroundColor: link.bg }}>
+                          {link.provider} →
+                        </TrackedTicketLink>
+                      ) : <span className="shrink-0 text-xs text-slate-400">Not on sale</span>}
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
             )}
 
             {/* Package / extra-session ticket links merged into this canonical event. */}

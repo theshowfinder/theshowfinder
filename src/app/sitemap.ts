@@ -70,6 +70,8 @@ async function fetchEventsBetween(supabase: DbClient, fromISO: string, toISO: st
         .from('events')
         .select('id, slug, title, created_at, page_changed_at, venue_id, start_date, category, source, tickets_url, see_tickets_affiliate_url, gigsberg_affiliate_url, stubhub_url, ttd_url, own_ticket_url, price_from, resale_from, stubhub_from, doors_time, support:details->support, event_artists(artists(genre))')
         .gte('start_date', fromISO)
+        // A listing folded into another (duplicate, multi-day) redirects there: not sitemap material.
+        .is('merged_into', null)
         // Cancelled / postponed shows are not sitemap material.
         .in('status', LIVE_EVENT_STATUSES)
         .order('id')

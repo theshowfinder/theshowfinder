@@ -5,6 +5,7 @@ import { withJobRun } from '@/lib/jobRuns'
 import { pickKeeper, type DupRow } from '@/lib/factsCheck'
 import { sellerCount } from '@/lib/pageValue'
 import { cancelledByTitle, postponedByTitle } from '@/lib/ticketmasterStatus'
+import { groupMultiDay, pickDayKeeper, type DayRow } from '@/lib/multiDay'
 
 export const maxDuration = 120
 export const dynamic = 'force-dynamic'
@@ -15,6 +16,9 @@ export const dynamic = 'force-dynamic'
 //     other, and any seller link only the copy had is kept on the main listing.
 //  2. A live listing whose own title says CANCELLED or POSTPONED gets that status.
 //  3. A headline news story whose shows are all past, cancelled or gone stops being a headline.
+//  4. Multi-day events (Chris, 21 Dec 2026): the days and passes of one event at one venue are folded onto one page,
+//     the first day still to come (src/lib/multiDay.ts). Re-picked every night, so when day 1 is over day 2 takes over.
+//     Seller links are not carried over: each day keeps its own tickets, which the kept page lists.
 // ?dry=1 reports without changing anything.
 type Loose = any // eslint-disable-line @typescript-eslint/no-explicit-any
 const LINKS = ['tickets_url', 'see_tickets_affiliate_url', 'gigsberg_affiliate_url', 'stubhub_url', 'ttd_url', 'own_ticket_url'] as const
@@ -25,7 +29,7 @@ async function handleGet(request: Request) {
   const dry = new URL(request.url).searchParams.get('dry') === '1'
   const db = createAdminClient() as Loose
   const now = new Date().toISOString()
-  const out = { merged: 0, statusFixed: 0, headlinesDropped: 0, samples: [] as string[] }
+  const out = { merged: 0, statusFixed: 0, headlinesDropped: 0, daysFolded: 0, samples: [] as string[] }
 
   // 1. Duplicates.
   const { data: groups, error: gErr } = await db.rpc('facts_duplicate_groups')
@@ -71,7 +75,33 @@ async function handleGet(request: Request) {
     if (!dry) await db.from('news_stories').update({ is_headline: false }).eq('id', s.id)
   }
 
-  if (!dry && (out.merged || out.statusFixed || out.headlinesDropped)) {
+  // 4. Multi-day events. Rows merged into something outside their own group (a duplicate merge) are left alone.
+  {
+    const { data: cand } = await db.from('events').select('id, title, venue_id, start_date, merged_into')
+      .gt('start_date', now).in('status', ['upcoming', 'on_sale', 'sold_out'])
+      .or('title.ilike.%day %,title.ilike.%day,title.ilike.%night %,title.ilike.%night,title.ilike.%pass%,title.ilike.%ticket%')
+      .limit(10000)
+    const rows = (cand ?? []) as DayRow[]
+    for (const group of groupMultiDay(rows)) {
+      const ids = new Set(group.map(g => g.id))
+      const members = group.filter(g => !g.merged_into || ids.has(g.merged_into))
+      if (members.length < 2) continue
+      const keeper = pickDayKeeper(members)
+      if (!keeper) continue
+      if (keeper.merged_into) {
+        if (out.samples.length < 50) out.samples.push(`days: ${keeper.title} is the page now`)
+        if (!dry) await db.from('events').update({ merged_into: null, updated_at: now }).eq('id', keeper.id)
+      }
+      for (const m of members) {
+        if (m.id === keeper.id || m.merged_into === keeper.id) continue
+        out.daysFolded++
+        if (out.samples.length < 50) out.samples.push(`days: ${m.title} -> ${keeper.title}`)
+        if (!dry) await db.from('events').update({ merged_into: keeper.id, updated_at: now }).eq('id', m.id)
+      }
+    }
+  }
+
+  if (!dry && (out.merged || out.statusFixed || out.headlinesDropped || out.daysFolded)) {
     revalidatePath('/events/[slug]', 'page')
     revalidatePath('/cities/[city]', 'page')
     revalidatePath('/')

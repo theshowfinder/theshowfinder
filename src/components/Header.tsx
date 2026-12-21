@@ -2,6 +2,7 @@
 
 import Link from 'next/link'
 import { useState } from 'react'
+import { usePathname } from 'next/navigation'
 import { Bars3Icon, XMarkIcon, MagnifyingGlassIcon } from '@heroicons/react/24/outline'
 import { NAV_LINKS, PRIMARY_CTA, BUSINESS_LINKS } from '@/lib/headerLinks'
 import SavedLink from '@/components/SavedLink'
@@ -13,11 +14,16 @@ export default function Header() {
   const [menuOpen,   setMenuOpen]   = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
   const [query, setQuery] = useState('')
+  const pathname = usePathname() ?? '/'
+  // The rose business bar only on the homepage, town pages and the business pages themselves (Chris, 21 Dec 2026):
+  // the same "list your event / advertise" pitch on 48,000 show, artist and venue pages added nothing for someone
+  // looking for tickets. The footer and the menu still link to all three.
+  const showBusinessBar = pathname === '/' || pathname.startsWith('/cities/') || BUSINESS_LINKS.some(l => pathname.startsWith(l.href))
   return (
     <header className="sticky top-0 z-50 shadow-lg" style={{ backgroundColor: '#1A1A2E' }}>
       {/* For organisers and businesses, on every screen size: we list events free, sell tickets and take local ads.
           Rose bar so it reads as a business offer, not small print (Chris, 25 Nov 2026). Scrolls sideways on phones. */}
-      <div className="bg-gradient-to-r from-rose-700 via-rose-600 to-rose-700">
+      {showBusinessBar && <div className="bg-gradient-to-r from-rose-700 via-rose-600 to-rose-700">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex items-center gap-2 sm:gap-3 h-10 overflow-x-auto whitespace-nowrap text-xs sm:text-sm font-bold" style={{ scrollbarWidth: 'none' }}>
           <span className="shrink-0 text-white/85">For organisers &amp; businesses:</span>
           {BUSINESS_LINKS.map(({ label, href }) => (
@@ -26,7 +32,7 @@ export default function Header() {
             </Link>
           ))}
         </div>
-      </div>
+      </div>}
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="flex items-center justify-between h-16">
 
