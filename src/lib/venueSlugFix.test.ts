@@ -14,6 +14,6 @@ test('ambiguous stays a 404', () => {
   assert.equal(pickVenueReplacement('the-stand-edinburgh', 'the-stand', [
     { slug: 'the-stand-glasgow', city: 'Glasgow' }, { slug: 'the-stand-comedy-club-edinburgh-edinburgh', city: 'Edinburgh' }]), null)
   assert.equal(pickVenueReplacement('x-hall-bath', 'x-hall', [{ slug: 'x-hall-leeds', city: 'Leeds' }, { slug: 'x-hall-york', city: 'York' }]), null)
-  assert.equal(pickVenueReplacement('x-hall-bath', 'x-hall', [{ slug: 'x-hall-leeds', city: 'Leeds', duplicate_of: 'abc' }]), null)
+  assert.equal(pickVenueReplacement('x-hall-bath', 'x-hall', [{ slug: 'x-hall-leeds', city: 'Leeds', duplicate_of: 'abc' }]), 'x-hall-leeds')
   assert.equal(slugPart('Tyne And Wear'), 'tyne-and-wear')
 })

@@ -15,11 +15,14 @@ export interface VenueCandidate { slug: string; city: string | null; duplicate_o
 /** Pure: given the old slug, a stem (old slug minus its town) and the venues whose slug starts with that stem, pick the replacement. */
 export function pickVenueReplacement(oldSlug: string, stem: string, candidates: VenueCandidate[]): string | null {
   const oldTown = oldSlug.slice(stem.length + 1)
-  const live = candidates.filter(c => c.slug !== oldSlug && !c.duplicate_of)
+  // A merged duplicate still counts: its own page forwards to the venue that was kept (stageleeds-leeds, 21 Dec).
+  const live = candidates.filter(c => c.slug !== oldSlug)
   // A venue starting with this name really is in the old link's town: we cannot tell which one was meant.
   if (live.some(c => slugPart(c.city) === oldTown)) return null
   const exact = live.filter(c => c.slug === `${stem}-${slugPart(c.city)}`)
-  return exact.length === 1 ? exact[0].slug : null
+  if (exact.length === 1) return exact[0].slug
+  const kept = exact.filter(c => !c.duplicate_of)
+  return kept.length === 1 ? kept[0].slug : null
 }
 
 type Db = ReturnType<typeof createPublicClient>
