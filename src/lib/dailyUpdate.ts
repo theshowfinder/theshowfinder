@@ -108,6 +108,21 @@ export function hasPersonalContent(c: DailyContent): boolean {
   return c.sales.length > 0 || c.newDates.length > 0 || c.news.length > 0
 }
 
+/** Thursday in the UK: the second "what's on near you" day of the week (Monday is the first). */
+export function isUkThursday(at: Date = new Date()): boolean {
+  return new Intl.DateTimeFormat('en-GB', { timeZone: TZ, weekday: 'short' }).format(at) === 'Thu'
+}
+
+/**
+ * Whether today's email is worth sending (Chris, 21 Dec 2026: relevant information, not noise; six people unsubscribed
+ * in the first ten days of the daily email). Anything personal (their acts on sale, new dates, news about what they
+ * follow) goes any day. "What's on near you" picks on their own only go on Mondays and Thursdays.
+ */
+export function worthSending(c: DailyContent, at: Date = new Date()): boolean {
+  if (hasPersonalContent(c) || c.onSaleWeek.length > 0) return true
+  return c.picks.length > 0 && (isUkMonday(at) || isUkThursday(at))
+}
+
 export function hasAnyContent(c: DailyContent): boolean {
   return hasPersonalContent(c) || c.picks.length > 0 || c.onSaleWeek.length > 0
 }

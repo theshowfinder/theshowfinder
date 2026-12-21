@@ -8,14 +8,15 @@ import { withJobRun } from '@/lib/jobRuns'
 import { loadFollowData } from '@/lib/followAlertData'
 import { buildFollowAlerts } from '@/lib/follows'
 import { reissuedEventIds } from '@/lib/onsaleReissued'
-import { fetchEventsThisWeek, fetchOnSaleThisWeek } from '@/lib/eventPools'
+import { fetchEventsThisWeek, fetchOnSaleThisWeek, LIVE_EVENT_STATUSES } from '@/lib/eventPools'
+import { distanceKm } from '@/lib/nearestStations'
 import { fetchAllArtists } from '@/lib/allArtists'
 import { eventImageUrl } from '@/lib/eventImages'
 import { isPackageOrClassTitle } from '@/lib/eventTitles'
 import { fmtOnSaleLabel, groupDateCount } from '@/lib/on-sale'
 import { matchStory, type AlertStoryFacts, type AlertSubscriber } from '@/lib/newsAlertTargeting'
 import {
-  buildDailyEmail, dailySummary, hasAnyContent, isUkMonday, nearFirst, ukDayKey,
+  buildDailyEmail, dailySummary, hasAnyContent, worthSending, isUkMonday, nearFirst, ukDayKey,
   MAX_ACTS, MAX_NEWS, MAX_PICKS, MAX_SALES, DATES_PER_ACT,
   type DailyActDates, type DailyContent, type DailyNews, type DailySale, type DailyShow,
 } from '@/lib/dailyUpdate'
@@ -174,6 +175,35 @@ async function run(opts: { dry: boolean; force: boolean; previewOnly?: boolean }
     }
     return pickCache.get(key)!
   }
+  // Shows this week at venues within about 25 miles of their town (Chris, 21 Dec 2026): the top-up when their own town
+  // is quiet. Never random shows from the other end of the country (a Bath subscriber was getting London and Leicester).
+  const nearCache = new Map<string, DailyShow[]>()
+  async function picksNear(city: string): Promise<DailyShow[]> {
+    const key = city.toLowerCase()
+    if (nearCache.has(key)) return nearCache.get(key)!
+    let out: DailyShow[] = []
+    try {
+      const { data: own } = await pub.from('venues').select('lat, lng').ilike('city', city).not('lat', 'is', null).limit(500) as unknown as { data: Array<{ lat: number; lng: number }> | null }
+      if (own?.length) {
+        const lat = own.reduce((t, v) => t + v.lat, 0) / own.length, lng = own.reduce((t, v) => t + v.lng, 0) / own.length
+        const { data: near } = await pub.from('venues').select('id, lat, lng').gte('lat', lat - 0.36).lte('lat', lat + 0.36).gte('lng', lng - 0.6).lte('lng', lng + 0.6).limit(2000) as unknown as { data: Array<{ id: string; lat: number; lng: number }> | null }
+        const ids = (near ?? []).filter(v => distanceKm(lat, lng, v.lat, v.lng) <= 40).map(v => v.id)
+        const rows: Loose[] = []
+        for (let i = 0; i < ids.length && i < 600; i += 150) {
+          const { data } = await pub.from('listed_events_with_venue').select('*').in('venue_id', ids.slice(i, i + 150))
+            .gte('start_date', runISO).lt('start_date', new Date(now.getTime() + 7 * 86_400_000).toISOString()).in('status', LIVE_EVENT_STATUSES)
+            .order('is_featured', { ascending: false }).order('venue_capacity', { ascending: false, nullsFirst: false }).limit(40)
+          rows.push(...(data ?? []))
+        }
+        out = rows.filter(e => e.category !== 'local' && !ATTRACTION.test(e.title) && !isPackageOrClassTitle(e.title) && Boolean(e.image_url))
+          .sort((a, b) => Number(b.is_featured) - Number(a.is_featured) || (b.venue_capacity ?? 0) - (a.venue_capacity ?? 0)).map(toShow)
+      }
+    } catch (err) {
+      console.error('[daily-update] nearby picks failed', city, err)
+    }
+    nearCache.set(key, out)
+    return out
+  }
   let onSaleWeek: DailyShow[] = []
   if (monday) {
     const artists = await fetchAllArtists(pub)
@@ -219,12 +249,14 @@ async function run(opts: { dry: boolean; force: boolean; previewOnly?: boolean }
     // about what they follow (that is what they asked for).
     if (p.subscriber) {
       const exclude = new Set([...(recentPicks.get(p.email) ?? []), ...c.sales.map(s => s.eventId), ...c.newDates.flatMap(a => a.shows.map(s => s.id))])
-      let pool = (await picksFor(p.city)).filter(s => !exclude.has(s.id))
-      if (pool.length < MAX_PICKS && p.city) pool = [...pool, ...(await picksFor(null)).filter(s => !exclude.has(s.id) && !pool.some(x => x.id === s.id))]
-      if (p.city && !pool.some(s => s.city?.toLowerCase() === p.city!.toLowerCase())) c.picksTitle = 'Big shows this week'
+      // Their town first, then within about 25 miles. Nobody without a town gets picks (they still get the Monday
+      // round-up and anything about what they follow); a list of random shows across the UK is not relevant.
+      let pool = p.city ? (await picksFor(p.city)).filter(s => !exclude.has(s.id)) : []
+      if (pool.length < MAX_PICKS && p.city) pool = [...pool, ...(await picksNear(p.city)).filter(s => !exclude.has(s.id) && !pool.some(x => x.id === s.id))]
+      if (p.city && !pool.some(s => s.city?.toLowerCase() === p.city!.toLowerCase())) c.picksTitle = `This week near ${p.city}`
       c.picks = pool.slice(0, MAX_PICKS)
     }
-    if (!hasAnyContent(c)) { skippedEmpty++; continue }
+    if (!hasAnyContent(c) || !worthSending(c, now)) { skippedEmpty++; continue }
     plans.push({ p, c, storyIds: news.map(n => n.id) })
   }
 

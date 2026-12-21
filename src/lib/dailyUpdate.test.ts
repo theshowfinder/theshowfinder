@@ -49,3 +49,13 @@ test('the email lists sales, new dates and picks with unsubscribe and weekly lin
   assert.equal(hasAnyContent(base()), false)
   assert.equal(buildDailyEmail(base({ weekly: true, picks: c.picks }), { unsubscribe: 'u', weekly: 'w' }).html.includes('once a week instead'), false)
 })
+
+test('picks on their own only go on Mondays and Thursdays (21 Dec 2026)', async () => {
+  const { worthSending } = await import('./dailyUpdate.ts')
+  const picksOnly = { email: 'a@b.c', city: 'Bath', weekly: false, sales: [], newDates: [], news: [], picks: [{ id: '1' }], picksTitle: 'x', onSaleWeek: [] } as never
+  assert.equal(worthSending(picksOnly, new Date('2026-12-21T07:10:00Z')), true)    // Monday
+  assert.equal(worthSending(picksOnly, new Date('2026-12-22T07:10:00Z')), false)   // Tuesday
+  assert.equal(worthSending(picksOnly, new Date('2026-12-24T07:10:00Z')), true)    // Thursday
+  const withNews = { ...(picksOnly as object), news: [{ id: 'n', slug: 's', headline: 'h', label: 'l' }] } as never
+  assert.equal(worthSending(withNews, new Date('2026-12-22T07:10:00Z')), true)
+})
