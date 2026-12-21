@@ -8,6 +8,7 @@ export const dynamic = 'force-dynamic'
 // (so it is recorded in job_runs exactly like a scheduled run) with the server-side CRON_SECRET.
 const RUNNABLE = new Set([
   'refresh-listings',
+  'weekly-report',
   'match-see-tickets',
   'sync-gigsberg-catalogue',
   'sync-see-tickets',

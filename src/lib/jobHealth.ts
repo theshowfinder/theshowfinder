@@ -39,6 +39,7 @@ export const JOB_EXPECTATIONS: Record<string, { label: string; maxHoursSinceSucc
   'organiser-boosts':          { label: 'Organiser boosts',              maxHoursSinceSuccess: 30 },
   'organiser-event-report':    { label: 'Organiser after-event emails',  maxHoursSinceSuccess: 30, addedAt: '2026-12-02T00:00:00Z' },
   'admin-digest':              { label: 'Morning to-do email',           maxHoursSinceSuccess: 30, addedAt: '2026-12-02T00:00:00Z' },
+  'weekly-report':             { label: 'Monday weekly report email',    maxHoursSinceSuccess: 24 * 8, addedAt: '2026-12-28T00:00:00Z' },
   'ticket-accounts':           { label: 'Organiser Stripe accounts',     maxHoursSinceSuccess: 8 },
   'organiser-find':            { label: 'Organiser finder (weekdays)',   maxHoursSinceSuccess: 80 },
   'health-check':              { label: 'Health check (this alert job)', maxHoursSinceSuccess: 14 },
