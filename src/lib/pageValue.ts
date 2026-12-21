@@ -28,9 +28,10 @@ export function sellerCount(e: EventValueInput): number {
  * An event page is worth indexing when it gives something a single seller's page doesn't:
  *  • tickets from two or more sellers side by side (our comparison), or
  *  • the organiser's own listing (often the only page about the show), or
- *  • one seller plus at least one fact beyond the bare listing (a price, doors time or support acts).
- *    Relaxed 21 Dec 2026 (ChatGPT review: judge usefulness, not quantity — a small venue's show with one seller and
- *    a price is still useful); it used to need a price AND doors/support.
+ *  • a price together with extra facts (doors time or support acts).
+ *    Considered relaxing this to "one seller plus a price" (ChatGPT review, 21 Dec 2026) but that adds ~9,000 pages
+ *    that are one seller's listing restated — the "republishing feeds" Google's scaled-content policy names — so it
+ *    stays strict for events. Venues and news were relaxed instead.
  * Council / tourism listings and local category pages are never indexed (they were already out of the sitemap).
  */
 export function eventWorthIndexing(e: EventValueInput): boolean {
@@ -40,7 +41,7 @@ export function eventWorthIndexing(e: EventValueInput): boolean {
   if (sellerCount(e) === 0) return false
   const priced = e.price_from != null || e.resale_from != null || e.stubhub_from != null
   const extra = !!e.doors_time || !!e.support?.length
-  return priced || extra
+  return priced && extra
 }
 
 /** A venue with at least this many upcoming shows is always indexed. */

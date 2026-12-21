@@ -60,28 +60,44 @@ async function countRows(run: () => PromiseLike<{ count: number | null; error: {
   return count ?? 0
 }
 
-async function fetchAllEvents(supabase: DbClient, nowISO: string): Promise<SlugUpdatedRow[]> {
-  const total = await countRows(() => supabase
-    .from('events')
-    .select('*', { count: 'exact', head: true })
-    .gte('start_date', nowISO), 'sitemap event count')
-  if (total === 0) return []
-
-  const pageCount = Math.ceil(total / PAGE_SIZE)
-  const pages = await Promise.all(
-    Array.from({ length: pageCount }, (_, i) => {
-      const from = i * PAGE_SIZE
-      return withDbRetry(() => supabase
+async function fetchEventsBetween(supabase: DbClient, fromISO: string, toISO: string | null, label: string): Promise<SlugUpdatedRow[]> {
+  const rows: SlugUpdatedRow[] = []
+  let lastId: string | null = null
+  for (let page = 1; page <= 100; page++) {
+    const after: string | null = lastId
+    const { data } = await withDbRetry(() => {
+      let q = supabase
         .from('events')
         .select('id, slug, title, created_at, page_changed_at, venue_id, start_date, category, source, tickets_url, see_tickets_affiliate_url, gigsberg_affiliate_url, stubhub_url, ttd_url, own_ticket_url, price_from, resale_from, stubhub_from, doors_time, support:details->support, event_artists(artists(genre))')
-        .gte('start_date', nowISO)
+        .gte('start_date', fromISO)
         // Cancelled / postponed shows are not sitemap material.
         .in('status', LIVE_EVENT_STATUSES)
-        .order('start_date').order('id')
-        .range(from, from + PAGE_SIZE - 1), `sitemap events page ${i + 1}`) as unknown as Promise<{ data: SlugUpdatedRow[] | null }>
-    }),
-  )
-  return pages.flatMap(p => p.data ?? [])
+        .order('id')
+        .limit(PAGE_SIZE)
+      if (toISO) q = q.lt('start_date', toISO)
+      if (after) q = q.gt('id', after)
+      return q
+    }, `sitemap events ${label} page ${page}`) as unknown as { data: SlugUpdatedRow[] | null }
+    const batch = data ?? []
+    rows.push(...batch)
+    if (batch.length < PAGE_SIZE) break
+    lastId = batch[batch.length - 1].id
+  }
+  return rows
+}
+
+async function fetchAllEvents(supabase: DbClient, nowISO: string): Promise<SlugUpdatedRow[]> {
+  // About 48,000 upcoming events. Keyset pages of 1,000 by id (no deep OFFSET), in seven date bands read side by side,
+  // each band one page after another. The first reliable version (21 Dec 2026) fired all ~49 OFFSET pages at once; the
+  // database cancelled page 41 for a statement timeout and the build stopped, which also shows what the old
+  // error-swallowing code had been doing: quietly leaving those events out of the sitemap. A page takes about 1s.
+  const now = Date.parse(nowISO)
+  const at = (days: number) => new Date(now + days * 86_400_000).toISOString()
+  // Seven bands of roughly 5,000-8,000 events (21 Dec 2026): about 8 pages each, so the sitemap builds in ~10s.
+  const cuts = [0, 30, 60, 90, 135, 180, 300]
+  const bands: Array<[string, string | null]> = cuts.map((d, i) => [d === 0 ? nowISO : at(d), i + 1 < cuts.length ? at(cuts[i + 1]) : null])
+  const parts = await Promise.all(bands.map(([from, to], i) => fetchEventsBetween(supabase, from, to, `band ${i + 1}`)))
+  return parts.flat().sort((a, b) => a.start_date.localeCompare(b.start_date) || a.id.localeCompare(b.id))
 }
 
 // Ids of events folded into a canonical event (premium / lounge / VIP packages

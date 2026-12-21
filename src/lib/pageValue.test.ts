@@ -6,7 +6,7 @@ test('events: comparison, organiser listings, or price plus facts', () => {
   const tmOnly = { source: null, category: 'concert', tickets_url: 'https://www.ticketmaster.co.uk/x' }
   assert.equal(eventWorthIndexing(tmOnly), false)
   assert.equal(eventWorthIndexing({ ...tmOnly, stubhub_url: 'https://www.stubhub.co.uk/x' }), true)
-  assert.equal(eventWorthIndexing({ source: 'see_tickets', category: 'concert', see_tickets_affiliate_url: 'x', price_from: 12 }), true)
+  assert.equal(eventWorthIndexing({ source: 'see_tickets', category: 'concert', see_tickets_affiliate_url: 'x', price_from: 12 }), false)
   assert.equal(eventWorthIndexing({ source: 'see_tickets', category: 'concert', price_from: 12 }), false)
   assert.equal(eventWorthIndexing({ source: 'see_tickets', category: 'concert', see_tickets_affiliate_url: 'x', price_from: 12, doors_time: '2027-01-01T19:00:00Z' }), true)
   assert.equal(eventWorthIndexing({ source: 'organiser', category: 'local' }), true)
