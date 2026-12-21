@@ -45,6 +45,10 @@ export default function AboutPage() {
             are the lowest we found when we last checked, and the seller&apos;s own page always has the final price.
           </p>
           <p>
+            Nearest stations come from NaPTAN, the Department for Transport&apos;s list of Great Britain&apos;s stations
+            and stops (Open Government Licence v3.0). Distances are straight-line, from the venue to the station.
+          </p>
+          <p>
             Our tour news is written from the dates and on-sale details in those listings. If you spot something
             wrong, email{' '}
             <a href="mailto:hello@theshowfinder.com" className="font-semibold underline">hello@theshowfinder.com</a>{' '}

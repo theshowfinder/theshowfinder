@@ -1,6 +1,7 @@
 import { GUIDES } from '@/lib/guides'
 import { eventWorthIndexing, storyWorthIndexing, venueWorthIndexing, type EventValueInput } from '@/lib/pageValue'
 import { withDbRetry } from '@/lib/dbResult'
+import { stationsNearVenue } from '@/lib/venueStations'
 import { organiserSlugsWithEvents } from '@/lib/organiserGroup'
 import { CITY_TYPES, MIN_INDEXABLE, cityTypeUrl } from '@/lib/cityTypeSeo'
 import { SEASONS, seasonWindow, matchesSeason } from '@/lib/citySeasonSeo'
@@ -35,7 +36,7 @@ const BASE = 'https://www.theshowfinder.com'
 // setting to fix, it's all done from the query side.
 const PAGE_SIZE = 1000
 
-type VenueRow       = { id: string; slug: string; city: string | null; address: string | null; postcode: string | null; website: string | null; capacity: number | null }
+type VenueRow       = { id: string; slug: string; city: string | null; address: string | null; postcode: string | null; website: string | null; capacity: number | null; lat: number | null; lng: number | null }
 type ArtistRow      = { id: string; slug: string; name: string | null; is_featured: boolean | null }
 type SlugUpdatedRow = { id: string; slug: string; title: string; created_at: string; page_changed_at: string | null; venue_id: string | null; start_date: string; category: string; source: string | null; event_artists?: Array<{ artist_id: string; is_headliner: boolean | null; order: number | null; artists: { genre: string | null } | null }> | null; age?: string | null } & EventValueInput
 type DbClient       = ReturnType<typeof createPublicClient>
@@ -141,7 +142,7 @@ async function fetchAllVenues(supabase: DbClient): Promise<VenueRow[]> {
       const from = i * PAGE_SIZE
       return withDbRetry(() => supabase
         .from('venues')
-        .select('id, slug, city, address, postcode, website, capacity')
+        .select('id, slug, city, address, postcode, website, capacity, lat, lng')
         .not('slug', 'is', null)
         .order('id')
         .range(from, from + PAGE_SIZE - 1), `sitemap venues page ${i + 1}`) as unknown as Promise<{ data: VenueRow[] | null }>
@@ -297,6 +298,12 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   // Only event pages that add something over the seller's own page (pageValue.ts, 18 Dec 2026).
   // Same inputs the event page uses for its robots tag: the headline act's other dates and the venue's facts.
   const venueById = new Map(venueRows.map(v => [v.id, v]))
+  const stationCache = new Map<string, boolean>()
+  const venueHasStation = (v: VenueRow | undefined): boolean => {
+    if (!v) return false
+    if (!stationCache.has(v.id)) stationCache.set(v.id, stationsNearVenue(v).length > 0)
+    return stationCache.get(v.id)!
+  }
   const otherDatesFor = (e: SlugUpdatedRow): number => {
     const head = (e.event_artists ?? []).filter(a => a.is_headliner).sort((a, b) => (a.order ?? 0) - (b.order ?? 0))[0]
     if (!head || !artistCounts) return 0
@@ -304,7 +311,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   }
   const venueFactsFor = (e: SlugUpdatedRow): boolean => {
     const v = e.venue_id ? venueById.get(e.venue_id) : undefined
-    return !!v?.postcode?.trim() && ((v?.capacity ?? 0) > 0 || !!v?.website?.trim())
+    return !!v?.postcode?.trim() && ((v?.capacity ?? 0) > 0 || !!v?.website?.trim() || venueHasStation(v))
   }
   const eventPages: MetadataRoute.Sitemap = eventRows.filter(e => !repeatSlugs.has(e.slug) && !isLocalListing(e)
     && eventWorthIndexing({ ...e, otherDates: otherDatesFor(e), venueFacts: venueFactsFor(e) })).map(e => ({
@@ -330,7 +337,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const venueShowCounts = new Map<string, number>()
   for (const e of eventRows) if (e.venue_id) venueShowCounts.set(e.venue_id, (venueShowCounts.get(e.venue_id) ?? 0) + 1)
   // Three or more shows, or something on plus real facts about the place (pageValue.ts, relaxed 21 Dec 2026).
-  const venuePages: MetadataRoute.Sitemap = venueRows.filter(v => venueWorthIndexing({ upcoming: venueShowCounts.get(v.id) ?? 0, address: v.address, postcode: v.postcode, website: v.website, capacity: v.capacity })).map(v => ({
+  const venuePages: MetadataRoute.Sitemap = venueRows.filter(v => venueWorthIndexing({ upcoming: venueShowCounts.get(v.id) ?? 0, address: v.address, postcode: v.postcode, website: v.website, capacity: v.capacity, station: venueHasStation(v) })).map(v => ({
     url:             `${BASE}/venues/${v.slug}`,
     changeFrequency: 'weekly' as const,
     priority:        0.7,

@@ -1,5 +1,7 @@
 import { notFound, permanentRedirect } from 'next/navigation'
 import { withDbRetry } from '@/lib/dbResult'
+import { stationsNearVenue } from '@/lib/venueStations'
+import { stationLabel } from '@/lib/nearestStations'
 import { findVenueBySlugStem } from '@/lib/venueSlugFix'
 import VenueViewBeacon from '@/components/VenueViewBeacon'
 import SetBrowseCity from '@/components/browse/SetBrowseCity'
@@ -159,6 +161,12 @@ export default async function VenueView({ slug, page }: { slug: string; page: nu
           <p className="text-white/60 text-sm mb-1">
             {venue.address}, {venue.city}, {venue.postcode}
           </p>
+
+          {stationsNearVenue(venue).length > 0 && (
+            <p className="text-white/60 text-sm mb-1">
+              🚉 Nearest: {stationsNearVenue(venue).map(stationLabel).join(' · ')}
+            </p>
+          )}
 
           {venue.capacity && (
             <p className="text-white/50 text-sm mb-4">

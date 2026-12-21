@@ -75,6 +75,8 @@ import { loadOrganiserGroup, loadOrganiserEvents } from '@/lib/organiserGroup'
 import { buildSiblingOffers, type SiblingEvent, type SiblingOffer } from '@/lib/eventOffers'
 import { withDbRetry, throwIfDbFailure } from '@/lib/dbResult'
 import { multiDayStem, multiDayLabel, datesConfirmed, sortDayOptions, isPass } from '@/lib/multiDay'
+import { stationsNearVenue } from '@/lib/venueStations'
+import { stationLabel } from '@/lib/nearestStations'
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -499,7 +501,7 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
     ...(repeat || isDuplicate || isEventPast(event.start_date) || event.status === 'cancelled' || !eventWorthIndexing({
       ...event, support: event.details?.support ?? null, age: event.details?.age ?? null,
       otherDates: metaRelated.artistEvents.length,
-      venueFacts: !!venue?.postcode?.trim() && ((venue?.capacity ?? 0) > 0 || !!venue?.website?.trim()),
+      venueFacts: !!venue?.postcode?.trim() && ((venue?.capacity ?? 0) > 0 || !!venue?.website?.trim() || stationsNearVenue(venue).length > 0),
     }) ? { robots: { index: false, follow: true } } : {}),
     openGraph: {
       title:       `${title} | TheShowFinder`,
@@ -701,6 +703,8 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
 
   const doorsLabel = event.doors_time ? fmtTime(event.doors_time) : null
   const venue = event.venue
+  // Nearest rail station and Underground/tram stop (NaPTAN, straight-line): src/lib/nearestStations.ts.
+  const nearStations = stationsNearVenue(venue)
   const directionsUrl = venue
     ? `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(`${venue.name}, ${venue.address}, ${venue.city} ${venue.postcode}`)}`
     : null
@@ -1135,7 +1139,7 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
               </dl>
             </div>
 
-            {(directionsUrl || cleanVenueNote(venue?.details?.parking) || cleanVenueNote(venue?.details?.accessibleSeating) || cleanBoxOffice(venue?.details?.boxOffice) || event.details?.seatmapUrl) && (
+            {(directionsUrl || nearStations.length > 0 || cleanVenueNote(venue?.details?.parking) || cleanVenueNote(venue?.details?.accessibleSeating) || cleanBoxOffice(venue?.details?.boxOffice) || event.details?.seatmapUrl) && (
               <div>
                 <h2 className="text-xl font-extrabold text-slate-900 mb-4">Getting there &amp; venue info</h2>
                 <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3 text-sm text-slate-600 leading-relaxed">
@@ -1143,6 +1147,9 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
                     <p>
                       <span className="font-semibold text-slate-800">{venue.name}</span>, {venue.address}, {venue.city} {venue.postcode}.
                     </p>
+                  )}
+                  {nearStations.length > 0 && (
+                    <p><span className="font-semibold text-slate-800">Nearest {nearStations.length > 1 ? 'stations' : 'station'}: </span>{nearStations.map(stationLabel).join(' · ')}<span className="text-slate-400"> (straight-line distance)</span></p>
                   )}
                   {cleanVenueNote(venue?.details?.parking) && <p><span className="font-semibold text-slate-800">Parking: </span>{cleanVenueNote(venue?.details?.parking)}</p>}
                   {(cleanVenueNote(event.details?.accessibility) || cleanVenueNote(venue?.details?.accessibleSeating)) && (

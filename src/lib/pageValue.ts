@@ -69,6 +69,8 @@ export interface VenueValueInput {
   postcode?: string | null
   website?: string | null
   capacity?: number | null
+  /** A rail station or Underground/tram stop nearby (nearestStations.ts). */
+  station?: boolean
 }
 
 /**
@@ -80,7 +82,7 @@ export function venueWorthIndexing(v: VenueValueInput): boolean {
   if (v.upcoming >= VENUE_MIN_UPCOMING) return true
   if (v.upcoming < 1) return false
   const located = !!v.address?.trim() && !!v.postcode?.trim()
-  return located && (!!v.website?.trim() || (v.capacity ?? 0) > 0)
+  return located && (!!v.website?.trim() || (v.capacity ?? 0) > 0 || !!v.station)
 }
 
 /**
