@@ -222,6 +222,10 @@
     {
       "path": "/api/cron/facts-check",
       "schedule": "40 6 * * *"
+    },
+    {
+      "path": "/api/cron/seo-files-check",
+      "schedule": "*/5 * * * *"
     }
   ]
 }

@@ -48,5 +48,7 @@ export function middleware(request: NextRequest) {
 export const config = {
   // Runs on ordinary page loads only — excludes static assets, images and
   // API/cron routes, none of which ever render the location banner.
-  matcher: ['/((?!_next/static|_next/image|favicon.ico|api|.*\\.(?:png|jpg|jpeg|svg|ico|webp|css|js)$).*)'],
+  // robots.txt, sitemap.xml and any other .txt/.xml file are excluded too (21 Dec 2026): crawler files need no
+  // cookies or geolocation, and must never depend on app code.
+  matcher: ['/((?!_next/static|_next/image|favicon.ico|robots\\.txt|sitemap\\.xml|api|.*\\.(?:png|jpg|jpeg|svg|ico|webp|css|js|txt|xml)$).*)'],
 }

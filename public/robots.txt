@@ -1,0 +1,51 @@
+# TheShowFinder robots.txt: a static file (21 Dec 2026), served straight from Vercel's CDN with no app code,
+# database or middleware involved. Same rules as the previous src/app/robots.ts. Edit here only; the build
+# check (scripts/check-seo-files.mjs) fails if Googlebot or Bingbot would be blocked or the sitemap line is missing.
+
+# Crawlers that only collect training data or sell SEO data and never send visitors.
+User-Agent: meta-externalagent
+User-Agent: ClaudeBot
+User-Agent: GPTBot
+User-Agent: CCBot
+User-Agent: Bytespider
+User-Agent: Amazonbot
+User-Agent: ShapBot
+User-Agent: PetalBot
+User-Agent: ExaBot
+User-Agent: exasearchbot
+User-Agent: Diffbot
+User-Agent: ImagesiftBot
+User-Agent: omgili
+User-Agent: Timpibot
+User-Agent: AhrefsBot
+User-Agent: SemrushBot
+User-Agent: MJ12bot
+User-Agent: DotBot
+User-Agent: BLEXBot
+User-Agent: DataForSeoBot
+User-Agent: SeekportBot
+User-Agent: serpstatbot
+User-Agent: barkrowler
+Disallow: /
+
+# Everyone else, including Googlebot, Bingbot and AI search crawlers.
+User-Agent: *
+Allow: /
+Allow: /api/share-image/
+Disallow: /admin
+Disallow: /admin/
+Disallow: /embed/
+Disallow: /out/
+Disallow: /go/
+Disallow: /api/
+Disallow: /events/*/calendar.ics
+Disallow: /saved
+Disallow: /offer/
+Disallow: /voucher/
+Disallow: /redeem/
+Disallow: /p/
+Disallow: /unsubscribe/
+Disallow: /advertise/mockup
+Disallow: /advertise/onboard
+
+Sitemap: https://www.theshowfinder.com/sitemap.xml
