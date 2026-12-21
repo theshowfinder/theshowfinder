@@ -37,7 +37,7 @@ const PAGE_SIZE = 1000
 
 type VenueRow       = { id: string; slug: string; city: string | null; address: string | null; postcode: string | null; website: string | null; capacity: number | null }
 type ArtistRow      = { id: string; slug: string; name: string | null; is_featured: boolean | null }
-type SlugUpdatedRow = { id: string; slug: string; title: string; created_at: string; page_changed_at: string | null; venue_id: string | null; start_date: string; category: string; source: string | null; event_artists?: Array<{ artists: { genre: string | null } | null }> | null } & EventValueInput
+type SlugUpdatedRow = { id: string; slug: string; title: string; created_at: string; page_changed_at: string | null; venue_id: string | null; start_date: string; category: string; source: string | null; event_artists?: Array<{ artist_id: string; is_headliner: boolean | null; order: number | null; artists: { genre: string | null } | null }> | null; age?: string | null } & EventValueInput
 type DbClient       = ReturnType<typeof createPublicClient>
 
 // Reliability (ChatGPT code review, 21 Dec 2026): every query below is retried and THROWS if the database still
@@ -68,7 +68,7 @@ async function fetchEventsBetween(supabase: DbClient, fromISO: string, toISO: st
     const { data } = await withDbRetry(() => {
       let q = supabase
         .from('events')
-        .select('id, slug, title, created_at, page_changed_at, venue_id, start_date, category, source, tickets_url, see_tickets_affiliate_url, gigsberg_affiliate_url, stubhub_url, ttd_url, own_ticket_url, price_from, resale_from, stubhub_from, doors_time, support:details->support, event_artists(artists(genre))')
+        .select('id, slug, title, created_at, page_changed_at, venue_id, start_date, category, source, tickets_url, see_tickets_affiliate_url, gigsberg_affiliate_url, stubhub_url, ttd_url, own_ticket_url, price_from, resale_from, stubhub_from, doors_time, support:details->support, age:details->>age, event_artists(artist_id, is_headliner, order, artists(genre))')
         .gte('start_date', fromISO)
         // A listing folded into another (duplicate, multi-day) redirects there: not sitemap material.
         .is('merged_into', null)
@@ -295,7 +295,19 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const repeatSlugs = repeatPerformanceSlugs(eventRows)
   // lastModified = when what the page shows last changed (migration 107), not when a sync last touched the row.
   // Only event pages that add something over the seller's own page (pageValue.ts, 18 Dec 2026).
-  const eventPages: MetadataRoute.Sitemap = eventRows.filter(e => !repeatSlugs.has(e.slug) && !isLocalListing(e) && eventWorthIndexing(e)).map(e => ({
+  // Same inputs the event page uses for its robots tag: the headline act's other dates and the venue's facts.
+  const venueById = new Map(venueRows.map(v => [v.id, v]))
+  const otherDatesFor = (e: SlugUpdatedRow): number => {
+    const head = (e.event_artists ?? []).filter(a => a.is_headliner).sort((a, b) => (a.order ?? 0) - (b.order ?? 0))[0]
+    if (!head || !artistCounts) return 0
+    return Math.max(0, (artistCounts.get(head.artist_id) ?? 1) - 1)
+  }
+  const venueFactsFor = (e: SlugUpdatedRow): boolean => {
+    const v = e.venue_id ? venueById.get(e.venue_id) : undefined
+    return !!v?.postcode?.trim() && ((v?.capacity ?? 0) > 0 || !!v?.website?.trim())
+  }
+  const eventPages: MetadataRoute.Sitemap = eventRows.filter(e => !repeatSlugs.has(e.slug) && !isLocalListing(e)
+    && eventWorthIndexing({ ...e, otherDates: otherDatesFor(e), venueFacts: venueFactsFor(e) })).map(e => ({
     url:             `${BASE}/events/${e.slug}`,
     lastModified:    new Date(e.page_changed_at ?? e.created_at),
     changeFrequency: 'weekly' as const,

@@ -17,6 +17,12 @@ export interface EventValueInput {
   stubhub_from?: number | string | null
   doors_time?: string | null
   support?: string[] | null
+  /** An age limit stated by the seller (details.age). */
+  age?: string | null
+  /** How many other upcoming UK dates the headline act has (the page lists them under "More dates"). */
+  otherDates?: number
+  /** The venue block has real facts: postcode plus capacity or website. */
+  venueFacts?: boolean
 }
 
 /** How many ticket sellers the page compares. */
@@ -28,10 +34,12 @@ export function sellerCount(e: EventValueInput): number {
  * An event page is worth indexing when it gives something a single seller's page doesn't:
  *  • tickets from two or more sellers side by side (our comparison), or
  *  • the organiser's own listing (often the only page about the show), or
- *  • a price together with extra facts (doors time or support acts).
- *    Considered relaxing this to "one seller plus a price" (ChatGPT review, 21 Dec 2026) but that adds ~9,000 pages
- *    that are one seller's listing restated — the "republishing feeds" Google's scaled-content policy names — so it
- *    stays strict for events. Venues and news were relaxed instead.
+ *  • a price together with show facts (doors, support acts, age limit), or
+ *  • one seller plus at least three of four things the page really shows (Chris, 21 Dec 2026: raise pages to the bar
+ *    by what they give a visitor, never take events off): a price; show facts (doors, support acts, age limit); the
+ *    act's other UK dates (two or more, listed under "More dates"); and venue facts (postcode plus capacity or website).
+ *    "One seller plus a price" alone was rejected: one seller's listing restated is the feed-republishing Google's
+ *    scaled-content policy names. As pages gain facts (enrichment jobs), they cross the bar on their own.
  * Council / tourism listings and local category pages are never indexed (they were already out of the sitemap).
  */
 export function eventWorthIndexing(e: EventValueInput): boolean {
@@ -40,8 +48,16 @@ export function eventWorthIndexing(e: EventValueInput): boolean {
   if (sellerCount(e) >= 2) return true
   if (sellerCount(e) === 0) return false
   const priced = e.price_from != null || e.resale_from != null || e.stubhub_from != null
-  const extra = !!e.doors_time || !!e.support?.length
-  return priced && extra
+  const facts = !!e.doors_time || !!e.support?.length || !!e.age
+  return (priced && facts) || usefulnessScore(e) >= 3
+}
+
+/** 0-4: price, show facts, other tour dates, venue facts. */
+export function usefulnessScore(e: EventValueInput): number {
+  const priced = e.price_from != null || e.resale_from != null || e.stubhub_from != null
+  const facts = !!e.doors_time || !!e.support?.length || !!e.age
+  const tour = (e.otherDates ?? 0) >= 2
+  return Number(priced) + Number(facts) + Number(tour) + Number(!!e.venueFacts)
 }
 
 /** A venue with at least this many upcoming shows is always indexed. */

@@ -12,6 +12,12 @@ test('events: comparison, organiser listings, or price plus facts', () => {
   assert.equal(eventWorthIndexing({ source: 'organiser', category: 'local' }), true)
   assert.equal(eventWorthIndexing({ source: 'bristol_council', category: 'family', tickets_url: 'a', own_ticket_url: 'b' }), false)
   assert.equal(sellerCount({ source: null, category: null, tickets_url: 'a', gigsberg_affiliate_url: 'b', ttd_url: 'c' }), 3)
+  // Three of four: price, show facts, other tour dates, venue facts.
+  assert.equal(eventWorthIndexing({ ...tmOnly, price_from: 30, otherDates: 5, venueFacts: true }), true)
+  assert.equal(eventWorthIndexing({ ...tmOnly, otherDates: 5, venueFacts: true }), false)
+  assert.equal(eventWorthIndexing({ ...tmOnly, age: '14+', otherDates: 2, venueFacts: true }), true)
+  assert.equal(eventWorthIndexing({ ...tmOnly, price_from: 30, otherDates: 1, venueFacts: true }), false)
+  assert.equal(eventWorthIndexing({ source: null, category: 'concert', price_from: 30, otherDates: 5, venueFacts: true }), false)
 })
 
 test('news: recent headline stories only', () => {

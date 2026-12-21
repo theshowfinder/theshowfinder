@@ -131,7 +131,7 @@ interface EventDetail {
   status: EventStatus
   tags: string[] | null
   venue: {
-    id: string; name: string; slug: string | null; address: string; city: string; postcode: string; website: string | null
+    id: string; name: string; slug: string | null; address: string; city: string; postcode: string; website: string | null; capacity?: number | null
     lat?: number | null; lng?: number | null
     details: VenueDetails | null
   } | null
@@ -146,7 +146,7 @@ const eventSelect = (withDetails: boolean) => `
       image_url, price_from, price_to, currency, price_source, price_checked_at, resale_from, resale_source, ttd_url, ttd_price,
       tickets_url, own_ticket_url, source, viagogo_url, stubhub_url, gigsberg_url, gigsberg_affiliate_url, see_tickets_affiliate_url,
       gigsberg_highlighted, gigsberg_highlight_until, gigsberg_inventory_status, status, tags,
-      venue:venues(id, name, slug, address, city, postcode, website, lat, lng${withDetails ? ', details' : ''}),
+      venue:venues(id, name, slug, address, city, postcode, website, capacity, lat, lng${withDetails ? ', details' : ''}),
       artists:event_artists(
         is_headliner, order,
         artist:artists(id, name, slug, genre, image_url)
@@ -438,6 +438,9 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
 
   const venue     = event.venue
   const venueStr  = venue ? venueLabel(venue.name, venueTownFor(venue, event.source)) : null
+  // The act's other UK dates, as the page lists them under "More dates" (counts toward page value, pageValue.ts).
+  const metaHeadliner = event.artists.filter(a => a.is_headliner && a.artist).sort((a, b) => a.order - b.order)[0]?.artist ?? null
+  const metaRelated = await getRelatedEvents(event, metaHeadliner?.id ?? null)
   const dateStr   = new Date(event.start_date).toLocaleDateString('en-GB', { timeZone: 'Europe/London',
     weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
   })
@@ -493,7 +496,11 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
     description,
     alternates: { canonical },
     // Pages that add nothing over the seller's own page stay on the site but out of Google's index (pageValue.ts).
-    ...(repeat || isDuplicate || isEventPast(event.start_date) || event.status === 'cancelled' || !eventWorthIndexing({ ...event, support: event.details?.support ?? null }) ? { robots: { index: false, follow: true } } : {}),
+    ...(repeat || isDuplicate || isEventPast(event.start_date) || event.status === 'cancelled' || !eventWorthIndexing({
+      ...event, support: event.details?.support ?? null, age: event.details?.age ?? null,
+      otherDates: metaRelated.artistEvents.length,
+      venueFacts: !!venue?.postcode?.trim() && ((venue?.capacity ?? 0) > 0 || !!venue?.website?.trim()),
+    }) ? { robots: { index: false, follow: true } } : {}),
     openGraph: {
       title:       `${title} | TheShowFinder`,
       description,

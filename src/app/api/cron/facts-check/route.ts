@@ -6,8 +6,9 @@ import { pickKeeper, type DupRow } from '@/lib/factsCheck'
 import { sellerCount } from '@/lib/pageValue'
 import { cancelledByTitle, postponedByTitle } from '@/lib/ticketmasterStatus'
 import { groupMultiDay, pickDayKeeper, type DayRow } from '@/lib/multiDay'
+import { listingFacts } from '@/lib/listingFacts'
 
-export const maxDuration = 120
+export const maxDuration = 300
 export const dynamic = 'force-dynamic'
 
 // Nightly facts check (06:40 UTC, after the imports; Chris, 18 Dec 2026: "always factual ... always monitoring").
@@ -19,6 +20,9 @@ export const dynamic = 'force-dynamic'
 //  4. Multi-day events (Chris, 21 Dec 2026): the days and passes of one event at one venue are folded onto one page,
 //     the first day still to come (src/lib/multiDay.ts). Re-picked every night, so when day 1 is over day 2 takes over.
 //     Seller links are not carried over: each day keeps its own tickets, which the kept page lists.
+//  5. Facts from the seller's listing (Chris, 21 Dec 2026: raise pages to the bar with real facts): the See Tickets row
+//     matched to a show gives its support act, an age limit and a doors time the show did not have yet
+//     (src/lib/listingFacts.ts). Only fills gaps, never overwrites. Up to 800 shows a night until all are done.
 // ?dry=1 reports without changing anything.
 type Loose = any // eslint-disable-line @typescript-eslint/no-explicit-any
 const LINKS = ['tickets_url', 'see_tickets_affiliate_url', 'gigsberg_affiliate_url', 'stubhub_url', 'ttd_url', 'own_ticket_url'] as const
@@ -29,7 +33,7 @@ async function handleGet(request: Request) {
   const dry = new URL(request.url).searchParams.get('dry') === '1'
   const db = createAdminClient() as Loose
   const now = new Date().toISOString()
-  const out = { merged: 0, statusFixed: 0, headlinesDropped: 0, daysFolded: 0, samples: [] as string[] }
+  const out = { merged: 0, statusFixed: 0, headlinesDropped: 0, daysFolded: 0, factsAdded: 0, samples: [] as string[] }
 
   // 1. Duplicates.
   const { data: groups, error: gErr } = await db.rpc('facts_duplicate_groups')
@@ -101,7 +105,41 @@ async function handleGet(request: Request) {
     }
   }
 
-  if (!dry && (out.merged || out.statusFixed || out.headlinesDropped || out.daysFolded)) {
+  // 5. Facts from the See Tickets listing.
+  {
+    const today = now.slice(0, 10)
+    let budget = 800
+    for (let from = 0; from < 30000 && budget > 0; from += 1000) {
+      const { data: cat } = await db.from('see_tickets_catalogue_events')
+        .select('matched_event_id, primary_artist, second_artist, feed_description')
+        .not('matched_event_id', 'is', null).is('gone_at', null).gte('event_date', today)
+        .order('id').range(from, from + 999)
+      const rows = (cat ?? []) as Array<{ matched_event_id: string; primary_artist: string | null; second_artist: string | null; feed_description: string | null }>
+      if (!rows.length) break
+      const { data: evs } = await db.from('events').select('id, title, start_date, doors_time, details')
+        .in('id', [...new Set(rows.map(r => r.matched_event_id))]).is('merged_into', null)
+      const byId = new Map(((evs ?? []) as Loose[]).map(e => [e.id, e]))
+      for (const c of rows) {
+        const e = byId.get(c.matched_event_id)
+        if (!e || budget <= 0) continue
+        const f = listingFacts({ title: e.title, start_date: e.start_date, primary_artist: c.primary_artist, second_artist: c.second_artist, feed_description: c.feed_description })
+        const details = { ...(e.details ?? {}) }
+        const patch: Record<string, unknown> = {}
+        if (f.support && !(details.support?.length)) { details.support = [f.support]; patch.details = details }
+        if (f.age && !details.age) { details.age = f.age; patch.details = details }
+        if (f.doors_time && !e.doors_time) patch.doors_time = f.doors_time
+        if (!Object.keys(patch).length) continue
+        byId.delete(e.id)   // one update per show even if two catalogue rows point at it
+        budget--
+        out.factsAdded++
+        if (out.samples.length < 60) out.samples.push(`facts: ${e.title} +${Object.keys(f).filter(k => k === 'doors_time' ? patch.doors_time : (patch.details as Loose)?.[k]).join(',')}`)
+        if (!dry) await db.from('events').update({ ...patch, updated_at: now }).eq('id', e.id)
+      }
+      if (rows.length < 1000) break
+    }
+  }
+
+  if (!dry && (out.merged || out.statusFixed || out.headlinesDropped || out.daysFolded || out.factsAdded)) {
     revalidatePath('/events/[slug]', 'page')
     revalidatePath('/cities/[city]', 'page')
     revalidatePath('/')
