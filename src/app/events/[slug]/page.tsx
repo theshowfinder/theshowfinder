@@ -77,6 +77,7 @@ import { withDbRetry, throwIfDbFailure } from '@/lib/dbResult'
 import { multiDayStem, multiDayLabel, datesConfirmed, sortDayOptions, isPass } from '@/lib/multiDay'
 import { stationsNearVenue } from '@/lib/venueStations'
 import { stationLabel } from '@/lib/nearestStations'
+import { glanceFacts } from '@/lib/glanceFacts'
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -708,6 +709,13 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
   const directionsUrl = venue
     ? `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(`${venue.name}, ${venue.address}, ${venue.city} ${venue.postcode}`)}`
     : null
+  // At a glance (Chris, 21 Dec 2026: a clear fact box at the top of every show page). Only facts we hold.
+  const glance = isEventPast(event.start_date) || isCancelledOrPostponed ? [] : glanceFacts({
+    start: fmtTime(event.start_date), doors: doorsLabel, finish: event.finish_time ?? null,
+    support: event.details?.support, age: event.details?.age,
+    station: nearStations[0] ? stationLabel(nearStations[0]) : null,
+    sellers: sellerCount, soldOut: event.status === 'sold_out',
+  })
   const extraFacts = [
     event.details?.support?.length ? { label: 'Also on the bill', value: event.details.support.join(', ') } : null,
     event.details?.promoter ? { label: 'Promoter', value: event.details.promoter } : null,
@@ -810,6 +818,10 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
     validFrom:     saleDateUnreliable ? earliestOnSale(event.presale_start) : earliestOnSale(event.presale_start, event.public_onsale_start, event.onsale_date),
     performers:    headliners.map(h => h.artist?.name).filter((n): n is string => !!n),
     organizer:     promoter ? { name: promoter.name, url: promoter.website ?? `https://www.theshowfinder.com/promoters/${promoter.slug}` } : null,
+    category:      event.category,
+    doorTime:      event.doors_time,
+    supportActs:   event.details?.support ?? null,
+    geo:           venue ? { lat: venue.lat, lng: venue.lng } : null,
   })
   const breadcrumbSchema = buildBreadcrumbSchema([
     { name: 'Home',   url: 'https://www.theshowfinder.com' },
@@ -875,6 +887,17 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
             {event.venue && <span className="flex items-center gap-2">📍 <span>{venueLabel(event.venue.name, venueTownFor(event.venue, event.source))}</span></span>}
             {priceLabel && <span className="flex items-center gap-2">💷 <span className="font-bold text-white">{priceLabel}</span>{priceSourceLabel && <span className="text-white/60 text-xs">{priceSourceLabel} price{event.tickets_url && priceSourceLabel !== 'Ticketmaster' ? ' guide' : ''}</span>}</span>}
           </div>
+
+          {/* At a glance: times, support, age limit, nearest station, sellers compared (src/lib/glanceFacts.ts). */}
+          {glance.length > 0 && (
+            <ul aria-label="At a glance" className="-mt-4 mb-8 flex flex-wrap gap-2 text-xs sm:text-sm">
+              {glance.map(f => (
+                <li key={f.text} className="flex items-center gap-1.5 rounded-full bg-white/10 ring-1 ring-white/20 px-3 py-1.5 text-white/90">
+                  <span aria-hidden="true">{f.icon}</span><span>{f.text}</span>
+                </li>
+              ))}
+            </ul>
+          )}
 
           {/* An organiser's own poster, shown properly (Chris, 3 Dec 2026: Ulster Orchestra's artwork was invisible as the
               faint hero background). Their artwork carries the show's look and details, so it is worth the space. */}

@@ -26,6 +26,25 @@ interface EventSchemaInput {
   validFrom?: string | null
   /** Who put the event on, when we know it (events listed by their organiser). Otherwise the venue stands in. */
   organizer?: { name: string; url?: string | null } | null
+  /** Our category: picks the schema.org Event subtype (MusicEvent, ComedyEvent, TheaterEvent, SportsEvent...). */
+  category?: string | null
+  /** Doors time, ISO, only when the listing gives it. */
+  doorTime?: string | null
+  /** Support acts the listing names: added as performers after the headliners. */
+  supportActs?: string[] | null
+  /** The venue's position, when we hold it. */
+  geo?: { lat: number | null | undefined; lng: number | null | undefined } | null
+}
+
+/** schema.org Event subtype for our category (21 Dec 2026). Plain Event when nothing fits. */
+export function eventSchemaType(category: string | null | undefined): string {
+  switch (category) {
+    case 'concert': case 'festival': case 'club': case 'nightlife': return 'MusicEvent'
+    case 'comedy': return 'ComedyEvent'
+    case 'theatre': return 'TheaterEvent'
+    case 'sports': return 'SportsEvent'
+    default: return 'Event'
+  }
 }
 
 /** Site-wide share image, used only when an event has no picture of its own. */
@@ -92,8 +111,9 @@ export function schemaStartDate(iso: string): string {
 export function buildEventSchema(input: EventSchemaInput) {
   return {
     '@context':    'https://schema.org',
-    '@type':       'Event',
+    '@type':       eventSchemaType(input.category),
     name:          input.name,
+    ...(isoOrNull(input.doorTime) ? { doorTime: isoOrNull(input.doorTime) } : {}),
     url:           input.url,
     startDate:     schemaStartDate(input.startDate),
     ...(input.endDate ? { endDate: input.endDate } : {}),
@@ -114,6 +134,7 @@ export function buildEventSchema(input: EventSchemaInput) {
             postalCode:       input.venue.postcode,
             addressCountry:   'GB',
           },
+          ...(input.geo?.lat != null && input.geo?.lng != null ? { geo: { '@type': 'GeoCoordinates', latitude: input.geo.lat, longitude: input.geo.lng } } : {}),
         }
       : {
           '@type': 'Place',
@@ -136,8 +157,8 @@ export function buildEventSchema(input: EventSchemaInput) {
           ...(input.venue.website ? { url: input.venue.website } : {}),
         }
       : { '@type': 'Organization', name: 'TheShowFinder', url: BASE_URL },
-    ...(input.performers && input.performers.length
-      ? { performer: input.performers.map(name => ({ '@type': 'PerformingGroup', name })) }
+    ...((input.performers?.length || input.supportActs?.length)
+      ? { performer: [...new Set([...(input.performers ?? []), ...(input.supportActs ?? [])])].map(name => ({ '@type': 'PerformingGroup', name })) }
       : {}),
     // offers is always present — every event page has a ticket URL to point
     // to (the real tickets_url, or the event page itself as a fallback) and

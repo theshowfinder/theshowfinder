@@ -37,6 +37,17 @@ describe('buildEventSchema', () => {
     assert.equal(schema.startDate, base.startDate)
   })
 
+  test('event subtype, doors time, support acts and position (21 Dec 2026)', () => {
+    const schema = buildEventSchema({ ...base, category: 'concert', doorTime: '2026-06-01T18:00:00.000Z', performers: ['Oasis'], supportActs: ['Cast'],
+      venue: { name: 'Heaton Park', address: 'Middleton Rd', city: 'Manchester', postcode: 'M25 2SW' }, geo: { lat: 53.53, lng: -2.25 } }) as Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
+    assert.equal(schema['@type'], 'MusicEvent')
+    assert.equal(schema.doorTime, '2026-06-01T18:00:00.000Z')
+    assert.deepEqual(schema.performer.map((p: { name: string }) => p.name), ['Oasis', 'Cast'])
+    assert.equal(schema.location.geo.latitude, 53.53)
+    assert.equal(buildEventSchema({ ...base, category: 'comedy' })['@type'], 'ComedyEvent')
+    assert.equal(buildEventSchema({ ...base, category: 'family' })['@type'], 'Event')
+  })
+
   test('omits endDate when not provided', () => {
     assert.equal('endDate' in buildEventSchema(base), false)
   })
