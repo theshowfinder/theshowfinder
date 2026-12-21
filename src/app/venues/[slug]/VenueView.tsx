@@ -1,4 +1,6 @@
 import { notFound, permanentRedirect } from 'next/navigation'
+import { withDbRetry } from '@/lib/dbResult'
+import { findVenueBySlugStem } from '@/lib/venueSlugFix'
 import VenueViewBeacon from '@/components/VenueViewBeacon'
 import SetBrowseCity from '@/components/browse/SetBrowseCity'
 import Link from 'next/link'
@@ -41,13 +43,20 @@ export default async function VenueView({ slug, page }: { slug: string; page: nu
   const to        = from + PAGE_SIZE - 1
 
   // Fetch venue — first query so we have the ID for the events query
-  const { data: venue } = await supabase
+  // Retried; a database failure throws instead of a 404 (src/lib/dbResult.ts, 21 Dec 2026).
+  const { data: venue } = await withDbRetry(() => supabase
     .from('venues')
     .select('id, name, slug, address, city, postcode, capacity, website, lat, lng, details')
     .eq('slug', slug)
-    .single() as unknown as { data: (VenueRow & { details?: Record<string, unknown> | null }) | null }
+    .single(), `venue ${slug}`) as unknown as { data: (VenueRow & { details?: Record<string, unknown> | null }) | null }
 
-  if (!venue) notFound()
+  if (!venue) {
+    // An old link with the wrong town on the end (Search Console, Dec 2026: barrowland-ballroom-bath,
+    // hampden-park-edinburgh): the same venue under its real town is an exact replacement, so redirect there.
+    const fixed = await findVenueBySlugStem(supabase, slug)
+    if (fixed) permanentRedirect(`/venues/${fixed}`)
+    notFound()
+  }
   // A merged duplicate record (src/lib/venueMerge.ts): its page moves to the venue that was kept.
   const keptId = venue.details?.duplicate_of
   if (typeof keptId === 'string') {

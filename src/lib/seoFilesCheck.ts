@@ -21,6 +21,9 @@ export function robotsProblem(r: FetchResult): string | null {
 }
 
 /** What is wrong with this sitemap.xml response, or null when it is fine. */
+/** Alert below this many sitemap URLs. */
+export const SITEMAP_MIN_URLS = 5000
+
 export function sitemapProblem(r: FetchResult): string | null {
   if (r.error) return `fetch failed (${r.error})`
   if (r.challenged) return `security challenge (HTTP ${r.status})`
@@ -28,6 +31,7 @@ export function sitemapProblem(r: FetchResult): string | null {
   if (r.status !== 200) return `HTTP ${r.status}`
   if (!/xml/i.test(r.contentType)) return `content type ${r.contentType || 'missing'}`
   const urls = (r.body.match(/<loc>/g) ?? []).length
-  if (urls < 500) return `only ${urls} URLs listed`
+  // About 8,900 URLs on 21 Dec 2026. Far fewer means pages were dropped (a failed query, a broken filter).
+  if (urls < SITEMAP_MIN_URLS) return `only ${urls} URLs listed`
   return null
 }

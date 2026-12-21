@@ -38,12 +38,19 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { slug } = await params
   const story = await fetchStory(createPublicClient(), slug)
   if (!story) return { title: 'News story not found', robots: { index: false } }
+  // Past 90 days, a headline story stays indexed while any show it covers is still to come (pageValue.ts).
+  let hasUpcomingShow = false
+  if (story.is_headline && story.event_ids?.length) {
+    const { count } = await createPublicClient().from('events').select('id', { count: 'exact', head: true })
+      .in('id', story.event_ids.slice(0, 200)).gte('start_date', new Date().toISOString()).in('status', LIVE_EVENT_STATUSES)
+    hasUpcomingShow = (count ?? 0) > 0
+  }
   const url = storyUrl(story.slug)
   const image = storyImage(story, true)
   const standfirst = storyEditorial(story.slug)?.standfirst ?? story.standfirst
   return {
-    // Only headline stories (bigger tours, last 90 days) are indexed; the rest repeat the artist page (pageValue.ts).
-    ...(storyWorthIndexing(story) ? {} : { robots: { index: false, follow: true } }),
+    // Only headline stories are indexed (last 90 days, or while their shows are still to come); the rest repeat the artist page.
+    ...(storyWorthIndexing(story, Date.now(), hasUpcomingShow) ? {} : { robots: { index: false, follow: true } }),
     title: story.template_headline,
     description: standfirst.slice(0, 160),
     alternates: { canonical: url },

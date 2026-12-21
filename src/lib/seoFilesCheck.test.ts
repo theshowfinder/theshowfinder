@@ -17,7 +17,7 @@ test('robots.txt: the real file passes; failures are named', () => {
 })
 
 test('sitemap: XML with plenty of URLs', () => {
-  const xml = `<?xml version="1.0"?><urlset>${'<url><loc>x</loc></url>'.repeat(600)}</urlset>`
+  const xml = `<?xml version="1.0"?><urlset>${'<url><loc>x</loc></url>'.repeat(6000)}</urlset>`
   assert.equal(sitemapProblem(ok(xml, { contentType: 'application/xml' })), null)
   assert.equal(sitemapProblem(ok('<urlset></urlset>', { contentType: 'application/xml' })), 'only 0 URLs listed')
   assert.equal(sitemapProblem(ok('', { status: 500, contentType: 'text/html' })), 'HTTP 500')

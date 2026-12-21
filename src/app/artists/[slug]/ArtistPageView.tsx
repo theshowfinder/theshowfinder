@@ -27,6 +27,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { enrichArtist } from '@/lib/artistEnrichRun'
 import { LIVE_EVENT_STATUSES } from '@/lib/eventPools'
 import { fallbackEventImage, artistPhotoUrl, teamImageFor } from '@/lib/eventImages'
+import { withDbRetry } from '@/lib/dbResult'
 import {
   toArtistEventRows, shouldIndexArtistPage, artistMetaDescription, buildArtistSummary, fallbackGenreLabel, dominantArtistCategory,
   type ArtistEventLink, type ArtistEventRow, artistTourSummary,
@@ -118,11 +119,12 @@ export async function ArtistPageView({ slug, city }: { slug: string; city?: stri
 
   const supabase = createPublicClient()
 
-  const { data: artist } = await supabase
+  // Retried; a database failure throws instead of a 404 (src/lib/dbResult.ts, 21 Dec 2026).
+  const { data: artist } = await withDbRetry(() => supabase
     .from('artists')
     .select('*')
     .eq('slug', slug)
-    .single() as unknown as { data: Artist | null }
+    .single(), `artist ${slug}`) as unknown as { data: Artist | null }
 
   if (!artist) notFound()
   // A duplicate record merged into another (src/lib/artistMerge.ts): its page moves there for good.

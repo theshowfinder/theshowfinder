@@ -13,7 +13,7 @@ export const maxDuration = 60
 import { listedEventsCount } from '@/lib/listedEvents'
 import SetBrowseCity from '@/components/browse/SetBrowseCity'
 import { fetchAllArtists } from '@/lib/allArtists'
-import { notFound, redirect } from 'next/navigation'
+import { notFound, permanentRedirect, redirect } from 'next/navigation'
 import Link from 'next/link'
 import type { Metadata } from 'next'
 import { createPublicClient } from '@/lib/supabase/public'
@@ -127,6 +127,10 @@ export default async function CityPage({
   const { city } = await params
   const requestedCityName = decodeURIComponent(city)
 
+  // Other names for one of our cities (old links in Search Console, Dec 2026). Towns with no city page stay a 404.
+  const CITY_ALIASES: Record<string, string> = { 'newcastle upon tyne': 'Newcastle', 'newcastle-upon-tyne': 'Newcastle' }
+  const aliased = CITY_ALIASES[requestedCityName.toLowerCase()]
+  if (aliased) permanentRedirect(cityCanonicalUrl(aliased))
   const cityConfig = CITIES.find(c => c.name.toLowerCase() === requestedCityName.toLowerCase())
   if (!cityConfig) notFound()
   const cityName = cityConfig.name

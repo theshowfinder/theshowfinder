@@ -1,5 +1,5 @@
 import { fetchAllArtists } from '@/lib/allArtists'
-import { notFound } from 'next/navigation'
+import { notFound, permanentRedirect } from 'next/navigation'
 import Link from 'next/link'
 import type { Metadata } from 'next'
 import { createPublicClient } from '@/lib/supabase/public'
@@ -86,7 +86,13 @@ export async function OnSaleArtistView({ slug, city = null }: { slug: string; ci
 
   const groups = groupEventsByArtist(mergeEventsById(onSaleEvents, presaleEvents), arResult.data ?? [])
   const group  = groups.find(g => g.slug === slug)
-  if (!group) notFound()
+  if (!group) {
+    // The sale week is over. The artist's own page carries the same tour dates and tickets, so it is the exact
+    // replacement (Search Console "Not found", Dec 2026); anything else (a one-off event name) stays a 404.
+    const { data: artistRow } = await supabase.from('artists').select('slug').eq('slug', slug).maybeSingle() as unknown as { data: { slug: string } | null }
+    if (artistRow) permanentRedirect(`/artists/${artistRow.slug}`)
+    notFound()
+  }
 
   const { artistName, image_url, onsale_date, saleType, dbArtist } = group
 

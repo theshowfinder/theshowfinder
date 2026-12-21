@@ -1,5 +1,6 @@
 import { GUIDES } from '@/lib/guides'
-import { eventWorthIndexing, storyWorthIndexing, VENUE_MIN_UPCOMING, type EventValueInput } from '@/lib/pageValue'
+import { eventWorthIndexing, storyWorthIndexing, venueWorthIndexing, type EventValueInput } from '@/lib/pageValue'
+import { withDbRetry } from '@/lib/dbResult'
 import { organiserSlugsWithEvents } from '@/lib/organiserGroup'
 import { CITY_TYPES, MIN_INDEXABLE, cityTypeUrl } from '@/lib/cityTypeSeo'
 import { SEASONS, seasonWindow, matchesSeason } from '@/lib/citySeasonSeo'
@@ -34,39 +35,50 @@ const BASE = 'https://www.theshowfinder.com'
 // setting to fix, it's all done from the query side.
 const PAGE_SIZE = 1000
 
-type VenueRow       = { id: string; slug: string; city: string | null }
+type VenueRow       = { id: string; slug: string; city: string | null; address: string | null; postcode: string | null; website: string | null; capacity: number | null }
 type ArtistRow      = { id: string; slug: string; name: string | null; is_featured: boolean | null }
 type SlugUpdatedRow = { id: string; slug: string; title: string; created_at: string; page_changed_at: string | null; venue_id: string | null; start_date: string; category: string; source: string | null; event_artists?: Array<{ artists: { genre: string | null } | null }> | null } & EventValueInput
 type DbClient       = ReturnType<typeof createPublicClient>
 
+// Reliability (ChatGPT code review, 21 Dec 2026): every query below is retried and THROWS if the database still
+// fails (src/lib/dbResult.ts). It used to swallow errors, so one failed page of 1,000 events quietly vanished from the
+// sitemap. Throwing during the daily regeneration keeps the last good sitemap served; at build time it fails the
+// deploy, which leaves the previous deployment live.
+
+type NewsRow = { slug: string; published_at: string | null; is_headline: boolean | null; event_ids: string[] | null }
+
 // Published news stories from the last year (tour announcements): Bing flagged them as missing (Nov 2026).
-async function fetchNewsStories(supabase: DbClient): Promise<{ slug: string; published_at: string | null; is_headline: boolean | null }[]> {
+async function fetchNewsStories(supabase: DbClient): Promise<NewsRow[]> {
   const since = new Date(Date.now() - 365 * 86_400_000).toISOString()
-  const { data, error } = await (supabase.from('news_stories').select('slug, published_at, is_headline').eq('status', 'published')
-    .gte('published_at', since).order('published_at', { ascending: false }).limit(3000) as unknown as Promise<{ data: { slug: string; published_at: string | null; is_headline: boolean | null }[] | null; error: unknown }>)
-  return error ? [] : (data ?? []).filter(n => storyWorthIndexing(n))
+  const { data } = await withDbRetry(() => supabase.from('news_stories').select('slug, published_at, is_headline, event_ids').eq('status', 'published')
+    .gte('published_at', since).order('published_at', { ascending: false }).limit(3000), 'sitemap news') as unknown as { data: NewsRow[] | null }
+  return data ?? []
+}
+
+async function countRows(run: () => PromiseLike<{ count: number | null; error: { code?: string; message?: string } | null }>, label: string): Promise<number> {
+  const { count } = await withDbRetry(run, label)
+  return count ?? 0
 }
 
 async function fetchAllEvents(supabase: DbClient, nowISO: string): Promise<SlugUpdatedRow[]> {
-  const { count } = await supabase
+  const total = await countRows(() => supabase
     .from('events')
     .select('*', { count: 'exact', head: true })
-    .gte('start_date', nowISO)
-  const total = count ?? 0
+    .gte('start_date', nowISO), 'sitemap event count')
   if (total === 0) return []
 
   const pageCount = Math.ceil(total / PAGE_SIZE)
   const pages = await Promise.all(
     Array.from({ length: pageCount }, (_, i) => {
       const from = i * PAGE_SIZE
-      return supabase
+      return withDbRetry(() => supabase
         .from('events')
         .select('id, slug, title, created_at, page_changed_at, venue_id, start_date, category, source, tickets_url, see_tickets_affiliate_url, gigsberg_affiliate_url, stubhub_url, ttd_url, own_ticket_url, price_from, resale_from, stubhub_from, doors_time, support:details->support, event_artists(artists(genre))')
         .gte('start_date', nowISO)
         // Cancelled / postponed shows are not sitemap material.
         .in('status', LIVE_EVENT_STATUSES)
         .order('start_date').order('id')
-        .range(from, from + PAGE_SIZE - 1) as unknown as Promise<{ data: SlugUpdatedRow[] | null }>
+        .range(from, from + PAGE_SIZE - 1), `sitemap events page ${i + 1}`) as unknown as Promise<{ data: SlugUpdatedRow[] | null }>
     }),
   )
   return pages.flatMap(p => p.data ?? [])
@@ -99,41 +111,40 @@ async function fetchDuplicateEventIds(supabase: DbClient): Promise<Set<string> |
 }
 
 async function fetchAllVenues(supabase: DbClient): Promise<VenueRow[]> {
-  const { count } = await supabase
+  const total = await countRows(() => supabase
     .from('venues')
     .select('*', { count: 'exact', head: true })
-    .not('slug', 'is', null)
-  const total = count ?? 0
+    .not('slug', 'is', null), 'sitemap venue count')
   if (total === 0) return []
 
   const pageCount = Math.ceil(total / PAGE_SIZE)
   const pages = await Promise.all(
     Array.from({ length: pageCount }, (_, i) => {
       const from = i * PAGE_SIZE
-      return supabase
+      return withDbRetry(() => supabase
         .from('venues')
-        .select('id, slug, city')
+        .select('id, slug, city, address, postcode, website, capacity')
         .not('slug', 'is', null)
-        .range(from, from + PAGE_SIZE - 1) as unknown as Promise<{ data: VenueRow[] | null }>
+        .order('id')
+        .range(from, from + PAGE_SIZE - 1), `sitemap venues page ${i + 1}`) as unknown as Promise<{ data: VenueRow[] | null }>
     }),
   )
   return pages.flatMap(p => p.data ?? [])
 }
 
 async function fetchAllArtists(supabase: DbClient): Promise<ArtistRow[]> {
-  const { count } = await supabase.from('artists').select('*', { count: 'exact', head: true })
-  const total = count ?? 0
+  const total = await countRows(() => supabase.from('artists').select('*', { count: 'exact', head: true }), 'sitemap artist count')
   if (total === 0) return []
 
   const pageCount = Math.ceil(total / PAGE_SIZE)
   const pages = await Promise.all(
     Array.from({ length: pageCount }, (_, i) => {
       const from = i * PAGE_SIZE
-      return supabase
+      return withDbRetry(() => supabase
         .from('artists')
         .select('id, slug, name, is_featured')
         .order('id')
-        .range(from, from + PAGE_SIZE - 1) as unknown as Promise<{ data: ArtistRow[] | null }>
+        .range(from, from + PAGE_SIZE - 1), `sitemap artists page ${i + 1}`) as unknown as Promise<{ data: ArtistRow[] | null }>
     }),
   )
   return pages.flatMap(p => p.data ?? [])
@@ -288,7 +299,8 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   // (and is served noindex), so it should not spend crawl budget.
   const venueShowCounts = new Map<string, number>()
   for (const e of eventRows) if (e.venue_id) venueShowCounts.set(e.venue_id, (venueShowCounts.get(e.venue_id) ?? 0) + 1)
-  const venuePages: MetadataRoute.Sitemap = venueRows.filter(v => (venueShowCounts.get(v.id) ?? 0) >= VENUE_MIN_UPCOMING).map(v => ({
+  // Three or more shows, or something on plus real facts about the place (pageValue.ts, relaxed 21 Dec 2026).
+  const venuePages: MetadataRoute.Sitemap = venueRows.filter(v => venueWorthIndexing({ upcoming: venueShowCounts.get(v.id) ?? 0, address: v.address, postcode: v.postcode, website: v.website, capacity: v.capacity })).map(v => ({
     url:             `${BASE}/venues/${v.slug}`,
     changeFrequency: 'weekly' as const,
     priority:        0.7,
@@ -370,7 +382,9 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     .filter(g => (genreShows.get(`${city.name.toLowerCase()}|${g.slug}`)?.size ?? 0) >= MIN_INDEXABLE)
     .map(g => ({ url: `${BASE}/cities/${encodeURIComponent(city.name)}/${g.slug}`, changeFrequency: 'daily' as const, priority: 0.7 })))
 
-  const newsPages: MetadataRoute.Sitemap = newsRows.map(n => ({
+  // A headline story older than 90 days stays while any show it covers is still to come (pageValue.ts).
+  const upcomingEventIds = new Set(allEventRows.map(e => e.id))
+  const newsPages: MetadataRoute.Sitemap = newsRows.filter(n => storyWorthIndexing(n, Date.now(), (n.event_ids ?? []).some(id => upcomingEventIds.has(id)))).map(n => ({
     url: `${BASE}/news/${n.slug}`,
     ...(n.published_at ? { lastModified: new Date(n.published_at) } : {}),
     changeFrequency: 'weekly' as const,

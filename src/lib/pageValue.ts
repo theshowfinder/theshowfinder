@@ -28,23 +28,50 @@ export function sellerCount(e: EventValueInput): number {
  * An event page is worth indexing when it gives something a single seller's page doesn't:
  *  • tickets from two or more sellers side by side (our comparison), or
  *  • the organiser's own listing (often the only page about the show), or
- *  • a price together with extra facts (doors time or support acts).
+ *  • one seller plus at least one fact beyond the bare listing (a price, doors time or support acts).
+ *    Relaxed 21 Dec 2026 (ChatGPT review: judge usefulness, not quantity — a small venue's show with one seller and
+ *    a price is still useful); it used to need a price AND doors/support.
  * Council / tourism listings and local category pages are never indexed (they were already out of the sitemap).
  */
 export function eventWorthIndexing(e: EventValueInput): boolean {
   if (e.source === 'organiser') return true
   if (e.category === 'local' || /_council$/.test(e.source ?? '')) return false
   if (sellerCount(e) >= 2) return true
+  if (sellerCount(e) === 0) return false
   const priced = e.price_from != null || e.resale_from != null || e.stubhub_from != null
   const extra = !!e.doors_time || !!e.support?.length
-  return priced && extra
+  return priced || extra
 }
 
-/** A venue page with fewer upcoming shows than this is thin: kept for visitors, out of the index. */
+/** A venue with at least this many upcoming shows is always indexed. */
 export const VENUE_MIN_UPCOMING = 3
 
-/** News stories: only the headline stories (bigger tours) are indexed; the rest repeat the artist page. */
-export function storyWorthIndexing(s: { is_headline: boolean | null; published_at: string | null }, now = Date.now()): boolean {
-  if (!s.is_headline) return false
-  return !!s.published_at && now - Date.parse(s.published_at) <= 90 * 86_400_000
+export interface VenueValueInput {
+  upcoming: number
+  address?: string | null
+  postcode?: string | null
+  website?: string | null
+  capacity?: number | null
+}
+
+/**
+ * A venue page is worth indexing when it has three or more shows on, or when it has something on and real facts
+ * about the place (address with postcode, plus its website or capacity): a small independent theatre with two shows
+ * is still a useful page (ChatGPT review, 21 Dec 2026). A venue with nothing on is never indexed.
+ */
+export function venueWorthIndexing(v: VenueValueInput): boolean {
+  if (v.upcoming >= VENUE_MIN_UPCOMING) return true
+  if (v.upcoming < 1) return false
+  const located = !!v.address?.trim() && !!v.postcode?.trim()
+  return located && (!!v.website?.trim() || (v.capacity ?? 0) > 0)
+}
+
+/**
+ * News stories: only the headline stories (bigger tours) are indexed; the rest repeat the artist page. A headline
+ * story stays indexed for 90 days, and after that for as long as any show it covers is still to come (ChatGPT review,
+ * 21 Dec 2026: a tour announced in September is still the useful page in January).
+ */
+export function storyWorthIndexing(s: { is_headline: boolean | null; published_at: string | null }, now = Date.now(), hasUpcomingShow = false): boolean {
+  if (!s.is_headline || !s.published_at) return false
+  return now - Date.parse(s.published_at) <= 90 * 86_400_000 || hasUpcomingShow
 }

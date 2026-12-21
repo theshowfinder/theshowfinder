@@ -73,6 +73,7 @@ import OrganiserEventStats from '@/components/OrganiserEventStats'
 import VenueViewBeacon from '@/components/VenueViewBeacon'
 import { loadOrganiserGroup, loadOrganiserEvents } from '@/lib/organiserGroup'
 import { buildSiblingOffers, type SiblingEvent, type SiblingOffer } from '@/lib/eventOffers'
+import { withDbRetry, throwIfDbFailure } from '@/lib/dbResult'
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -153,15 +154,11 @@ const eventSelect = (withDetails: boolean) => `
 
 const getEvent = cache(async (slug: string): Promise<EventDetail | null> => {
   const supabase = createPublicClient()
-  let { data, error } = await supabase.from('events').select(eventSelect(true)).eq('slug', slug).single()
-  // "details" columns come from migration 049. If that has not been applied
-  // yet the query errors; fall back to the original columns so event pages
-  // keep working (PGRST116 just means "no such event").
-  if (error && error.code !== 'PGRST116') {
-    ;({ data, error } = await supabase.from('events').select(eventSelect(false)).eq('slug', slug).single())
-  }
-
-  if (error || !data) return null
+  // Retried, and a database failure throws rather than returning "no such event": a Supabase blip must not turn a
+  // real show into a 404 (src/lib/dbResult.ts, 21 Dec 2026). Only "no rows" (PGRST116) means the event is gone.
+  const { data, error } = await withDbRetry(() => supabase.from('events').select(eventSelect(true)).eq('slug', slug).single(), `event ${slug}`)
+  throwIfDbFailure(error, `event ${slug}`)
+  if (!data) return null
   const event = data as unknown as EventDetail
   event.details = event.details ?? null
   if (event.venue) event.venue.details = event.venue.details ?? null
@@ -1374,7 +1371,9 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
                 {primary.length === 0 && (
                   // Say so plainly instead of an empty box (Chris, 18 Dec 2026: factual, no dead ends).
                   <p className="text-sm text-slate-600 leading-relaxed">
-                    None of the ticket sellers we check is selling tickets for this show right now. It may have sold out{moreOptions.length > 0 ? ': resale options are below' : ''}. Check the venue&apos;s own website for returns.
+                    None of the ticket sellers we check is selling tickets for this show right now. It may have sold out{moreOptions.length > 0 ? ': resale options are below' : ''}. {event.venue?.website ? (
+                      <>Check <a href={event.venue.website} target="_blank" rel="noopener nofollow" className="font-semibold text-indigo-600 underline">{event.venue.name}&apos;s own website</a> for returns or door sales.</>
+                    ) : <>Check the venue&apos;s own website for returns or door sales.</>}
                   </p>
                 )}
                 <div className="flex flex-col gap-3">

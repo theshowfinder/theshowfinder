@@ -1,5 +1,6 @@
 import type { Metadata } from 'next'
-import { VENUE_MIN_UPCOMING } from '@/lib/pageValue'
+import { venueWorthIndexing } from '@/lib/pageValue'
+import { withDbRetry } from '@/lib/dbResult'
 import { createPublicClient } from '@/lib/supabase/public'
 import { LIVE_EVENT_STATUSES } from '@/lib/eventPools'
 import { venueSeoTitle, venueSeoDescription } from '@/lib/venueSeo'
@@ -17,11 +18,11 @@ interface VenueRow {
 
 export async function buildVenueMetadata(slug: string): Promise<Metadata> {
   const supabase  = createPublicClient()
-  const { data: venue } = await supabase
+  const { data: venue } = await withDbRetry(() => supabase
     .from('venues')
-    .select('id, name, city, capacity')
+    .select('id, name, city, capacity, address, postcode, website')
     .eq('slug', slug)
-    .single() as unknown as { data: Pick<VenueRow, 'id' | 'name' | 'city' | 'capacity'> | null }
+    .single(), `venue meta ${slug}`) as unknown as { data: Pick<VenueRow, 'id' | 'name' | 'city' | 'capacity' | 'address' | 'postcode' | 'website'> | null }
 
   if (!venue) return { title: 'Venue Not Found' }
 
@@ -52,9 +53,9 @@ export async function buildVenueMetadata(slug: string): Promise<Metadata> {
     title,
     description,
     alternates:  { canonical },
-    // A venue with nothing on is a thin page: keep it out of the index (links still followed).
-    // A venue with only one or two shows on is a thin page: kept for visitors, out of the index (pageValue.ts).
-    ...(upcomingCount < VENUE_MIN_UPCOMING ? { robots: { index: false, follow: true } } : {}),
+    // Indexed with three or more shows on, or with something on plus real facts about the place (address, postcode,
+    // website or capacity): pageValue.ts, relaxed 21 Dec 2026. Otherwise kept for visitors, out of the index.
+    ...(!venueWorthIndexing({ upcoming: upcomingCount, address: venue.address, postcode: venue.postcode, website: venue.website, capacity: venue.capacity }) ? { robots: { index: false, follow: true } } : {}),
     openGraph: {
       title,
       description: ogDescription,
