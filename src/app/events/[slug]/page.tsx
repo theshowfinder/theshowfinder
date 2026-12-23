@@ -695,6 +695,8 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
   // A merged council / tourism copy's page is kept in info_links: offered only when no seller sells this show.
   const infoLink = !primary.length && !sellerResale.length && !ownTicketUrl ? (event.info_links ?? []).find(l => /^https?:\/\//.test(l.url))?.url ?? null : null
   const localListingUrl = isLocalListing ? ownLink ?? infoLink : infoLink
+  // An organiser listing at no charge with nothing to book: free entry, just turn up.
+  const freeEntry = isOrganiserListing && event.price_from != null && Number(event.price_from) === 0 && !hasOurTickets && !localListingUrl && primary.length === 0
   const localListingHost = localListingUrl ? (() => { try { return new URL(localListingUrl).hostname.replace(/^www\./, '') } catch { return 'the organiser' } })() : null
   // Our tickets exist but none are on sale yet (e.g. the organiser hasn't finished payouts) while the show has its own
   // official booking page: send buyers there now, and keep our tickets on the page for when they go on sale.
@@ -1442,7 +1444,11 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
             ) : primary.length === 0 && (localListingUrl || hasOurTickets) ? null : (
               <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
                 <h3 className="text-xs font-extrabold uppercase tracking-widest text-slate-400 mb-4">{primary.length === 0 ? 'Tickets' : event.tickets_url ? 'Official Tickets' : 'Ticket Marketplace'}</h3>
-                {primary.length === 0 && (
+                {primary.length === 0 && freeEntry && (
+                  // Listed by its organiser as free entry, no ticket needed (23 Dec 2026).
+                  <p className="text-sm text-slate-700 leading-relaxed"><span className="font-extrabold text-emerald-700">Free entry, no ticket needed.</span> Just turn up{venue?.name ? ` at ${venue.name}` : ''}.</p>
+                )}
+                {primary.length === 0 && !freeEntry && (
                   // Say so plainly instead of an empty box (Chris, 18 Dec 2026: factual, no dead ends).
                   <p className="text-sm text-slate-600 leading-relaxed">
                     None of the ticket sellers we check is selling tickets for this show right now. It may have sold out{moreOptions.length > 0 ? ': resale options are below' : ''}. {event.venue?.website ? (

@@ -13,7 +13,7 @@ export default function ListEventForm({ cities, initialCity, initialTicketing, i
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [boost, setBoost] = useState<'none' | 'boost' | 'promoter'>('boost')
-  const [ticketing, setTicketing] = useState<'link' | 'paid' | 'free'>(initialTicketing ?? 'link')
+  const [ticketing, setTicketing] = useState<'link' | 'paid' | 'free' | 'none'>(initialTicketing ?? 'link')
   const [startedAt] = useState(() => String(Date.now()))
   const [date, setDate] = useState('')
   const [time, setTime] = useState('19:30')
@@ -105,8 +105,8 @@ export default function ListEventForm({ cities, initialCity, initialTicketing, i
         <div>
           <p className={label}>How do people get tickets?</p>
           <input type="hidden" name="ticketing" value={ticketing} />
-          <div className="grid sm:grid-cols-3 gap-2">
-            {([['link', 'On my own ticket site', 'Link to wherever you already sell'], ['paid', 'Sell tickets with TheShowFinder', 'You keep 100% of your ticket price, paid as you sell.'], ['free', 'Free tickets through TheShowFinder', 'QR tickets by email, scan them at the door. Free.']] as const).map(([v, t, b]) => (
+          <div className="grid sm:grid-cols-2 gap-2">
+            {([['link', 'On my own ticket site', 'Link to wherever you already sell'], ['paid', 'Sell tickets with TheShowFinder', 'You keep 100% of your ticket price, paid as you sell.'], ['free', 'Free tickets through TheShowFinder', 'For free events with limited space: QR tickets by email, scanned at the door.'], ['none', 'Free entry, no ticket needed', 'People just turn up. We show it as free entry.']] as const).map(([v, t, b]) => (
               <button key={v} type="button" onClick={() => setTicketing(v)} aria-pressed={ticketing === v}
                 className={`text-left rounded-2xl border-2 p-3 ${ticketing === v ? 'border-[#E8003D] bg-red-50/40' : 'border-slate-200 bg-white'}`}>
                 <span className="block font-extrabold text-slate-900 text-sm">{t}</span>
@@ -121,9 +121,11 @@ export default function ListEventForm({ cities, initialCity, initialTicketing, i
             <div><label className={label} htmlFor="ticket_url">Event web page <span className="font-normal text-slate-500">(optional)</span></label><input id="ticket_url" name="ticket_url" className={input} placeholder="Facebook event or website" /></div>
           </div>
         )}
-        {ticketing === 'paid' ? null : ticketing === 'free' ? (
+        {ticketing === 'paid' ? null : ticketing === 'none' ? (
+          <div><label className={label} htmlFor="ticket_url">Event web page <span className="font-normal text-slate-500">(optional)</span></label><input id="ticket_url" name="ticket_url" className={input} placeholder="Facebook event or website" /></div>
+        ) : ticketing === 'free' ? (
           <div className="grid grid-cols-2 gap-3">
-            <div><label className={label} htmlFor="free_capacity">How many tickets?</label><input id="free_capacity" name="free_capacity" type="number" min={1} max={5000} required inputMode="numeric" className={input} placeholder="e.g. 150" /></div>
+            <div><label className={label} htmlFor="free_capacity">How many tickets for each date?</label><input id="free_capacity" name="free_capacity" type="number" min={1} max={5000} required inputMode="numeric" className={input} placeholder="e.g. 150" /><p className="text-xs text-slate-500 mt-1">How many people the venue can take. When they’re all claimed, the event shows as full.</p></div>
             <div><label className={label} htmlFor="ticket_url">Event web page <span className="font-normal text-slate-500">(optional)</span></label><input id="ticket_url" name="ticket_url" className={input} placeholder="Facebook event or website" /></div>
           </div>
         ) : (

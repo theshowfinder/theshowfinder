@@ -136,6 +136,9 @@ export function validateSubmission(input: SubmissionInput, cities: string[], now
   if (!UK_POSTCODE.test(postcode)) return { ok: false, error: 'Please add the venue’s postcode, so people can find it (for example DE7 5RP).' }
   const free = input.ticketing === 'free'
   const paid = input.ticketing === 'paid'
+  // Free entry, no ticket needed (23 Dec 2026: a pub's free live-music nights had to pick "free tickets" and type
+  // 2,000 as the number, because the form had no way to say "just turn up").
+  const openDoor = input.ticketing === 'none'
   // The ticket builder (several types, discount codes) when it was used; otherwise the single price and number.
   let plan: TicketPlan | null = null
   if (paid && input.ticketPlan) {
@@ -151,8 +154,8 @@ export function validateSubmission(input: SubmissionInput, cities: string[], now
   if (paid && (!Number.isInteger(paidCapacity) || (paidCapacity as number) < 1 || (paidCapacity as number) > 10000)) return { ok: false, error: 'Please say how many tickets you are selling (1 to 10,000).' }
   const freeCapacity = free ? Number(String(input.freeCapacity ?? '').replace(/[,\s]/g, '')) : null
   if (free && (!Number.isInteger(freeCapacity) || (freeCapacity as number) < 1 || (freeCapacity as number) > 5000)) return { ok: false, error: 'Please say how many free tickets there are (1 to 5,000).' }
-  if (!free && !paid && !ticketUrl) return { ok: false, error: 'Please add the link where people buy tickets or book.' }
-  if ((free || paid) && input.ticketUrl.trim() && !ticketUrl) return { ok: false, error: 'That event link doesn’t look right. Leave it blank if you don’t have one.' }
+  if (!free && !paid && !openDoor && !ticketUrl) return { ok: false, error: 'Please add the link where people buy tickets or book.' }
+  if ((free || paid || openDoor) && input.ticketUrl.trim() && !ticketUrl) return { ok: false, error: 'That event link doesn’t look right. Leave it blank if you don’t have one.' }
   if (input.website.trim() && !website) return { ok: false, error: 'That website address doesn’t look right.' }
   if (priceNum !== null && (!Number.isFinite(priceNum) || priceNum < 0 || priceNum > 5000)) return { ok: false, error: 'Please enter the ticket price as a number, for example 12.50, or leave it blank.' }
 
@@ -166,7 +169,7 @@ export function validateSubmission(input: SubmissionInput, cities: string[], now
     ok: true,
     value: {
       organiserName, email, website, title, category, date: input.date, time: input.time, venueName, city,
-      postcode, ticketUrl, priceFrom: free ? 0 : paid ? (paidPricePence as number) / 100 : priceNum, description, freeCapacity: free ? freeCapacity : null,
+      postcode, ticketUrl, priceFrom: free || openDoor ? 0 : paid ? (paidPricePence as number) / 100 : priceNum, description, freeCapacity: free ? freeCapacity : null,
       paidPricePence: paid ? paidPricePence : null, paidCapacity: paid ? paidCapacity : null,
       ticketPlan: paid ? plan : null,
     },
@@ -183,7 +186,8 @@ export function autoApproveCheck(s: CleanSubmission): { approve: boolean; reason
   const own = hostOf(s.website)
   const known = !!host && (KNOWN_TICKET_HOSTS.some(h => host === h || host.endsWith(`.${h}`)) || (!!own && host === own))
   // Free tickets through us need no outside ticket link; an extra info link must still be one we recognise.
-  if (!known && !((s.freeCapacity || s.paidPricePence) && !s.ticketUrl)) return { approve: false, reason: `Ticket link goes to ${host ?? 'an unknown site'}, not a ticket site we know` }
+  // Free entry (price 0, nothing to book) needs no ticket link either.
+  if (!known && !((s.freeCapacity || s.paidPricePence || s.priceFrom === 0) && !s.ticketUrl)) return { approve: false, reason: `Ticket link goes to ${host ?? 'an unknown site'}, not a ticket site we know` }
   if (isListingAddon(s.title)) return { approve: false, reason: 'Title looks like an add-on (parking, merch, upgrade), not an event' }
   const links = (s.description ?? '').match(/https?:\/\/|www\./gi)?.length ?? 0
   if (links > 2) return { approve: false, reason: 'Description has a lot of web links' }
