@@ -19,6 +19,7 @@ type Row = {
 type LiveRow = {
   id: string; title: string; start_date: string; city: string; boost_paid_at: string | null
   organisers: { name: string } | null; events: { id: string; slug: string; is_featured: boolean; boost_until: string | null } | null
+  series_id: string | null
 }
 
 function when(iso: string) {
@@ -42,9 +43,28 @@ export default async function EventSubmissionsPage() {
   const { count: liveCount } = await loose.from('event_submissions').select('id', { count: 'exact', head: true }).eq('status', 'approved')
   const { count: paidBoosts } = await loose.from('event_submissions').select('id', { count: 'exact', head: true }).not('boost_paid_at', 'is', null)
   const { data: liveData } = await loose.from('event_submissions')
-    .select('id, title, start_date, city, boost_paid_at, organisers(name), events(id, slug, is_featured, boost_until)')
-    .eq('status', 'approved').gte('start_date', new Date().toISOString()).order('reviewed_at', { ascending: false, nullsFirst: false }).limit(20)
-  const live = (liveData ?? []) as LiveRow[]
+    .select('id, title, start_date, city, boost_paid_at, series_id, organisers(name), events(id, slug, is_featured, boost_until)')
+    .eq('status', 'approved').order('start_date', { ascending: true }).limit(1000)
+  // Every approved listing (Chris, 23 Dec 2026: the count said 69 but only 20 upcoming showed). Upcoming first by date,
+  // past ones folded away; a repeat event shows once with its number of dates.
+  const nowISO = new Date().toISOString()
+  const allLive = (liveData ?? []) as LiveRow[]
+  const collapse = (list: LiveRow[]) => {
+    const seen = new Map<string, { row: LiveRow; dates: number }>()
+    const out: Array<{ row: LiveRow; dates: number }> = []
+    for (const l of list) {
+      const key = l.series_id ?? l.id
+      const hit = seen.get(key)
+      if (hit) { hit.dates++; continue }
+      const item = { row: l, dates: 1 }
+      seen.set(key, item); out.push(item)
+    }
+    return out
+  }
+  const upcomingLive = allLive.filter(l => l.start_date >= nowISO)
+  const pastLive = allLive.filter(l => l.start_date < nowISO).reverse()
+  const live = collapse(upcomingLive)
+  const past = collapse(pastLive)
   const { count: promoters } = await loose.from('organisers').select('id', { count: 'exact', head: true }).eq('plan', 'promoter').eq('plan_status', 'active')
 
   const soonCutoff = weekFromNow()
@@ -105,13 +125,14 @@ export default async function EventSubmissionsPage() {
         </ul>
         <section className="space-y-2">
           <h2 className="text-lg font-bold text-slate-900">Live organiser listings</h2>
+          <p className="text-sm text-slate-500">{upcomingLive.length} upcoming date{upcomingLive.length === 1 ? '' : 's'} ({live.length} listing{live.length === 1 ? '' : 's'}) · {pastLive.length} already happened</p>
           <p className="text-sm text-slate-600">Feature one free to help a promoter we want to keep: top of its city page until the night, plus a social post draft in Admin → Social.</p>
           <ul className="space-y-2">
-            {live.map(l => (
+            {live.map(({ row: l, dates }) => (
               <li key={l.id} className="bg-white rounded-xl border border-slate-200 p-3 flex flex-wrap items-center gap-3">
                 <div className="flex-1 min-w-[200px]">
                   {l.events ? <a href={`/events/${l.events.slug}`} className="font-semibold text-slate-900 underline">{l.title}</a> : <span className="font-semibold">{l.title}</span>}
-                  <p className="text-xs text-slate-500">{when(l.start_date)} · {l.city}{l.organisers ? ` · ${l.organisers.name}` : ''}{l.boost_paid_at ? ' · paid boost' : ''}</p>
+                  <p className="text-xs text-slate-500">{when(l.start_date)}{dates > 1 ? ` (first of ${dates} dates)` : ''} · {l.city}{l.organisers ? ` · ${l.organisers.name}` : ''}{l.boost_paid_at ? ' · paid boost' : ''}</p>
                 </div>
                 {l.events && (
                   <form action={giftFeatureAction}>
@@ -124,6 +145,19 @@ export default async function EventSubmissionsPage() {
             ))}
             {live.length === 0 && <li className="text-sm text-slate-500">No upcoming organiser listings yet.</li>}
           </ul>
+          {past.length > 0 && (
+            <details className="bg-white rounded-xl border border-slate-200 p-3">
+              <summary className="cursor-pointer text-sm font-semibold text-slate-700">Already happened ({pastLive.length} date{pastLive.length === 1 ? '' : 's'})</summary>
+              <ul className="mt-2 divide-y divide-slate-100">
+                {past.map(({ row: l, dates }) => (
+                  <li key={l.id} className="py-2 text-sm">
+                    {l.events ? <a href={`/events/${l.events.slug}`} className="font-semibold text-slate-800 underline">{l.title}</a> : <span className="font-semibold">{l.title}</span>}
+                    <span className="text-xs text-slate-500"> · {when(l.start_date)}{dates > 1 ? ` (${dates} dates)` : ''} · {l.city}{l.organisers ? ` · ${l.organisers.name}` : ''}</span>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
         </section>
       </main>
     </div>
