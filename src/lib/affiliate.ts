@@ -21,7 +21,7 @@ export function getTicketmasterAffiliateLink(destinationUrl: string, subId?: str
 // else goes to the plain page). Providers: tm Ticketmaster, st See Tickets, gb
 // Gigsberg, vg Viagogo, sh StubHub, vs Vivid Seats, ev Eventim. Use `absolute` where
 // the link leaves the site (share buttons); on-page buttons use the relative path.
-export function outLink(provider: 'tm' | 'st' | 'gb' | 'vg' | 'sh' | 'vs' | 'ev' | 'td' | 'ex', destinationUrl: string, subId?: string, absolute = false): string {
+export function outLink(provider: 'tm' | 'st' | 'gb' | 'vg' | 'sh' | 'vs' | 'ev' | 'td' | 'ex' | 'ax', destinationUrl: string, subId?: string, absolute = false): string {
   const sub = cleanSubId(subId)
   const path = `/out/${provider}?u=${encodeURIComponent(destinationUrl)}${sub ? `&s=${sub}` : ''}`
   // v=s marks a link handed to a person (share button, email): see decideProviderOutbound.

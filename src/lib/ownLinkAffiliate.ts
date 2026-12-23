@@ -46,12 +46,14 @@ export function cleanThirdPartyLink(value: string | null | undefined): string | 
 }
 
 /** The Ticketmaster or See Tickets page a link really points at, with the provider, or null. */
-export function sellerPage(value: string | null | undefined): { provider: 'tm' | 'st'; page: string } | null {
+export function sellerPage(value: string | null | undefined): { provider: 'tm' | 'st' | 'ax'; page: string } | null {
   const url = parse(cleanThirdPartyLink(value) ?? '')
   if (!url) return null
   const host = url.hostname.toLowerCase()
   if (TM_HOST.test(host)) return { provider: 'tm', page: url.toString() }
   if (/(^|\.)seetickets\.com$/.test(host)) return { provider: 'st', page: url.toString() }
+  // AXS (O2, Utilita Birmingham, BST...): on Impact with us since Dec 2026, wrapped at the /out/ax hop.
+  if (/(^|\.)axs\.com$/.test(host)) return { provider: 'ax', page: url.toString() }
   // Another partner's Impact link: the real page is in ?u=
   if (IMPACT_HOST.test(host)) {
     const inner = parse(url.searchParams.get('u') ?? '')
@@ -66,7 +68,7 @@ export function sellerPage(value: string | null | undefined): { provider: 'tm' |
   return null
 }
 
-/** The link to put on the button: our /out hop for Ticketmaster / See Tickets pages, otherwise the link itself. */
+/** The link to put on the button: our /out hop for Ticketmaster / See Tickets / AXS pages, otherwise the link itself. */
 export function monetisedOwnLink(value: string | null, subId?: string): string | null {
   if (!value) return value
   const seller = sellerPage(value)

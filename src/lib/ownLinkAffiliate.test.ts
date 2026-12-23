@@ -34,3 +34,8 @@ test("other sites' affiliate wrapping and tracking come off feed links (15 Dec 2
   assert.equal(cleanThirdPartyLink('not a url'), 'not a url')
   assert.equal(monetisedOwnLink('https://prf.hn/click/camref:1/destination:https://www.atgtickets.com/shows/y/'), 'https://www.atgtickets.com/shows/y/')
 })
+
+test('AXS pages go through our /out/ax hop', () => {
+  const s = sellerPage('https://www.axs.com/uk/events/1383393/birmingham-international-tattoo?skin=x')
+  assert.equal(s?.provider, 'ax')
+})

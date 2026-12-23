@@ -64,8 +64,8 @@ export function automatedRequestReason(req: OutboundRequestLike): string | null 
 // data (checked 21 Oct 2026); a host missing here gives a 400 (a dead button) and
 // shows as outcome 'invalid' in the out_<provider> logs.
 
-export type OutProvider = 'tm' | 'st' | 'gb' | 'vg' | 'sh' | 'vs' | 'ev' | 'td' | 'ex'
-export const OUT_PROVIDERS: readonly OutProvider[] = ['tm', 'st', 'gb', 'vg', 'sh', 'vs', 'ev', 'td', 'ex']
+export type OutProvider = 'tm' | 'st' | 'gb' | 'vg' | 'sh' | 'vs' | 'ev' | 'td' | 'ex' | 'ax'
+export const OUT_PROVIDERS: readonly OutProvider[] = ['tm', 'st', 'gb', 'vg', 'sh', 'vs', 'ev', 'td', 'ex', 'ax']
 export function isOutProvider(value: string): value is OutProvider {
   return (OUT_PROVIDERS as readonly string[]).includes(value)
 }
@@ -85,6 +85,7 @@ const HOSTS: Record<Exclude<OutProvider, 'tm' | 'st'>, string[]> = {
   vs: ['vividseats.com'],
   ev: ['eventim.co.uk', 'eventim.com'],
   td: ['theatreticketsdirect.co.uk'],
+  ax: ['axs.com'],                     // AXS (Impact, 23 Dec 2026): the tracking link is read from Impact at the hop (outboundHandler)
   ex: ['expedia.co.uk'],                // Expedia hotels (Expedia Group creator programme): plain search pages, wrapped at the hop   // Theatre Tickets Direct (Awin 1936): plain show pages, wrapped at the hop
 }
 const AWIN_PUBLISHER_ID = '2896631'
@@ -146,6 +147,7 @@ function trackedLink(provider: OutProvider, dest: string, tag?: string): string 
     case 'ev': return getEventimAffiliateLink(dest)
     case 'td': return getTheatreTicketsDirectAffiliateLink(dest, tag)
     case 'ex': return getExpediaAffiliateLink(dest)
+    case 'ax': return dest // wrapped in outboundHandler: the AXS link comes from the Impact API
   }
 }
 

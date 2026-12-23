@@ -1,6 +1,7 @@
 import { createAdminClient } from '@/lib/supabase/admin'
 import { isFootballMatch, toStubHubIe } from '@/lib/stubhubDomain'
 import { stubhubEventId } from '@/lib/stubhubMoves'
+import { AXS_NAME, impactDeepLink, impactTrackingLink } from '@/lib/impactCampaigns'
 import { decideProviderOutbound, isAllowedDestination, SEE_TICKETS_HOME, type OutProvider } from '@/lib/outboundGuard'
 
 // Shared handler for /out/<provider> (see outboundGuard.ts for the rules).
@@ -66,6 +67,12 @@ export async function handleOutbound(request: Request, provider: OutProvider): P
     location = decision.location
     outcome = decision.tracked ? 'tracked' : 'plain'
     reason = decision.reason
+    // AXS: our Impact tracking link is read from Impact (src/lib/impactCampaigns.ts). None yet: the plain AXS page.
+    if (provider === 'ax' && decision.tracked) {
+      const base = await impactTrackingLink('axs', AXS_NAME)
+      if (base) location = impactDeepLink(base, decision.location, tag)
+      else { outcome = 'plain'; reason = 'no-axs-campaign-link' }
+    }
   } else if (decision.kind === 'lookup-plain') {
     location = await seeTicketsPlainPage(decision.destination)
     outcome = 'plain'
