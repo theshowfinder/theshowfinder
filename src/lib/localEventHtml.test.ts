@@ -115,3 +115,14 @@ test("one site's map pin never leaks into the next site's events", () => {
   const l = eventFromHtml('leeds', `<h1>Tour</h1><div class="date">30th October 2026</div><div class="attraction"><a href="/x">Leeds Grand Theatre</a></div>`, 'https://www.visitleeds.co.uk/x/', 'Leeds', NOW)!
   assert.equal(l.lat, null)
 })
+
+test('Glasgow: the "Time" header item gives the start time (23 Dec 2026)', () => {
+  const html = `<h1>Love featuring Johnny Echols</h1><div class="page-header__meta-label">When</div>
+    <div class="page-header__meta-value">Fri 14 May 2027</div>
+    <div class="page-header__meta-label">Time</div>                             <div class="page-header__meta-value">7:00 PM</div>
+    <div class="page-header__meta-label">Where</div> <div class="page-header__meta-value">Saint Luke's &amp; The Winged Ox</div>`
+  const ev = eventFromHtml('glasgow', html, 'https://www.visitglasgow.com/events/love-featuring-johnny-echols-14052027-1751432/', 'Glasgow', NOW)!
+  assert.equal(ev.startDate, '2027-05-14T18:00:00.000Z')
+  const urlOnly = eventFromHtml('glasgow', `<h1>X</h1><div class="page-header__meta-label">Time</div><div class="page-header__meta-value">7:30 PM</div>`, 'https://www.visitglasgow.com/events/x-05122026-1/', 'Glasgow', NOW)!
+  assert.equal(urlOnly.startDate, '2026-12-05T19:30:00.000Z')
+})

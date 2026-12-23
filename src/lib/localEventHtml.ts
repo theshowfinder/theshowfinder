@@ -225,10 +225,13 @@ function readEdinburgh(html: string, pageUrl: string, fallbackCity: string, now:
 /** visitglasgow.com: "When" / "Where" header items; the date is also in the URL (-DDMMYYYY-id). */
 function readGlasgow(html: string, pageUrl: string, fallbackCity: string, now: number): ScrapedLocalEvent | null {
   const when = textOf(first(html, /page-header__meta-label">\s*When\s*<\/div>\s*<div class="page-header__meta-value">([\s\S]*?)<\/div>/i))
-  let sessions = sessionFromText(when, when)
+  // The start time is its own "Time" item ("7:00 PM"); before 23 Dec 2026 it was not read, so 360 Glasgow shows had no time.
+  const time = textOf(first(html, /page-header__meta-label">\s*Time\s*<\/div>\s*<div class="page-header__meta-value">([\s\S]*?)<\/div>/i))
+  let sessions = sessionFromText(when, time || when)
   if (!sessions.length) {
     const u = pageUrl.match(/-(\d{2})(\d{2})(\d{4})-\d+\/?$/)
-    if (u) sessions = [{ start: [Number(u[3]), Number(u[2]), Number(u[1])], end: null, time: null }]
+    if (u) sessions = sessionFromText(`${u[1]}/${u[2]}/${u[3]}`, time || null)
+    if (!sessions.length && u) sessions = [{ start: [Number(u[3]), Number(u[2]), Number(u[1])], end: null, time: null }]
   }
   const whereText = textOf(first(html, /page-header__meta-label">\s*Where\s*<\/div>\s*<div class="page-header__meta-value">([\s\S]*?)<\/div>/i))
   const where = whereText ? whereFromLines(whereText.split(/,/)) : { ...NOWHERE }
