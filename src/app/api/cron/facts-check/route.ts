@@ -11,6 +11,8 @@ import { doorsAndStart } from '@/lib/timePairs'
 import { londonToUtcIso, eveningFix } from '@/lib/feedImportRules'
 import { isTownOnlyVenue, venueFromTitle } from '@/lib/townOnlyVenue'
 import { findSameVenueInCity } from '@/lib/venueAlias'
+import { invariantIssues, beforeAfterLines } from '@/lib/invariants'
+import { alertAdmin } from '@/lib/adminAlert'
 
 export const maxDuration = 300
 export const dynamic = 'force-dynamic'
@@ -48,7 +50,15 @@ async function handleGet(request: Request) {
   const db = createAdminClient() as Loose
   const now = new Date().toISOString()
   const out = { merged: 0, statusFixed: 0, headlinesDropped: 0, daysFolded: 0, factsAdded: 0, timesFixed: 0, datesFollowed: 0, linksUnmatched: 0, venuesFixed: 0, samples: [] as string[] }
+  // ?steps=6,7 runs only those steps (the 3-hourly freshness run); default is every step.
+  const stepsParam = new URL(request.url).searchParams.get('steps')
+  const only = stepsParam ? new Set(stepsParam.split(',').map(Number)) : null
+  const want = (n: number) => !only || only.has(n)
+  // What must be true, counted before the fixes (site_invariants, migration 152; src/lib/invariants.ts).
+  const readInvariants = async () => { const { data, error } = await db.rpc('site_invariants'); return error ? null : data }
+  const before = await readInvariants()
 
+  if (want(1)) {
   // 1. Duplicates.
   const { data: groups, error: gErr } = await db.rpc('facts_duplicate_groups')
   if (gErr) return NextResponse.json({ success: false, error: `facts_duplicate_groups: ${gErr.message} (run migration 149)` }, { status: 500 })
@@ -68,7 +78,9 @@ async function handleGet(request: Request) {
       await db.from('events').update({ merged_into: keep.id, updated_at: now }).eq('id', r.id).is('merged_into', null)
     }
   }
+  }
 
+  if (want(2)) {
   // 2. Titles that say cancelled / postponed.
   const { data: flagged } = await db.from('events').select('id, title, status').gt('start_date', now).is('merged_into', null)
     .in('status', ['upcoming', 'on_sale', 'sold_out']).or('title.ilike.%cancel%,title.ilike.%postponed%').limit(500)
@@ -79,7 +91,9 @@ async function handleGet(request: Request) {
     if (out.samples.length < 30) out.samples.push(`${status}: ${e.title}`)
     if (!dry) await db.from('events').update({ status, updated_at: now }).eq('id', e.id).eq('status', e.status)
   }
+  }
 
+  if (want(3)) {
   // 3. Headline stories with no live show left.
   const { data: stories } = await db.from('news_stories').select('id, slug, event_ids').eq('status', 'published').eq('is_headline', true).limit(1000)
   for (const s of (stories ?? []) as Array<{ id: string; slug: string; event_ids: string[] | null }>) {
@@ -92,7 +106,9 @@ async function handleGet(request: Request) {
     if (out.samples.length < 40) out.samples.push(`not a headline any more: ${s.slug}`)
     if (!dry) await db.from('news_stories').update({ is_headline: false }).eq('id', s.id)
   }
+  }
 
+  if (want(4)) {
   // 4. Multi-day events. Rows merged into something outside their own group (a duplicate merge) are left alone.
   {
     // Paged: the database returns at most 1,000 rows a request (the first version stopped at 1,000 of ~2,400).
@@ -123,7 +139,9 @@ async function handleGet(request: Request) {
       }
     }
   }
+  }
 
+  if (want(5)) {
   // 5. Facts from the See Tickets listing.
   {
     const today = now.slice(0, 10)
@@ -163,7 +181,9 @@ async function handleGet(request: Request) {
       if (rows.length < 1000) break
     }
   }
+  }
 
+  if (want(6)) {
   // 6. Doors and start from a seller listing plus a council listing.
   {
     const { data: pairs, error: pErr } = await db.rpc('facts_time_pairs')
@@ -181,7 +201,9 @@ async function handleGet(request: Request) {
       await db.from('events').update({ merged_into: p.seller_id, updated_at: now }).eq('id', p.council_id).or(`merged_into.is.null,merged_into.eq.${p.seller_id}`)
     }
   }
+  }
 
+  if (want(7)) {
   // 7. Seller listings whose date moved.
   {
     const londonDay = (iso: string) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/London', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(iso))
@@ -233,7 +255,9 @@ async function handleGet(request: Request) {
       }
     }
   }
+  }
 
+  if (want(8)) {
   // 8. Town-only venues: move shows to the venue their title names, when we already have it.
   {
     const towns: Loose[] = []
@@ -256,13 +280,25 @@ async function handleGet(request: Request) {
       }
     }
   }
+  }
 
   if (!dry && (out.merged || out.statusFixed || out.headlinesDropped || out.daysFolded || out.factsAdded || out.timesFixed || out.datesFollowed || out.linksUnmatched || out.venuesFixed)) {
     revalidatePath('/events/[slug]', 'page')
     revalidatePath('/cities/[city]', 'page')
     revalidatePath('/')
   }
-  return NextResponse.json({ success: true, dry, ...out })
+  // Checked, not assumed (Chris, 23 Dec 2026): count again after the fixes. Anything not at 0 is emailed now, and it
+  // shows in Admin -> Health and the Monday report until it is.
+  const after = dry ? before : await readInvariants()
+  const verify = before && after ? beforeAfterLines(before, after) : ['site_invariants not available (run migration 152)']
+  const left = invariantIssues(after)
+  if (!dry && !only && left.length) {
+    await alertAdmin(`Facts check: ${left.length} rule${left.length === 1 ? '' : 's'} not at 0`, [
+      'The overnight facts check ran, then counted again. These are not fixed yet:', '', ...left.map(i => `- ${i.message}`),
+      '', 'Before -> after:', ...verify, '', 'Details: Admin -> Health.',
+    ])
+  }
+  return NextResponse.json({ success: true, dry, steps: stepsParam ?? 'all', ...out, verify, invariantsAfter: after })
 }
 
 export const GET = withJobRun('facts-check', handleGet)
