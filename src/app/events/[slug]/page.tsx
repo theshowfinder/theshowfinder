@@ -559,8 +559,17 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
   // Not a show (merch bundle, parking, glamping...) or hidden by the listings check: no page of its own.
   if (isListingAddon(event.title)) notFound()
   {
-    const { data: hiddenRow } = await createPublicClient().from('listing_hides').select('event_id').eq('event_id', event.id).maybeSingle()
-    if (hiddenRow) notFound()
+    const { data: hiddenRow } = await createPublicClient().from('listing_hides').select('event_id, reason').eq('event_id', event.id).maybeSingle() as unknown as { data: { event_id: string; reason: string | null } | null }
+    if (hiddenRow) {
+      // A hidden duplicate whose reason names the listing it duplicates sends visitors and Google there (301) rather
+      // than a 404 (full audit, 23 Dec 2026), while that listing is live.
+      const twinId = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i.exec(hiddenRow.reason ?? '')?.[0]
+      if (twinId && twinId !== event.id) {
+        const { data: twin } = await createPublicClient().from('events').select('slug, status, start_date').eq('id', twinId).maybeSingle() as unknown as { data: { slug: string; status: string; start_date: string } | null }
+        if (twin && twin.slug !== slug && LIVE_EVENT_STATUSES.includes(twin.status) && !isEventPast(twin.start_date)) permanentRedirect(`/events/${twin.slug}`)
+      }
+      notFound()
+    }
   }
 
   // Merged into another listing of the same show (src/lib/venueFamilyMerge.ts): send visitors and search engines
@@ -634,6 +643,10 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
   // A sold_out show still shows all three; a cancelled/postponed one
   // shows none of them.
   const isCancelledOrPostponed = event.status === 'cancelled' || event.status === 'postponed'
+  // Taken off because it vanished from Ticketmaster with no other seller, not because anyone said it was cancelled
+  // (Chris, 23 Dec 2026): say exactly that.
+  const vanishedOnly = event.status === 'cancelled' && !!(event.details as Record<string, unknown> | null)?.removed_from_ticketmaster_at && !/cancel/i.test(event.title)
+  const goneLabel = vanishedOnly ? 'No Longer Listed' : 'Event Cancelled'
   // Lowest face-value price we know (See Tickets feed, or Theatre Tickets Direct for London theatre).
   const ttdCheaper = event.ttd_price != null && (event.price_from == null || Number(event.ttd_price) < Number(event.price_from))
   const priceLabel = ttdCheaper ? fmtPrice(Number(event.ttd_price), null, event.currency) : fmtPrice(event.price_from, event.price_to, event.currency)
@@ -877,7 +890,7 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
             </span>
             {event.status === 'on_sale'   && <span className="text-xs font-bold uppercase tracking-wider bg-emerald-500 text-white px-3 py-1 rounded-full">On Sale</span>}
             {event.status === 'sold_out'  && <span className="text-xs font-bold uppercase tracking-wider bg-red-600 text-white px-3 py-1 rounded-full">Sold Out</span>}
-            {event.status === 'cancelled' && <span className="text-xs font-bold uppercase tracking-wider bg-red-600 text-white px-3 py-1 rounded-full">Cancelled</span>}
+            {event.status === 'cancelled' && <span className="text-xs font-bold uppercase tracking-wider bg-red-600 text-white px-3 py-1 rounded-full">{vanishedOnly ? 'No longer listed' : 'Cancelled'}</span>}
             {event.status === 'postponed' && <span className="text-xs font-bold uppercase tracking-wider bg-orange-500 text-white px-3 py-1 rounded-full">Postponed</span>}
             {highlightActive && <span className="text-xs font-bold uppercase tracking-wider bg-emerald-500 text-white px-3 py-1 rounded-full">Tickets available via Gigsberg</span>}
           </div>
@@ -974,7 +987,7 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
             </div>
           ) : event.status === 'cancelled' ? (
             <div className="hidden md:inline-flex items-center bg-slate-700 text-white/60 font-bold text-lg px-8 py-4 rounded-xl cursor-not-allowed">
-              Event Cancelled
+              {goneLabel}
             </div>
           ) : event.status === 'postponed' ? (
             <div className="hidden md:inline-flex items-center bg-slate-700 text-white/60 font-bold text-lg px-8 py-4 rounded-xl cursor-not-allowed">
@@ -1435,7 +1448,7 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
               <div className="bg-slate-100 border border-slate-200 rounded-2xl p-6 text-center">
                 <p className="text-4xl mb-3">😔</p>
                 <p className="font-bold text-slate-700 text-lg">
-                  {event.status === 'cancelled'  ? 'Event Cancelled'
+                  {event.status === 'cancelled'  ? goneLabel
                     : event.status === 'postponed' ? 'Event Postponed'
                     : 'Sold Out'}
                 </p>

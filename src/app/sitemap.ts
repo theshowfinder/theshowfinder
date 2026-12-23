@@ -120,8 +120,14 @@ async function fetchDuplicateEventIds(supabase: DbClient): Promise<Set<string> |
         .range(from, from + PAGE_SIZE - 1) as unknown as { data: { id: string }[] | null; error: { message: string } | null }
       if (error) throw new Error(error.message)
       for (const r of data ?? []) ids.add(r.id)
-      if ((data ?? []).length < PAGE_SIZE) return ids
+      if ((data ?? []).length < PAGE_SIZE) break
     }
+    // Shows hidden by the listing check answer 404 or redirect to their twin, so they are never sitemap pages (full
+    // audit, 23 Dec 2026: 36 sitemap URLs returned 404 this way).
+    const { data: hidden, error: hiddenError } = await supabase.from('listing_hides').select('event_id').limit(5000) as unknown as { data: { event_id: string }[] | null; error: { message: string } | null }
+    if (hiddenError) throw new Error(hiddenError.message)
+    for (const r of hidden ?? []) ids.add(r.event_id)
+    return ids
   } catch (err) {
     console.error('[sitemap] duplicate event lookup failed', err)
     return null
@@ -186,8 +192,9 @@ async function fetchArtistUpcomingCounts(supabase: DbClient, nowISO: string): Pr
           const from = (wave * WAVE + i) * PAGE_SIZE
           return supabase
             .from('event_artists')
-            .select('artist_id, events!inner(start_date, status)')
+            .select('artist_id, events!inner(start_date, status, merged_into)')
             .gte('events.start_date', nowISO)
+            .is('events.merged_into', null)   // folded copies are not other dates (the page doesn't count them either)
             .in('events.status', LIVE_EVENT_STATUSES)
             .order('event_id')
             .order('artist_id')
