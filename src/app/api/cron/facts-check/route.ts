@@ -10,6 +10,7 @@ import { listingFacts } from '@/lib/listingFacts'
 import { doorsAndStart } from '@/lib/timePairs'
 import { decideEventTime, type TimeClaim } from '@/lib/timeResolve'
 import { matchFixtures, type PlFixture, type PlTeam, type ShowRow } from '@/lib/plFixtures'
+import { findActFolds, type ActShow } from '@/lib/actDuplicates'
 import { londonToUtcIso, eveningFix } from '@/lib/feedImportRules'
 import { isTownOnlyVenue, venueFromTitle } from '@/lib/townOnlyVenue'
 import { findSameVenueInCity } from '@/lib/venueAlias'
@@ -51,7 +52,7 @@ async function handleGet(request: Request) {
   const dry = new URL(request.url).searchParams.get('dry') === '1'
   const db = createAdminClient() as Loose
   const now = new Date().toISOString()
-  const out = { merged: 0, statusFixed: 0, headlinesDropped: 0, daysFolded: 0, factsAdded: 0, timesFixed: 0, timesResolved: 0, timesPending: 0, timeReports: 0, kickoffsSet: 0, fixturesFolded: 0, kickoffsChecked: 0, datesFollowed: 0, linksUnmatched: 0, venuesFixed: 0, samples: [] as string[] }
+  const out = { merged: 0, statusFixed: 0, headlinesDropped: 0, daysFolded: 0, factsAdded: 0, timesFixed: 0, timesResolved: 0, timesPending: 0, timeReports: 0, kickoffsSet: 0, fixturesFolded: 0, kickoffsChecked: 0, actFolded: 0, actToCheck: 0, datesFollowed: 0, linksUnmatched: 0, venuesFixed: 0, samples: [] as string[] }
   // ?steps=6,7 runs only those steps (the 3-hourly freshness run); default is every step.
   const stepsParam = new URL(request.url).searchParams.get('steps')
   const only = stepsParam ? new Set(stepsParam.split(',').map(Number)) : null
@@ -362,7 +363,54 @@ async function handleGet(request: Request) {
   }
   }
 
-  if (!dry && (out.merged || out.statusFixed || out.headlinesDropped || out.daysFolded || out.factsAdded || out.timesFixed || out.timesResolved || out.kickoffsSet || out.fixturesFolded || out.datesFollowed || out.linksUnmatched || out.venuesFixed)) {
+  if (want(9)) {
+  // 9. One act, one show per performance (Geoff, 23 Dec 2026: Jack Whitehall). A show made from a resale feed with
+  //    the same headline act, town and day as a primary listing is that performance: it folds in and its seller link
+  //    moves across, so no ticket option is lost. A resale show whose date the primary listings don't have (likely a
+  //    rescheduled tour) is only reported. Rules and tests: src/lib/actDuplicates.ts.
+  {
+    const live = ['upcoming', 'on_sale', 'sold_out']
+    const sel = 'id, title, source, start_date, venue_id, gigsberg_affiliate_url, stubhub_url, see_tickets_affiliate_url, tickets_url, venue:venues(city, details), event_artists!inner(artist_id, is_headliner)'
+    const resale: Loose[] = []
+    for (let from = 0; from < 10000; from += 1000) {
+      const { data } = await db.from('events').select(sel).in('source', ['gigsberg', 'stubhub']).gt('start_date', now).is('merged_into', null).in('status', live).eq('event_artists.is_headliner', true).order('id').range(from, from + 999)
+      resale.push(...(data ?? []))
+      if ((data ?? []).length < 1000) break
+    }
+    const actIds = [...new Set(resale.flatMap(e => (e.event_artists ?? []).map((a: Loose) => a.artist_id)))]
+    const rows = new Map<string, Loose>()
+    for (let i = 0; i < actIds.length; i += 150) {
+      const { data } = await db.from('events').select(sel).gt('start_date', now).is('merged_into', null).in('status', live).eq('event_artists.is_headliner', true).in('event_artists.artist_id', actIds.slice(i, i + 150)).limit(5000)
+      for (const e of (data ?? []) as Loose[]) rows.set(e.id, e)
+    }
+    for (const e of resale) rows.set(e.id, e)
+    const shows: ActShow[] = []
+    for (const e of rows.values()) for (const a of (e.event_artists ?? []) as Loose[]) {
+      shows.push({ id: e.id, title: e.title, source: e.source, start: e.start_date, venueId: (e.venue?.details?.duplicate_of as string) ?? e.venue_id, city: e.venue?.city ?? '', actId: a.artist_id })
+    }
+    const byId = new Map([...rows.values()].map(e => [e.id, e]))
+    let budget = 300
+    for (const f of findActFolds(shows)) {
+      if (f.why === 'check') {
+        out.actToCheck++
+        if (out.samples.length < 130) out.samples.push(`act to check: ${f.from.title} ${f.from.start.slice(0, 10)} (${f.from.source}) vs ${f.into.title} ${f.into.start.slice(0, 10)}`)
+        continue
+      }
+      if (budget-- <= 0) break
+      out.actFolded++
+      if (out.samples.length < 130) out.samples.push(`act fold: ${f.from.title} ${f.from.start.slice(0, 16)} -> ${f.into.title} ${f.into.start.slice(0, 16)}`)
+      if (dry) continue
+      const from = byId.get(f.from.id), into = byId.get(f.into.id)
+      const links: Record<string, string> = {}
+      for (const k of ['gigsberg_affiliate_url', 'stubhub_url', 'see_tickets_affiliate_url']) if (from?.[k] && !into?.[k]) links[k] = from[k]
+      await db.from('events').update({ ...links, updated_at: now }).eq('id', f.into.id)
+      await db.from('events').update({ merged_into: f.into.id, updated_at: now }).eq('id', f.from.id)
+      for (const t of ['gigsberg_catalogue_events', 'stubhub_catalogue_events', 'see_tickets_catalogue_events']) await db.from(t).update({ matched_event_id: f.into.id }).eq('matched_event_id', f.from.id)
+    }
+  }
+  }
+
+  if (!dry && (out.merged || out.statusFixed || out.headlinesDropped || out.daysFolded || out.factsAdded || out.timesFixed || out.timesResolved || out.kickoffsSet || out.fixturesFolded || out.actFolded || out.datesFollowed || out.linksUnmatched || out.venuesFixed)) {
     revalidatePath('/events/[slug]', 'page')
     revalidatePath('/cities/[city]', 'page')
     revalidatePath('/')
