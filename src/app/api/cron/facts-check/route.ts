@@ -370,7 +370,7 @@ async function handleGet(request: Request) {
   //    rescheduled tour) is only reported. Rules and tests: src/lib/actDuplicates.ts.
   {
     const live = ['upcoming', 'on_sale', 'sold_out']
-    const sel = 'id, title, source, start_date, venue_id, gigsberg_affiliate_url, stubhub_url, see_tickets_affiliate_url, tickets_url, venue:venues(city, details), event_artists!inner(artist_id, is_headliner)'
+    const sel = 'id, title, source, start_date, venue_id, gigsberg_affiliate_url, gigsberg_url, stubhub_url, see_tickets_affiliate_url, tickets_url, venue:venues(city, details), event_artists!inner(artist_id, is_headliner)'
     const resale: Loose[] = []
     for (let from = 0; from < 10000; from += 1000) {
       const { data } = await db.from('events').select(sel).in('source', ['gigsberg', 'stubhub']).gt('start_date', now).is('merged_into', null).in('status', live).eq('event_artists.is_headliner', true).order('id').range(from, from + 999)
@@ -402,10 +402,10 @@ async function handleGet(request: Request) {
       if (dry) continue
       const from = byId.get(f.from.id), into = byId.get(f.into.id)
       const links: Record<string, string> = {}
-      for (const k of ['gigsberg_affiliate_url', 'stubhub_url', 'see_tickets_affiliate_url']) if (from?.[k] && !into?.[k]) links[k] = from[k]
+      for (const k of ['gigsberg_affiliate_url', 'gigsberg_url', 'stubhub_url', 'see_tickets_affiliate_url']) if (from?.[k] && !into?.[k]) links[k] = from[k]
       await db.from('events').update({ ...links, updated_at: now }).eq('id', f.into.id)
       await db.from('events').update({ merged_into: f.into.id, updated_at: now }).eq('id', f.from.id)
-      for (const t of ['gigsberg_catalogue_events', 'stubhub_catalogue_events', 'see_tickets_catalogue_events']) await db.from(t).update({ matched_event_id: f.into.id }).eq('matched_event_id', f.from.id)
+      for (const t of ['gigsberg_catalogue_events', 'stubhub_catalogue_events', 'see_tickets_catalogue_events', 'ttd_catalogue']) await db.from(t).update({ matched_event_id: f.into.id }).eq('matched_event_id', f.from.id)
     }
   }
   }
