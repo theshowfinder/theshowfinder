@@ -29,7 +29,7 @@ export const JOB_EXPECTATIONS: Record<string, { label: string; maxHoursSinceSucc
   'indexnow':                  { label: 'IndexNow pings',                maxHoursSinceSuccess: 4 },
   'gigsberg-orders':           { label: 'Gigsberg sales',                maxHoursSinceSuccess: 8, addedAt: '2026-12-18T00:00:00Z' },
   'merge-artists':             { label: 'Artist merge',                  maxHoursSinceSuccess: 30, addedAt: '2026-12-18T00:00:00Z' },
-  'seo-files-check':           { label: 'robots.txt / sitemap check',    maxHoursSinceSuccess: 1, addedAt: '2026-12-22T00:00:00Z' },
+  'seo-files-check':           { label: 'robots.txt / sitemap check',    maxHoursSinceSuccess: 4, addedAt: '2026-12-22T00:00:00Z' },
   'facts-check':               { label: 'Facts check',                   maxHoursSinceSuccess: 30, addedAt: '2026-12-20T00:00:00Z' },
   'outreach-contacts':         { label: 'Outreach contact finder',       maxHoursSinceSuccess: 30, addedAt: '2026-12-20T00:00:00Z' },
   'fill-event-photos':         { label: 'Show photos',                   maxHoursSinceSuccess: 30, addedAt: '2026-12-19T00:00:00Z' },

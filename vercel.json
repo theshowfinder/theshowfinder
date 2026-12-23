@@ -229,7 +229,7 @@
     },
     {
       "path": "/api/cron/seo-files-check",
-      "schedule": "*/5 * * * *"
+      "schedule": "17 */3 * * *"
     }
   ]
 }
