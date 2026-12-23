@@ -95,11 +95,16 @@ async function handleGet(request: Request) {
 
   // 4. Multi-day events. Rows merged into something outside their own group (a duplicate merge) are left alone.
   {
-    const { data: cand } = await db.from('events').select('id, title, venue_id, start_date, merged_into')
-      .gt('start_date', now).in('status', ['upcoming', 'on_sale', 'sold_out'])
-      .or('title.ilike.%day %,title.ilike.%day,title.ilike.%night %,title.ilike.%night,title.ilike.%pass%,title.ilike.%ticket%')
-      .limit(10000)
-    const rows = (cand ?? []) as DayRow[]
+    // Paged: the database returns at most 1,000 rows a request (the first version stopped at 1,000 of ~2,400).
+    const rows: DayRow[] = []
+    for (let from = 0; from < 20000; from += 1000) {
+      const { data: cand } = await db.from('events').select('id, title, venue_id, start_date, merged_into')
+        .gt('start_date', now).in('status', ['upcoming', 'on_sale', 'sold_out'])
+        .or('title.ilike.%day %,title.ilike.%day,title.ilike.%night %,title.ilike.%night,title.ilike.%pass%,title.ilike.%ticket%')
+        .order('id').range(from, from + 999)
+      rows.push(...((cand ?? []) as DayRow[]))
+      if ((cand ?? []).length < 1000) break
+    }
     for (const group of groupMultiDay(rows)) {
       const ids = new Set(group.map(g => g.id))
       const members = group.filter(g => !g.merged_into || ids.has(g.merged_into))
@@ -130,9 +135,15 @@ async function handleGet(request: Request) {
         .order('id').range(from, from + 999)
       const rows = (cat ?? []) as Array<{ matched_event_id: string; primary_artist: string | null; second_artist: string | null; feed_description: string | null }>
       if (!rows.length) break
-      const { data: evs } = await db.from('events').select('id, title, start_date, doors_time, details')
-        .in('id', [...new Set(rows.map(r => r.matched_event_id))]).is('merged_into', null)
-      const byId = new Map(((evs ?? []) as Loose[]).map(e => [e.id, e]))
+      // In chunks of 150 ids: 1,000 ids in one request is too long an address and silently returned nothing
+      // (22 Dec: 0 facts added).
+      const allIds = [...new Set(rows.map(r => r.matched_event_id))]
+      const evs: Loose[] = []
+      for (let i = 0; i < allIds.length; i += 150) {
+        const { data } = await db.from('events').select('id, title, start_date, doors_time, details').in('id', allIds.slice(i, i + 150)).is('merged_into', null)
+        evs.push(...(data ?? []))
+      }
+      const byId = new Map(evs.map(e => [e.id, e]))
       for (const c of rows) {
         const e = byId.get(c.matched_event_id)
         if (!e || budget <= 0) continue
@@ -193,8 +204,8 @@ async function handleGet(request: Request) {
       for (const r of rows) perEvent.set(r.matched_event_id, (perEvent.get(r.matched_event_id) ?? 0) + 1)
       const ids = [...perEvent.keys()]
       const events = new Map<string, Loose>()
-      for (let i = 0; i < ids.length; i += 300) {
-        const { data } = await db.from('events').select(`id, title, start_date, source, category, ${f.link}`).in('id', ids.slice(i, i + 300))
+      for (let i = 0; i < ids.length; i += 150) {
+        const { data } = await db.from('events').select(`id, title, start_date, source, category, ${f.link}`).in('id', ids.slice(i, i + 150))
         for (const e of (data ?? []) as Loose[]) events.set(e.id, e)
       }
       for (const r of rows) {
@@ -225,8 +236,13 @@ async function handleGet(request: Request) {
 
   // 8. Town-only venues: move shows to the venue their title names, when we already have it.
   {
-    const { data: towns } = await db.from('venues').select('id, name, city').eq('address', 'See venue website').limit(10000)
-    const townVenues = ((towns ?? []) as Loose[]).filter(v => isTownOnlyVenue(v.name, v.city))
+    const towns: Loose[] = []
+    for (let from = 0; from < 20000; from += 1000) {
+      const { data } = await db.from('venues').select('id, name, city').eq('address', 'See venue website').order('id').range(from, from + 999)
+      towns.push(...(data ?? []))
+      if ((data ?? []).length < 1000) break
+    }
+    const townVenues = towns.filter(v => isTownOnlyVenue(v.name, v.city))
     for (const tv of townVenues.slice(0, 200)) {
       const { data: shows } = await db.from('events').select('id, title').eq('venue_id', tv.id).gt('start_date', now).is('merged_into', null).limit(500)
       for (const ev of (shows ?? []) as Loose[]) {
