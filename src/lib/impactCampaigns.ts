@@ -44,3 +44,6 @@ export async function impactTrackingLink(key: string, name: RegExp): Promise<str
 }
 
 export const AXS_NAME = /\baxs\b/i
+// Our AXS UK tracking link on Impact (partner 8313471, ad 1872308, campaign 22439), from the AXS page's "Copy Link"
+// (short link axs-uk.sjv.io/1G0k9B), 23 Dec 2026. Used first; the API lookup is only the fallback.
+export const AXS_TRACKING_LINK = 'https://axs-uk.sjv.io/c/8313471/1872308/22439'
