@@ -269,7 +269,8 @@ export interface CityNewsSyncResult {
   perCity: Array<{ city: string; fetched: number; upserted: number; status: 'ok' | 'error'; error?: string }>
 }
 
-const CITY_DELAY_MS = 300
+// 23 Dec 2026 audit: the news source answered 429 (too many requests) for 1-3 cities a run at 300 ms apart.
+const CITY_DELAY_MS = 1500
 
 // ── Main entry point ─────────────────────────────────────────────────────
 
@@ -290,7 +291,15 @@ async function syncOneFeed(
   const startedAt = new Date().toISOString()
 
   try {
-    const items = await feed.fetch()
+    let items
+    try {
+      items = await feed.fetch()
+    } catch (err) {
+      // Rate-limited: wait and try once more before giving up on this city for the run.
+      if (!/\b429\b/.test(err instanceof Error ? err.message : String(err))) throw err
+      await sleep(6000)
+      items = await feed.fetch()
+    }
     let upserted = 0
     let deleted  = 0
 
