@@ -933,7 +933,8 @@ export async function syncTicketmasterAttractions(
   return out
 }
 
-export const EVENT_CONCURRENCY = 20  // events processed in parallel per TM API page
+export const EVENT_CONCURRENCY = 8   // events processed in parallel per TM API page (was 20: each event makes ~5 database calls, so 20 at once
+                                    // exhausted the database pool at 02:15 UTC on 23 Dec: 33 x 503 + 11 x 522 for everyone, site pages included)
 const SEGMENT_BUDGET_MS = 120_000  // worst-case time for one on-sale (category, band) segment
 
 // ── On-sale-soon fetch ───────────────────────────────────────────────────────

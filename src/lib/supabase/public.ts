@@ -18,6 +18,16 @@ export function createPublicClient() {
   return createSupabaseClient<Database>(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-    { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } },
+    { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false }, global: { fetch: fetchWithTimeout } },
   )
+}
+
+// A public read never waits more than 10 seconds (full audit, 23 Dec 2026: when the database pool was full during the
+// nightly imports, page renders hung until Vercel's 5-minute limit, 39 times; to Googlebot that is a failed
+// connection). With a limit the lookup fails fast, the page's own retry runs, and a cached page keeps being served.
+const PUBLIC_READ_TIMEOUT_MS = 10_000
+const fetchWithTimeout: typeof fetch = (input, init) => {
+  const timeout = AbortSignal.timeout(PUBLIC_READ_TIMEOUT_MS)
+  const signal = init?.signal ? AbortSignal.any([init.signal, timeout]) : timeout
+  return fetch(input, { ...init, signal })
 }
