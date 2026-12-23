@@ -346,7 +346,7 @@ export interface VerifyResult {
   durationMs: number
 }
 
-interface Candidate { id: string; ticketmaster_id: string; title?: string; category: EventCategory; details: Record<string, unknown> | null }
+interface Candidate { id: string; ticketmaster_id: string; title?: string; category: EventCategory; details: Record<string, unknown> | null; see_tickets_affiliate_url?: string | null; gigsberg_affiliate_url?: string | null; stubhub_url?: string | null }
 
 export async function verifyStaleTicketmasterEvents(opts: { deadlineMs: number; maxCandidates?: number }): Promise<VerifyResult> {
   const t0 = Date.now()
@@ -366,7 +366,7 @@ export async function verifyStaleTicketmasterEvents(opts: { deadlineMs: number; 
 
   // Dry run samples the oldest-untouched events (the likely dead ones) without any gating or writes.
   let query = loose.from('events')
-    .select('id, ticketmaster_id, title, category, details')
+    .select('id, ticketmaster_id, title, category, details, see_tickets_affiliate_url, gigsberg_affiliate_url, stubhub_url')
     .not('ticketmaster_id', 'is', null).is('source', null)
     .gte('start_date', new Date().toISOString())
     .in('status', ['upcoming', 'on_sale', 'sold_out', 'postponed'])
@@ -397,8 +397,13 @@ export async function verifyStaleTicketmasterEvents(opts: { deadlineMs: number; 
 
   const markGone = async (c: Candidate) => {
     if (out.removed >= maxRemovals) { out.detail = `removal cap of ${maxRemovals} per run reached; remaining checked next run`; return }
+    // Gone from Ticketmaster is not cancelled (Chris, 23 Dec 2026: Motorpoint Arena Nottingham moved its box office to
+    // Ticketek and 13 real shows were marked cancelled). If another seller still sells it, the show stays live without
+    // the Ticketmaster button. Only with no seller left is it taken off the lists; its page then says it is no longer
+    // listed, not that it is cancelled (eventDetails.ts, removed_from_ticketmaster_at).
+    const elsewhere = !!(c.see_tickets_affiliate_url || c.gigsberg_affiliate_url || c.stubhub_url)
     const { error: upErr } = await loose.from('events').update({
-      status: 'cancelled', last_synced_at: nowIso,
+      ...(elsewhere ? { tickets_url: null } : { status: 'cancelled' }), last_synced_at: nowIso,
       details: { ...(c.details ?? {}), removed_from_ticketmaster_at: nowIso },
     }).eq('id', c.id)
     if (upErr) out.errors++; else out.removed++

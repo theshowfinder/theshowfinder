@@ -203,7 +203,9 @@ export function buildEventFaq(input: FaqInput): FaqItem[] {
   if (cancelled) {
     faq.push({
       q: `Is ${title} still going ahead?`,
-      a: `This event is currently listed as ${input.status}. Check the official ticket seller for the latest on refunds or a new date.`,
+      a: (details as Record<string, unknown> | null | undefined)?.removed_from_ticketmaster_at && input.status === 'cancelled' && !/cancel/i.test(title)
+        ? `This event is no longer listed by Ticketmaster and we can't find another seller for it. That doesn't always mean it's cancelled: check with the venue.`
+        : `This event is currently listed as ${input.status}. Check the official ticket seller for the latest on refunds or a new date.`,
     })
   }
 
