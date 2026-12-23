@@ -9,6 +9,7 @@ import { groupMultiDay, pickDayKeeper, type DayRow } from '@/lib/multiDay'
 import { listingFacts } from '@/lib/listingFacts'
 import { doorsAndStart } from '@/lib/timePairs'
 import { decideEventTime, type TimeClaim } from '@/lib/timeResolve'
+import { matchFixtures, type PlFixture, type PlTeam, type ShowRow } from '@/lib/plFixtures'
 import { londonToUtcIso, eveningFix } from '@/lib/feedImportRules'
 import { isTownOnlyVenue, venueFromTitle } from '@/lib/townOnlyVenue'
 import { findSameVenueInCity } from '@/lib/venueAlias'
@@ -50,7 +51,7 @@ async function handleGet(request: Request) {
   const dry = new URL(request.url).searchParams.get('dry') === '1'
   const db = createAdminClient() as Loose
   const now = new Date().toISOString()
-  const out = { merged: 0, statusFixed: 0, headlinesDropped: 0, daysFolded: 0, factsAdded: 0, timesFixed: 0, timesResolved: 0, timesPending: 0, timeReports: 0, datesFollowed: 0, linksUnmatched: 0, venuesFixed: 0, samples: [] as string[] }
+  const out = { merged: 0, statusFixed: 0, headlinesDropped: 0, daysFolded: 0, factsAdded: 0, timesFixed: 0, timesResolved: 0, timesPending: 0, timeReports: 0, kickoffsSet: 0, fixturesFolded: 0, kickoffsChecked: 0, datesFollowed: 0, linksUnmatched: 0, venuesFixed: 0, samples: [] as string[] }
   // ?steps=6,7 runs only those steps (the 3-hourly freshness run); default is every step.
   const stepsParam = new URL(request.url).searchParams.get('steps')
   const only = stepsParam ? new Set(stepsParam.split(',').map(Number)) : null
@@ -58,6 +59,51 @@ async function handleGet(request: Request) {
   // What must be true, counted before the fixes (site_invariants, migration 152; src/lib/invariants.ts).
   const readInvariants = async () => { const { data, error } = await db.rpc('site_invariants'); return error ? null : data }
   const before = await readInvariants()
+
+  // 0. Official Premier League kick-offs (Geoff, 23 Dec 2026). src/lib/plFixtures.ts. A show matched to a confirmed
+  //    fixture takes its kick-off, any second page for the fixture folds into it, and it is locked against feed times
+  //    and dates (steps 6b and 7 leave it alone), because sellers' own pages can stay stale for weeks.
+  const kickoffLocked = new Set<string>()
+  {
+    const { data: lockedRows } = await db.from('events').select('id').eq('details->>kickoff_source', 'premier-league').gt('start_date', now).limit(2000)
+    for (const r of (lockedRows ?? []) as Loose[]) kickoffLocked.add(r.id)
+  }
+  if (want(0)) {
+    try {
+      const get = async (u: string) => { const r = await fetch(u, { headers: { 'user-agent': 'TheShowFinder fixture check (hello@theshowfinder.com)' }, signal: AbortSignal.timeout(20_000) }); if (!r.ok) throw new Error(`${u} ${r.status}`); return r.json() }
+      const boot = await get('https://fantasy.premierleague.com/api/bootstrap-static/') as { teams: PlTeam[] }
+      const fixtures = (await get('https://fantasy.premierleague.com/api/fixtures/?future=1') as PlFixture[])
+      const horizon = new Date(Date.now() + 200 * 86_400_000).toISOString()
+      const shows: Array<ShowRow & { details: Loose }> = []
+      const seen = new Set<string>()
+      for (const pattern of ['% vs %', '% v %']) {
+        for (let from = 0; from < 20000; from += 1000) {
+          const { data } = await db.from('events').select('id, title, start_date, source, details, tickets_url, see_tickets_affiliate_url, gigsberg_affiliate_url, stubhub_url')
+            .ilike('title', pattern).gt('start_date', now).lt('start_date', horizon).is('merged_into', null).in('status', ['upcoming', 'on_sale', 'sold_out'])
+            .order('id').range(from, from + 999)
+          for (const e of (data ?? []) as Loose[]) {
+            if (seen.has(e.id)) continue
+            seen.add(e.id)
+            shows.push({ id: e.id, title: e.title, start_date: e.start_date, source: e.source, details: e.details, sellers: [e.tickets_url, e.see_tickets_affiliate_url, e.gigsberg_affiliate_url, e.stubhub_url].filter(Boolean).length })
+          }
+          if ((data ?? []).length < 1000) break
+        }
+      }
+      const byId = new Map(shows.map(s => [s.id, s]))
+      for (const m of matchFixtures(boot.teams ?? [], fixtures, shows)) {
+        out.kickoffsChecked++
+        kickoffLocked.add(m.keep.id)
+        if (m.move) { out.kickoffsSet++; if (out.samples.length < 60) out.samples.push(`kick-off: ${m.keep.title} ${m.keep.start_date} -> ${m.kickoff} (Premier League)`) }
+        for (const f of m.fold) { out.fixturesFolded++; if (out.samples.length < 60) out.samples.push(`fixture fold: ${f.title} ${f.start_date} -> ${m.keep.title} ${m.kickoff}`) }
+        if (dry) continue
+        const details = { ...(byId.get(m.keep.id)?.details ?? {}), kickoff_source: 'premier-league', kickoff_fixture: m.fixtureId, kickoff_checked_at: now }
+        await db.from('events').update({ ...(m.move ? { start_date: m.kickoff, doors_time: null } : {}), details, updated_at: now }).eq('id', m.keep.id)
+        for (const f of m.fold) await db.from('events').update({ merged_into: m.keep.id, updated_at: now }).eq('id', f.id)
+      }
+    } catch (err) {
+      out.samples.push(`kick-offs: skipped (${(err as Error).message})`)
+    }
+  }
 
   if (want(1)) {
   // 1. Duplicates.
@@ -216,6 +262,7 @@ async function handleGet(request: Request) {
     }
     let budget = 900
     for (const r of rows) {
+      if (kickoffLocked.has(r.event_id)) continue
       const cur = hhmm(r.start_date), curDoors = r.doors_time && r.doors_time < r.start_date ? hhmm(r.doors_time) : null
       const d = decideEventTime({ title: r.title, source: r.source, category: r.category, current: cur, currentDoors: curDoors, multi_show: r.multi_show, claims: (r.claims ?? []) as TimeClaim[] })
       if (!d) continue
@@ -267,7 +314,7 @@ async function handleGet(request: Request) {
         if (budget <= 0) break
         const e = events.get(r.matched_event_id)
         if (!e || !r.event_date || londonDay(e.start_date) === r.event_date) continue
-        if (e.source === f.source) {
+        if (e.source === f.source && !kickoffLocked.has(e.id)) {
           if (perEvent.get(e.id) !== 1) continue   // two rows on one show: can't tell which date is right
           const time = f.source === 'see_tickets' ? eveningFix(r.event_time, { category: e.category, title: e.title, venue: r.venue }) : r.event_time
           const start = londonToUtcIso(r.event_date, time)
@@ -315,7 +362,7 @@ async function handleGet(request: Request) {
   }
   }
 
-  if (!dry && (out.merged || out.statusFixed || out.headlinesDropped || out.daysFolded || out.factsAdded || out.timesFixed || out.timesResolved || out.datesFollowed || out.linksUnmatched || out.venuesFixed)) {
+  if (!dry && (out.merged || out.statusFixed || out.headlinesDropped || out.daysFolded || out.factsAdded || out.timesFixed || out.timesResolved || out.kickoffsSet || out.fixturesFolded || out.datesFollowed || out.linksUnmatched || out.venuesFixed)) {
     revalidatePath('/events/[slug]', 'page')
     revalidatePath('/cities/[city]', 'page')
     revalidatePath('/')
