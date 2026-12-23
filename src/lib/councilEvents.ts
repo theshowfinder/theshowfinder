@@ -11,6 +11,7 @@
 // marked cancelled, is set to status 'cancelled' (reversible: if the site lists it again the next sweep restores it).
 // Removal is capped per source per run, and a site where most checked pages vanish at once is treated as "the site
 // changed", not "the events went", and nothing is removed.
+import { keepResolvedTimes } from './timeResolve.ts'
 import { createHash } from 'crypto'
 import { createAdminClient } from '@/lib/supabase/admin'
 import type { EventStatus } from './types/database'
@@ -480,7 +481,7 @@ async function refreshSource(db: DbClient, source: LocalEventSource, settings: S
   if (found.complete && Date.now() < deadline) {
     const listed = new Set(found.entries.map(e => e.url))
     const { data: rows } = await loose.from('events')
-      .select('id, title, source_url')
+      .select('id, title, source_url, start_date, doors_time')
       .eq('source', source.event_source)
       .like('source_url', `${source.base_url}%`)
       .gte('start_date', new Date().toISOString())
@@ -497,7 +498,7 @@ async function refreshSource(db: DbClient, source: LocalEventSource, settings: S
 async function verifyEvents(
   parser: string,
   loose: Loose,
-  rows: Array<{ id: string; title: string; source_url: string }>,
+  rows: Array<{ id: string; title: string; source_url: string; start_date?: string | null; doors_time?: string | null }>,
   stats: SourceStats,
   settings: Settings,
   deadline: number,
@@ -529,8 +530,13 @@ async function verifyEvents(
     } else {
       out.stillLive++
       if (settings.mode === 'live') {
-        // A rescheduled event keeps its row; only its date moves.
-        await loose.from('events').update({ start_date: ev.startDate, last_synced_at: new Date().toISOString() }).eq('id', row.id)
+        // A rescheduled event keeps its row; only its date moves. A time the facts check resolved (doors + start from
+        // the sellers, or a seller's time where the council page has none) is kept unless the council page moved it
+        // to another day or gives a genuinely new time (timeResolve.ts keepResolvedTimes).
+        const sameDayNoTime = row.start_date && /T00:00/.test(new Date(Date.parse(ev.startDate)).toLocaleString('sv-SE', { timeZone: 'Europe/London' }).replace(' ', 'T'))
+          && new Date(Date.parse(ev.startDate)).toLocaleDateString('en-CA', { timeZone: 'Europe/London' }) === new Date(Date.parse(row.start_date)).toLocaleDateString('en-CA', { timeZone: 'Europe/London' })
+        const kept = sameDayNoTime ? { start_date: row.start_date as string, doors_time: row.doors_time ?? null } : keepResolvedTimes(row.start_date ? { start_date: row.start_date, doors_time: row.doors_time ?? null } : null, { start_date: ev.startDate, doors_time: null })
+        await loose.from('events').update({ start_date: kept.start_date, last_synced_at: new Date().toISOString() }).eq('id', row.id)
       }
     }
   }
@@ -543,7 +549,7 @@ async function cleanSource(db: DbClient, source: LocalEventSource, settings: Set
   const loose = db as unknown as Loose
   const stats = emptyStats(settings.mode, 'clean')
   const { data: rows } = await loose.from('events')
-    .select('id, title, source_url')
+    .select('id, title, source_url, start_date, doors_time')
     .eq('source', source.event_source)
     .like('source_url', `${source.base_url}%`)
     .gte('start_date', new Date().toISOString())

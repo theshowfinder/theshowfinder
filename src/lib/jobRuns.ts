@@ -11,8 +11,17 @@ function compactSummary(body: unknown): unknown {
   try {
     const text = JSON.stringify(body)
     if (text.length <= MAX_SUMMARY_CHARS) return body
-    const keys = body && typeof body === 'object' ? Object.keys(body as object) : []
-    return { truncated: true, keys, success: (body as { success?: unknown })?.success ?? null }
+    // Too long: keep every count and short value, cut lists (samples) down first, so the numbers are never lost
+    // (23 Dec 2026: the facts check's counts vanished behind {truncated: true}).
+    if (!body || typeof body !== 'object') return { truncated: true }
+    const out: Record<string, unknown> = { truncated: true }
+    for (const [k, v] of Object.entries(body as Record<string, unknown>)) {
+      if (Array.isArray(v)) out[k] = v.slice(0, 5)
+      else if (v && typeof v === 'object') { const t = JSON.stringify(v); out[k] = t.length <= 1500 ? v : t.slice(0, 1500) }
+      else out[k] = typeof v === 'string' && v.length > 300 ? v.slice(0, 300) : v
+    }
+    if (JSON.stringify(out).length > MAX_SUMMARY_CHARS) for (const [k, v] of Object.entries(out)) if (Array.isArray(v)) out[k] = (v as unknown[]).slice(0, 1)
+    return out
   } catch {
     return null
   }

@@ -43,3 +43,6 @@ create or replace view listed_events_with_venue as
           WHERE ((x.id = ewv.id) AND (x.is_addon OR x.merged_into IS NOT NULL))))) AND (NOT (EXISTS ( SELECT 1
            FROM listing_hides h
           WHERE (h.event_id = ewv.id)))));
+
+-- Grant kept explicit (Supabase Data API change, 30 Oct 2026; migrationGrants.test.ts). A replaced view keeps its grants.
+grant select on public.listed_events_with_venue to anon, authenticated, service_role;

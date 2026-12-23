@@ -1,3 +1,4 @@
+import { keepResolvedTimes } from './timeResolve.ts'
 import { parseDoorsTime } from './doorsTime.ts'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { buildFallbackDescription, cleanSourceDescription } from '@/lib/eventDescription'
@@ -689,6 +690,9 @@ async function upsertEvent(
   // Keep a real photo we found for the show (fill-event-photos, 18 Dec 2026) when Ticketmaster only has its generic
   // category picture ('/dam/c/') for it.
   if (existing?.image_url && isStockTmImage(eventData.image_url) && !isStockTmImage(existing.image_url)) eventData.image_url = existing.image_url
+
+  // A resolved doors + start (facts check, timeResolve.ts) is not undone by Ticketmaster re-sending its one time.
+  { const kept = keepResolvedTimes(existing, eventData); eventData.start_date = kept.start_date; eventData.doors_time = kept.doors_time }
 
   // Brand-new event: skip extra time slots of the same title at the same venue
   // on the same day (timed-entry attractions list dozens per day).

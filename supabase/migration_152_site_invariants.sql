@@ -1,3 +1,33 @@
+-- Every seller's time for each live show on the same day (Chris, 23 Dec 2026: one import says 6, another 6.30).
+-- The facts check turns these into one doors + start (src/lib/timeResolve.ts). multi_show marks a day with more than
+-- one performance of the same title at the venue (matinee + evening, early + late show): those are left alone.
+create or replace function facts_time_claims()
+returns table (event_id uuid, title text, source text, category text, start_date timestamptz, doors_time timestamptz, multi_show boolean, claims json)
+language sql stable security definer set search_path = public as $$
+  with live as (
+    select e.id, e.title, e.source, e.category, e.start_date, e.doors_time,
+           (e.start_date at time zone 'Europe/London')::date d,
+           count(*) over (partition by e.venue_id, (e.start_date at time zone 'Europe/London')::date, lower(regexp_replace(e.title, '[^a-zA-Z0-9]+', '', 'g'))) n
+    from events e
+    where e.start_date > now() and e.status in ('upcoming', 'on_sale', 'sold_out') and e.merged_into is null
+  ),
+  c as (
+    select matched_event_id eid, 'see_tickets' src, event_date, substring(event_time from '(\d{1,2}:\d{2})') t, name from see_tickets_catalogue_events
+      where gone_at is null and matched_event_id is not null and event_date >= current_date
+    union all select matched_event_id, 'gigsberg', event_date, to_char(event_time, 'HH24:MI'), name from gigsberg_catalogue_events
+      where gone_at is null and matched_event_id is not null and event_date >= current_date
+    union all select matched_event_id, 'stubhub', event_date, coalesce(to_char(event_start at time zone 'Europe/London', 'HH24:MI'), substring(event_time from '(\d{1,2}:\d{2})')), name from stubhub_catalogue_events
+      where gone_at is null and matched_event_id is not null and event_date >= current_date
+  )
+  select l.id, l.title, l.source, l.category, l.start_date, l.doors_time, l.n > 1,
+         json_agg(json_build_object('source', c.src, 'hhmm', c.t, 'title', c.name))
+  from live l join c on c.eid = l.id and c.event_date = l.d
+  where c.t is not null and c.t <> '00:00'
+  group by l.id, l.title, l.source, l.category, l.start_date, l.doors_time, l.n
+  order by l.id
+$$;
+grant execute on function facts_time_claims() to service_role;
+
 -- Migration 152 (23 Dec 2026): things that must stay true on the site, counted (Chris: "When we do something we need
 -- to make sure it's actually done"). Each count should be 0 after the nightly facts check; anything left is shown in
 -- Admin -> Health, the alert email and the Monday report (src/lib/invariants.ts). Read-only.

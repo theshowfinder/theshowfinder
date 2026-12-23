@@ -8,6 +8,7 @@ import { cancelledByTitle, postponedByTitle } from '@/lib/ticketmasterStatus'
 import { groupMultiDay, pickDayKeeper, type DayRow } from '@/lib/multiDay'
 import { listingFacts } from '@/lib/listingFacts'
 import { doorsAndStart } from '@/lib/timePairs'
+import { decideEventTime, type TimeClaim } from '@/lib/timeResolve'
 import { londonToUtcIso, eveningFix } from '@/lib/feedImportRules'
 import { isTownOnlyVenue, venueFromTitle } from '@/lib/townOnlyVenue'
 import { findSameVenueInCity } from '@/lib/venueAlias'
@@ -49,7 +50,7 @@ async function handleGet(request: Request) {
   const dry = new URL(request.url).searchParams.get('dry') === '1'
   const db = createAdminClient() as Loose
   const now = new Date().toISOString()
-  const out = { merged: 0, statusFixed: 0, headlinesDropped: 0, daysFolded: 0, factsAdded: 0, timesFixed: 0, datesFollowed: 0, linksUnmatched: 0, venuesFixed: 0, samples: [] as string[] }
+  const out = { merged: 0, statusFixed: 0, headlinesDropped: 0, daysFolded: 0, factsAdded: 0, timesFixed: 0, timesResolved: 0, timesPending: 0, timeReports: 0, datesFollowed: 0, linksUnmatched: 0, venuesFixed: 0, samples: [] as string[] }
   // ?steps=6,7 runs only those steps (the 3-hourly freshness run); default is every step.
   const stepsParam = new URL(request.url).searchParams.get('steps')
   const only = stepsParam ? new Set(stepsParam.split(',').map(Number)) : null
@@ -201,6 +202,38 @@ async function handleGet(request: Request) {
       await db.from('events').update({ merged_into: p.seller_id, updated_at: now }).eq('id', p.council_id).or(`merged_into.is.null,merged_into.eq.${p.seller_id}`)
     }
   }
+  // 6b. Every seller's time for the same show, resolved into one doors + start (Chris, 23 Dec 2026: "one import says
+  //     6 and one says 6.30"). Rules in src/lib/timeResolve.ts; stable, so a show never flips between two times.
+  {
+    const hhmm = (iso: string | null) => iso ? new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(iso)) : null
+    const day = (iso: string) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/London', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(iso))
+    const rows: Loose[] = []
+    for (let from = 0; from < 60000; from += 1000) {
+      const { data, error } = await db.rpc('facts_time_claims').range(from, from + 999)
+      if (error) { out.samples.push(`times: claims skipped (${error.message}; run migration 152)`); break }
+      rows.push(...(data ?? []))
+      if ((data ?? []).length < 1000) break
+    }
+    let budget = 900
+    for (const r of rows) {
+      const cur = hhmm(r.start_date), curDoors = r.doors_time && r.doors_time < r.start_date ? hhmm(r.doors_time) : null
+      const d = decideEventTime({ title: r.title, source: r.source, category: r.category, current: cur, currentDoors: curDoors, multi_show: r.multi_show, claims: (r.claims ?? []) as TimeClaim[] })
+      if (!d) continue
+      if ('report' in d) {
+        out.timeReports++
+        if (out.samples.length < 120) out.samples.push(`time to check: ${r.title} ${day(r.start_date)}: ${d.report}`)
+        continue
+      }
+      if (budget <= 0) { out.timesPending++; continue }
+      const date = day(r.start_date)
+      const start = londonToUtcIso(date, d.start)
+      const doors = d.doors && d.doors < d.start ? londonToUtcIso(date, d.doors) : null
+      budget--; out.timesResolved++
+      if (out.samples.length < 110) out.samples.push(`time: ${r.title} ${date} ${cur}${curDoors ? ` (doors ${curDoors})` : ''} -> ${doors ? `doors ${d.doors} ` : ''}start ${d.start} [${d.how}]`)
+      if (dry) continue
+      await db.from('events').update({ start_date: start, doors_time: doors, updated_at: now }).eq('id', r.event_id)
+    }
+  }
   }
 
   if (want(7)) {
@@ -282,7 +315,7 @@ async function handleGet(request: Request) {
   }
   }
 
-  if (!dry && (out.merged || out.statusFixed || out.headlinesDropped || out.daysFolded || out.factsAdded || out.timesFixed || out.datesFollowed || out.linksUnmatched || out.venuesFixed)) {
+  if (!dry && (out.merged || out.statusFixed || out.headlinesDropped || out.daysFolded || out.factsAdded || out.timesFixed || out.timesResolved || out.datesFollowed || out.linksUnmatched || out.venuesFixed)) {
     revalidatePath('/events/[slug]', 'page')
     revalidatePath('/cities/[city]', 'page')
     revalidatePath('/')
