@@ -25,7 +25,9 @@ export async function fillEventPhotos(opts: { dryRun?: boolean } = {}): Promise<
   const stock = await fetchAllPages<any>((from, to) => db.from('events')
     .select('id, title, image_url, event_artists(artist_id, is_headliner)')
     .gte('start_date', nowIso).is('merged_into', null)
-    .or('image_url.like.%ticketm.net/dam/c/%,image_url.like.%stubcloudstatic.com%,image_url.like.%ebayimg.com%')
+    // Also shows with only our category placeholder or no picture at all (full audit, 23 Dec 2026: 7,583 shows, 1,441 of
+    // them by an act whose photo we already hold; See Tickets' feed sends 70-pixel thumbnails).
+    .or('image_url.like.%ticketm.net/dam/c/%,image_url.like.%stubcloudstatic.com%,image_url.like.%ebayimg.com%,image_url.like.%/event-fallbacks/%,image_url.is.null')
     .order('id').range(from, to))
   const res: FillPhotosResult = { dryRun: !!opts.dryRun, stockShows: stock.length, filled: 0, artistsUpdated: 0, stubhubRemoved: 0, bySource: {}, left: 0, examples: [] }
   if (!stock.length) return res
