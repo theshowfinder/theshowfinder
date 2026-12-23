@@ -29,7 +29,8 @@ function fitTitle(a: { title: string; venueStr: string | null; venueName?: strin
 // Titles promise only what the page has (Chris, 18 Dec 2026: "I don't want to mislead people"). Until then every gig in
 // the next 30 days said "Set Times" although almost none of the pages had set times. Now:
 //  • "Set Times" only when the listing gives act-by-act times (showTimes.parseActTimes);
-//  • otherwise "Start Time" when we hold the real listed start time;
+//  • otherwise "Start Time" only when we know the time is the start (timeTruth.ts, 23 Dec 2026: Ticketmaster's single
+//    time is often doors, and a premium package's is its arrival time);
 //  • only for gigs, comedy and nights out in the next 30 days; everything else keeps the plain title.
 const TIMED_CATEGORIES = new Set(['concert', 'comedy', 'festival', 'club', 'nightlife'])
 
@@ -52,9 +53,14 @@ function joinNames(n: string[]): string {
   return n.length <= 1 ? (n[0] ?? '') : `${n.slice(0, -1).join(', ')} and ${n[n.length - 1]}`
 }
 
-export function eventSeoDescription(a: { title: string; venueName: string | null; city: string | null; dateStr: string; doors: string | null; start: string | null; support?: string[] | null; finish?: string | null; hasActTimes?: boolean }): string {
+export function eventSeoDescription(a: { title: string; venueName: string | null; city: string | null; dateStr: string; doors: string | null; start: string | null; support?: string[] | null; finish?: string | null; hasActTimes?: boolean; timeKind?: 'start' | 'premium' | 'listed' | 'none' }): string {
   const where = a.venueName ? ` at ${a.venueName}${a.city && !a.venueName.toLowerCase().includes(a.city.toLowerCase()) ? `, ${a.city}` : ''}` : ''
-  const times = a.doors && a.start ? ` Doors ${a.doors}, show ${a.start}.` : a.start ? ` Starts ${a.start}.` : a.doors ? ` Doors ${a.doors}.` : ''
+  // Only a time we know is the start is called the start (timeTruth.ts, 23 Dec 2026).
+  const kind = a.timeKind ?? 'start'
+  const times = a.doors && a.start && kind === 'start' ? ` Doors ${a.doors}, show ${a.start}.`
+    : a.start && kind === 'start' ? ` Starts ${a.start}.`
+    : a.start && kind === 'listed' ? ` Listed time ${a.start}.`
+    : a.doors ? ` Doors ${a.doors}.` : ''
   const finish = a.finish ? ` Finishes by ${a.finish}.` : ''
   const support = a.support?.length ? ` With ${joinNames(a.support.slice(0, 2))}.` : ''
   // Say only what the page has: set times only when the listing gives them.

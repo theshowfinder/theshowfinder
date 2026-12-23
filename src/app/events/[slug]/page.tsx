@@ -78,6 +78,7 @@ import { multiDayStem, multiDayLabel, datesConfirmed, sortDayOptions, isPass } f
 import { stationsNearVenue } from '@/lib/venueStations'
 import { stationLabel } from '@/lib/nearestStations'
 import { glanceFacts } from '@/lib/glanceFacts'
+import { timeKind as showTimeKind, timeLabel, timeNote } from '@/lib/timeTruth'
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -457,14 +458,15 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
   const daysAway = Math.floor((Date.parse(event.start_date) - Date.now()) / 86_400_000)
   // A multi-day event's page is about the whole event (all days folded here), not just its first day.
   const metaDays = await getDayOptions(event)
-  const title = eventSeoTitle({ title: displayTitle(metaDays.length ? multiDayStem(event.title) ?? event.title : event.title), venueStr, venueName: venue?.name ?? null, shortDate, daysAway, category: event.category, hasStart: !!londonTimeOrNull(event.start_date), hasActTimes: !!event.act_times?.length })
+  const metaTimeKind = showTimeKind({ title: event.title, start: londonTimeOrNull(event.start_date), doors: event.doors_time ? fmtTime(event.doors_time) : null, source: event.source, hasActTimes: !!event.act_times?.length })
+  const title = eventSeoTitle({ title: displayTitle(metaDays.length ? multiDayStem(event.title) ?? event.title : event.title), venueStr, venueName: venue?.name ?? null, shortDate, daysAway, category: event.category, hasStart: metaTimeKind === 'start', hasActTimes: !!event.act_times?.length })
 
   const description = venue
     ? eventSeoDescription({
         title: displayTitle(event.title), venueName: venue.name, city: venue.city, dateStr,
         doors: event.doors_time ? fmtTime(event.doors_time) : null, start: londonTimeOrNull(event.start_date),
         support: event.details?.support ?? null,
-        finish: event.finish_time ?? null, hasActTimes: !!event.act_times?.length,
+        finish: event.finish_time ?? null, hasActTimes: !!event.act_times?.length, timeKind: metaTimeKind,
       })
     : event.description ?? `${event.title} — find tickets on TheShowFinder`
 
@@ -703,6 +705,9 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
     .sort((a, b) => a.order - b.order)
 
   const doorsLabel = event.doors_time ? fmtTime(event.doors_time) : null
+  // What the listed time really is: the start only when we know it (src/lib/timeTruth.ts, 23 Dec 2026).
+  const pageTimeKind = showTimeKind({ title: event.title, start: fmtTime(event.start_date), doors: doorsLabel, source: event.source, hasActTimes: !!event.act_times?.length })
+  const pageTimeNote = timeNote(pageTimeKind, event.tickets_url ? 'Ticketmaster' : null)
   const venue = event.venue
   // Nearest rail station and Underground/tram stop (NaPTAN, straight-line): src/lib/nearestStations.ts.
   const nearStations = stationsNearVenue(venue)
@@ -711,7 +716,7 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
     : null
   // At a glance (Chris, 21 Dec 2026: a clear fact box at the top of every show page). Only facts we hold.
   const glance = isEventPast(event.start_date) || isCancelledOrPostponed ? [] : glanceFacts({
-    start: fmtTime(event.start_date), doors: doorsLabel, finish: event.finish_time ?? null,
+    start: fmtTime(event.start_date), startLabel: timeLabel(pageTimeKind), doors: doorsLabel, finish: event.finish_time ?? null,
     support: event.details?.support, age: event.details?.age,
     station: nearStations[0] ? stationLabel(nearStations[0]) : null,
     sellers: sellerCount, soldOut: event.status === 'sold_out',
@@ -792,6 +797,7 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
     city: venue?.city ?? null,
     dateLabel: fmtDate(event.start_date),
     startLabel: fmtTime(event.start_date),
+    timeKind: pageTimeKind,
     doorsLabel,
     finishLabel: event.finish_time ?? null,
     actTimes: event.act_times ?? [],
@@ -1116,8 +1122,9 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
                 </div>
                 {fmtTime(event.start_date) && (
                   <div className="bg-white border border-slate-200 rounded-xl p-4">
-                    <dt className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-1">Start time</dt>
+                    <dt className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-1">{pageTimeKind === 'start' ? 'Start time' : timeLabel(pageTimeKind)}</dt>
                     <dd className="font-semibold text-slate-800">{fmtTime(event.start_date)}</dd>
+                    {pageTimeNote && <dd className="text-xs text-slate-500 mt-1 leading-snug">{pageTimeNote}</dd>}
                   </div>
                 )}
                 {event.doors_time && (

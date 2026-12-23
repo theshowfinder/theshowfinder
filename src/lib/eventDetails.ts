@@ -154,6 +154,8 @@ export interface FaqInput {
   city: string | null
   dateLabel: string          // e.g. "Saturday 24 October 2026"
   startLabel: string | null  // e.g. "19:30"; null when the start time is not known
+  /** What that time is (timeTruth.ts): only 'start' is called the start time. */
+  timeKind?: 'start' | 'premium' | 'listed' | 'none'
   doorsLabel: string | null  // e.g. "18:30"
   status: string
   details: EventDetails | null
@@ -191,6 +193,7 @@ export function ruleNamesAnotherShow(rule: string, title: string, venueName?: st
 
 export function buildEventFaq(input: FaqInput): FaqItem[] {
   const { title, venueName, venueAddress, city, dateLabel, startLabel, doorsLabel, details, venueDetails, providerNames } = input
+  const kind = input.timeKind ?? 'start'
   const finish = input.finishLabel ? ` The listing says it finishes by ${input.finishLabel}.` : ''
   const acts = input.actTimes ?? []
   const faq: FaqItem[] = []
@@ -212,9 +215,14 @@ export function buildEventFaq(input: FaqInput): FaqItem[] {
   } else {
   faq.push({
     q: `What time does ${title} start?`,
-    a: doorsLabel
-      ? `${title} is on ${dateLabel}${where ? ` at ${where}` : ''}. Doors open at ${doorsLabel} and the show is listed to start at ${startLabel} (UK time).`
-      : `${title} is on ${dateLabel}${where ? ` at ${where}` : ''}. The listed start time is ${startLabel} (UK time).`,
+    // Only a time we know is the start is called the start (timeTruth.ts, 23 Dec 2026).
+    a: kind === 'premium'
+      ? `${title} is on ${dateLabel}${where ? ` at ${where}` : ''}. The time listed here, ${startLabel} (UK time), is when the premium package begins; the show itself starts later, so check your ticket.`
+      : doorsLabel && kind === 'start'
+        ? `${title} is on ${dateLabel}${where ? ` at ${where}` : ''}. Doors open at ${doorsLabel} and the show starts at ${startLabel} (UK time).`
+        : kind === 'start'
+          ? `${title} is on ${dateLabel}${where ? ` at ${where}` : ''}. The show starts at ${startLabel} (UK time).`
+          : `${title} is on ${dateLabel}${where ? ` at ${where}` : ''}. The seller lists ${startLabel} (UK time). For many shows that is when doors open, so check your ticket for the start time.`,
   })
 
   faq.push({
@@ -222,8 +230,8 @@ export function buildEventFaq(input: FaqInput): FaqItem[] {
     a: acts.length
       ? `From the listing: ${acts.map(a => `${a.act} at ${a.time}`).join(', ')}${doorsLabel ? `, with doors at ${doorsLabel}` : ''}.${finish} Times can change on the night, so check the venue's social channels on the day.`
       : doorsLabel
-      ? `Set times for ${title} haven't been published yet. Doors open at ${doorsLabel} and the listed start is ${startLabel}.${finish} Running orders are usually confirmed by the venue or artist closer to the date, so check their social channels, and arrive for doors if you want to catch the support.`
-      : `Set times for ${title} haven't been published yet. The listed start is ${startLabel}.${finish} Running orders are usually confirmed by the venue or artist closer to the date, so check their social channels.`,
+      ? `Set times for ${title} haven't been published yet. Doors open at ${doorsLabel} and the show starts at ${startLabel}.${finish} Running orders are usually confirmed by the venue or artist closer to the date, so check their social channels, and arrive for doors if you want to catch the support.`
+      : `Set times for ${title} haven't been published yet. The seller lists ${startLabel}${kind === 'listed' ? ', which may be when doors open' : ''}.${finish} Running orders are usually confirmed by the venue or artist closer to the date, so check their social channels.`,
   })
   }
 

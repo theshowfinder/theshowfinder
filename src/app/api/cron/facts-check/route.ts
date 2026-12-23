@@ -7,6 +7,7 @@ import { sellerCount } from '@/lib/pageValue'
 import { cancelledByTitle, postponedByTitle } from '@/lib/ticketmasterStatus'
 import { groupMultiDay, pickDayKeeper, type DayRow } from '@/lib/multiDay'
 import { listingFacts } from '@/lib/listingFacts'
+import { doorsAndStart } from '@/lib/timePairs'
 
 export const maxDuration = 300
 export const dynamic = 'force-dynamic'
@@ -23,6 +24,10 @@ export const dynamic = 'force-dynamic'
 //  5. Facts from the seller's listing (Chris, 21 Dec 2026: raise pages to the bar with real facts): the See Tickets row
 //     matched to a show gives its support act, an age limit and a doors time the show did not have yet
 //     (src/lib/listingFacts.ts). Only fills gaps, never overwrites. Up to 800 shows a night until all are done.
+//  6. Doors and start from two listings (23 Dec 2026, Geoff): a seller's listing and a council listing of the same show
+//     on the same day, 15 minutes to 2 hours apart. The earlier time is doors, the later the start; the council copy is
+//     folded into the seller's (facts_time_pairs, migration 151; src/lib/timePairs.ts). Re-applied every night, so the
+//     2am Ticketmaster sync putting its single time back does not undo it.
 // ?dry=1 reports without changing anything.
 type Loose = any // eslint-disable-line @typescript-eslint/no-explicit-any
 const LINKS = ['tickets_url', 'see_tickets_affiliate_url', 'gigsberg_affiliate_url', 'stubhub_url', 'ttd_url', 'own_ticket_url'] as const
@@ -33,7 +38,7 @@ async function handleGet(request: Request) {
   const dry = new URL(request.url).searchParams.get('dry') === '1'
   const db = createAdminClient() as Loose
   const now = new Date().toISOString()
-  const out = { merged: 0, statusFixed: 0, headlinesDropped: 0, daysFolded: 0, factsAdded: 0, samples: [] as string[] }
+  const out = { merged: 0, statusFixed: 0, headlinesDropped: 0, daysFolded: 0, factsAdded: 0, timesFixed: 0, samples: [] as string[] }
 
   // 1. Duplicates.
   const { data: groups, error: gErr } = await db.rpc('facts_duplicate_groups')
@@ -139,7 +144,25 @@ async function handleGet(request: Request) {
     }
   }
 
-  if (!dry && (out.merged || out.statusFixed || out.headlinesDropped || out.daysFolded || out.factsAdded)) {
+  // 6. Doors and start from a seller listing plus a council listing.
+  {
+    const { data: pairs, error: pErr } = await db.rpc('facts_time_pairs')
+    if (pErr) out.samples.push(`times: skipped (${pErr.message}; run migration 151)`)
+    const done = new Set<string>()
+    for (const p of (pairs ?? []) as Array<{ council_id: string; seller_id: string; council_start: string; seller_start: string }>) {
+      if (done.has(p.council_id)) continue
+      done.add(p.council_id)
+      const t = doorsAndStart(p.council_start, p.seller_start)
+      if (!t) continue
+      out.timesFixed++
+      if (out.samples.length < 70) out.samples.push(`times: ${p.seller_id} doors ${t.doors.slice(11, 16)} start ${t.start.slice(11, 16)} UTC`)
+      if (dry) continue
+      await db.from('events').update({ start_date: t.start, doors_time: t.doors, updated_at: now }).eq('id', p.seller_id)
+      await db.from('events').update({ merged_into: p.seller_id, updated_at: now }).eq('id', p.council_id).or(`merged_into.is.null,merged_into.eq.${p.seller_id}`)
+    }
+  }
+
+  if (!dry && (out.merged || out.statusFixed || out.headlinesDropped || out.daysFolded || out.factsAdded || out.timesFixed)) {
     revalidatePath('/events/[slug]', 'page')
     revalidatePath('/cities/[city]', 'page')
     revalidatePath('/')

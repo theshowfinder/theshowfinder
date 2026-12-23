@@ -4,6 +4,8 @@
 
 export interface GlanceInput {
   start: string | null          // "19:30" or null when the listing has no real time
+  /** What the time is (timeTruth.ts): 'listed' and 'premium' are not called the start. */
+  startLabel?: string
   doors: string | null
   finish: string | null
   support: string[] | null | undefined
@@ -27,7 +29,7 @@ export function shortAge(age: string | null | undefined): string | null {
 
 export function glanceFacts(g: GlanceInput): GlanceFact[] {
   const out: GlanceFact[] = []
-  const times = [g.doors ? `Doors ${g.doors}` : null, g.start ? `Starts ${g.start}` : null, g.finish ? `Ends by ${g.finish}` : null].filter(Boolean)
+  const times = [g.doors ? `Doors ${g.doors}` : null, g.start ? `${g.startLabel ?? 'Starts'} ${g.start}` : null, g.finish ? `Ends by ${g.finish}` : null].filter(Boolean)
   if (times.length) out.push({ icon: '🕖', text: times.join(' · ') })
   const support = (g.support ?? []).filter(Boolean)
   if (support.length) out.push({ icon: '🎤', text: `With ${support.slice(0, 3).join(', ')}${support.length > 3 ? ` and ${support.length - 3} more` : ''}` })

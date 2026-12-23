@@ -25,6 +25,7 @@ import { isSameShow } from './venueFamily'
 import { canonicalVenueId, findSameVenueInCity } from './venueAlias'
 import { ukDate } from './ukTime'
 import { cleanThirdPartyLink } from './ownLinkAffiliate'
+import { isTownOnlyVenue, venueFromTitle } from './townOnlyVenue'
 
 type DbClient = ReturnType<typeof createAdminClient>
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -215,7 +216,21 @@ async function discoverSitemap(source: LocalEventSource): Promise<{ entries: Sit
 const venueCache = new Map<string, string>()
 
 async function findOrCreateVenue(db: DbClient, ev: ScrapedLocalEvent, city: string): Promise<string | null> {
-  const slug = slugify(`${ev.venueName}-${city}`)
+  // A listing that gives only the town as its venue (23 Dec 2026, Geoff: The Old Vol and The Anchor were shown at a
+  // city-centre restaurant's address): take the venue from the title when it names one, and never give a town-only
+  // venue an address, postcode or position (src/lib/townOnlyVenue.ts).
+  let venueName = ev.venueName
+  let address = ev.address, postcode = ev.postcode, lat = ev.lat, lng = ev.lng
+  if (isTownOnlyVenue(ev.venueName, city, ev.city ? [ev.city] : [])) {
+    address = null; postcode = null; lat = null; lng = null
+    const named = venueFromTitle(ev.title)
+    if (named) {
+      const known = await findSameVenueInCity(db, named, city, null)
+      if (known) return known
+      if (/^the\s/i.test(named)) venueName = named
+    }
+  }
+  const slug = slugify(`${venueName}-${city}`)
   const cached = venueCache.get(slug)
   if (cached) return cached
   const { data: existing } = await db.from('venues').select('id').eq('slug', slug).maybeSingle()
@@ -226,12 +241,12 @@ async function findOrCreateVenue(db: DbClient, ev: ScrapedLocalEvent, city: stri
   }
   // Council feeds name venues their own way ("Chalk" for Ticketmaster's "Chalk, Brighton", "The Bodega" for "The
   // Bodega, Nottingham"): reuse that record instead of creating a second venue page for the same place.
-  const same = await findSameVenueInCity(db, ev.venueName, city, ev.postcode)
+  const same = await findSameVenueInCity(db, venueName, city, postcode)
   if (same) { venueCache.set(slug, same); return same }
 
   const { data, error } = await db
     .from('venues')
-    .insert({ name: ev.venueName, slug, address: ev.address ?? 'See venue website', city, postcode: ev.postcode ?? '', country: 'GB', lat: ev.lat, lng: ev.lng })
+    .insert({ name: venueName, slug, address: address ?? 'See venue website', city, postcode: postcode ?? '', country: 'GB', lat, lng })
     .select('id')
     .single()
 
@@ -242,7 +257,7 @@ async function findOrCreateVenue(db: DbClient, ev: ScrapedLocalEvent, city: stri
       if (id) venueCache.set(slug, id)
       return id
     }
-    console.error(`[local-events] venue insert failed for "${ev.venueName}": ${error.message}`)
+    console.error(`[local-events] venue insert failed for "${venueName}": ${error.message}`)
     return null
   }
   if (data?.id) venueCache.set(slug, data.id)

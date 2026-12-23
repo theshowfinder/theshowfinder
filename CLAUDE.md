@@ -24,3 +24,13 @@ grant select on public.<name> to anon, authenticated;
 
 Server-only tables (state, logs, admin) get the service_role grant only, plus RLS enabled. `npm test` (src/lib/migrationGrants.test.ts) fails if a migration from 079 onwards is missing the service_role grant.
 
+
+## Geoff's reports become rules (Chris, 23 Dec 2026)
+Geoff checks show pages against arena, promoter and venue websites. Every pattern he finds is fixed across the whole
+site by a rule (facts check, importer or page logic), not one show at a time, and gets a test. So far:
+- Ticketmaster's single time is often doors; premium packages give an arrival time. Only a time we know is the start
+  is called the start (src/lib/timeTruth.ts).
+- Seller + council listings of one show 15 min-2 h apart: earlier = doors, later = start (src/lib/timePairs.ts,
+  facts check step 6, migration 151).
+- Tourism listings naming only the town: never give that venue an address; take the venue from the title
+  (src/lib/townOnlyVenue.ts).
