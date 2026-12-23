@@ -9,6 +9,8 @@ import { groupMultiDay, pickDayKeeper, type DayRow } from '@/lib/multiDay'
 import { listingFacts } from '@/lib/listingFacts'
 import { doorsAndStart } from '@/lib/timePairs'
 import { londonToUtcIso, eveningFix } from '@/lib/feedImportRules'
+import { isTownOnlyVenue, venueFromTitle } from '@/lib/townOnlyVenue'
+import { findSameVenueInCity } from '@/lib/venueAlias'
 
 export const maxDuration = 300
 export const dynamic = 'force-dynamic'
@@ -33,6 +35,8 @@ export const dynamic = 'force-dynamic'
 //     no longer matches the show they are linked to. A show we made from that feed follows the feed's new date
 //     (rescheduled gigs, football moved for TV: 78 See Tickets and 43 Gigsberg shows had the old date). A link on
 //     another seller's show is taken off and the row goes back to review: it is for a different date.
+//  8. Shows filed under a town-only venue ("Bath", "Sheffield": 544 shows) whose title names a venue we already have
+//     ("... at Komedia Bath", "... at The Mission Theatre") move to that venue. Never creates venues.
 // ?dry=1 reports without changing anything.
 type Loose = any // eslint-disable-line @typescript-eslint/no-explicit-any
 const LINKS = ['tickets_url', 'see_tickets_affiliate_url', 'gigsberg_affiliate_url', 'stubhub_url', 'ttd_url', 'own_ticket_url'] as const
@@ -43,7 +47,7 @@ async function handleGet(request: Request) {
   const dry = new URL(request.url).searchParams.get('dry') === '1'
   const db = createAdminClient() as Loose
   const now = new Date().toISOString()
-  const out = { merged: 0, statusFixed: 0, headlinesDropped: 0, daysFolded: 0, factsAdded: 0, timesFixed: 0, datesFollowed: 0, linksUnmatched: 0, samples: [] as string[] }
+  const out = { merged: 0, statusFixed: 0, headlinesDropped: 0, daysFolded: 0, factsAdded: 0, timesFixed: 0, datesFollowed: 0, linksUnmatched: 0, venuesFixed: 0, samples: [] as string[] }
 
   // 1. Duplicates.
   const { data: groups, error: gErr } = await db.rpc('facts_duplicate_groups')
@@ -219,7 +223,25 @@ async function handleGet(request: Request) {
     }
   }
 
-  if (!dry && (out.merged || out.statusFixed || out.headlinesDropped || out.daysFolded || out.factsAdded || out.timesFixed || out.datesFollowed || out.linksUnmatched)) {
+  // 8. Town-only venues: move shows to the venue their title names, when we already have it.
+  {
+    const { data: towns } = await db.from('venues').select('id, name, city').eq('address', 'See venue website').limit(10000)
+    const townVenues = ((towns ?? []) as Loose[]).filter(v => isTownOnlyVenue(v.name, v.city))
+    for (const tv of townVenues.slice(0, 200)) {
+      const { data: shows } = await db.from('events').select('id, title').eq('venue_id', tv.id).gt('start_date', now).is('merged_into', null).limit(500)
+      for (const ev of (shows ?? []) as Loose[]) {
+        const named = venueFromTitle(ev.title)
+        if (!named) continue
+        const target = await findSameVenueInCity(db, named, tv.city, null)
+        if (!target || target === tv.id) continue
+        out.venuesFixed++
+        if (out.samples.length < 100) out.samples.push(`venue: ${ev.title} -> ${named}`)
+        if (!dry) await db.from('events').update({ venue_id: target, updated_at: now }).eq('id', ev.id)
+      }
+    }
+  }
+
+  if (!dry && (out.merged || out.statusFixed || out.headlinesDropped || out.daysFolded || out.factsAdded || out.timesFixed || out.datesFollowed || out.linksUnmatched || out.venuesFixed)) {
     revalidatePath('/events/[slug]', 'page')
     revalidatePath('/cities/[city]', 'page')
     revalidatePath('/')
