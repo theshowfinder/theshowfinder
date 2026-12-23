@@ -8,6 +8,7 @@ import { cancelledByTitle, postponedByTitle } from '@/lib/ticketmasterStatus'
 import { groupMultiDay, pickDayKeeper, type DayRow } from '@/lib/multiDay'
 import { listingFacts } from '@/lib/listingFacts'
 import { doorsAndStart } from '@/lib/timePairs'
+import { londonToUtcIso, eveningFix } from '@/lib/feedImportRules'
 
 export const maxDuration = 300
 export const dynamic = 'force-dynamic'
@@ -28,6 +29,10 @@ export const dynamic = 'force-dynamic'
 //     on the same day, 15 minutes to 2 hours apart. The earlier time is doors, the later the start; the council copy is
 //     folded into the seller's (facts_time_pairs, migration 151; src/lib/timePairs.ts). Re-applied every night, so the
 //     2am Ticketmaster sync putting its single time back does not undo it.
+//  7. Seller listings whose date moved (full site check, 23 Dec 2026): See Tickets / Gigsberg / StubHub rows whose date
+//     no longer matches the show they are linked to. A show we made from that feed follows the feed's new date
+//     (rescheduled gigs, football moved for TV: 78 See Tickets and 43 Gigsberg shows had the old date). A link on
+//     another seller's show is taken off and the row goes back to review: it is for a different date.
 // ?dry=1 reports without changing anything.
 type Loose = any // eslint-disable-line @typescript-eslint/no-explicit-any
 const LINKS = ['tickets_url', 'see_tickets_affiliate_url', 'gigsberg_affiliate_url', 'stubhub_url', 'ttd_url', 'own_ticket_url'] as const
@@ -38,7 +43,7 @@ async function handleGet(request: Request) {
   const dry = new URL(request.url).searchParams.get('dry') === '1'
   const db = createAdminClient() as Loose
   const now = new Date().toISOString()
-  const out = { merged: 0, statusFixed: 0, headlinesDropped: 0, daysFolded: 0, factsAdded: 0, timesFixed: 0, samples: [] as string[] }
+  const out = { merged: 0, statusFixed: 0, headlinesDropped: 0, daysFolded: 0, factsAdded: 0, timesFixed: 0, datesFollowed: 0, linksUnmatched: 0, samples: [] as string[] }
 
   // 1. Duplicates.
   const { data: groups, error: gErr } = await db.rpc('facts_duplicate_groups')
@@ -162,7 +167,59 @@ async function handleGet(request: Request) {
     }
   }
 
-  if (!dry && (out.merged || out.statusFixed || out.headlinesDropped || out.daysFolded || out.factsAdded || out.timesFixed)) {
+  // 7. Seller listings whose date moved.
+  {
+    const londonDay = (iso: string) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/London', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(iso))
+    const feeds = [
+      { table: 'see_tickets_catalogue_events', source: 'see_tickets', link: 'see_tickets_affiliate_url' },
+      { table: 'gigsberg_catalogue_events', source: 'gigsberg', link: 'gigsberg_affiliate_url' },
+      { table: 'stubhub_catalogue_events', source: 'stubhub', link: 'stubhub_url' },
+    ] as const
+    let budget = 400
+    const today = now.slice(0, 10)
+    for (const f of feeds) {
+      const rows: Loose[] = []
+      for (let from = 0; from < 40000; from += 1000) {
+        const { data } = await db.from(f.table).select('id, matched_event_id, event_date, event_time, name, venue, url')
+          .not('matched_event_id', 'is', null).is('gone_at', null).gte('event_date', today).order('id').range(from, from + 999)
+        rows.push(...(data ?? []))
+        if ((data ?? []).length < 1000) break
+      }
+      const perEvent = new Map<string, number>()
+      for (const r of rows) perEvent.set(r.matched_event_id, (perEvent.get(r.matched_event_id) ?? 0) + 1)
+      const ids = [...perEvent.keys()]
+      const events = new Map<string, Loose>()
+      for (let i = 0; i < ids.length; i += 300) {
+        const { data } = await db.from('events').select(`id, title, start_date, source, category, ${f.link}`).in('id', ids.slice(i, i + 300))
+        for (const e of (data ?? []) as Loose[]) events.set(e.id, e)
+      }
+      for (const r of rows) {
+        if (budget <= 0) break
+        const e = events.get(r.matched_event_id)
+        if (!e || !r.event_date || londonDay(e.start_date) === r.event_date) continue
+        if (e.source === f.source) {
+          if (perEvent.get(e.id) !== 1) continue   // two rows on one show: can't tell which date is right
+          const time = f.source === 'see_tickets' ? eveningFix(r.event_time, { category: e.category, title: e.title, venue: r.venue }) : r.event_time
+          const start = londonToUtcIso(r.event_date, time)
+          budget--; out.datesFollowed++
+          if (out.samples.length < 90) out.samples.push(`date: ${e.title} ${londonDay(e.start_date)} -> ${r.event_date} (${f.source})`)
+          if (!dry) await db.from('events').update({ start_date: start, updated_at: now }).eq('id', e.id)
+        } else {
+          budget--; out.linksUnmatched++
+          if (out.samples.length < 90) out.samples.push(`unlink: ${f.source} ${r.name} ${r.event_date} from ${e.title} ${londonDay(e.start_date)}`)
+          if (dry) continue
+          await db.from(f.table).update({ matched_event_id: null, match_status: 'review', match_reason: `Date ${r.event_date} differs from the linked show (${londonDay(e.start_date)}): facts check`, match_checked_at: now }).eq('id', r.id)
+          const current = e[f.link] as string | null
+          const base = (u: string | null) => (u ?? '').split('?')[0].replace(/\/$/, '')
+          if (current && r.url && (current === r.url || base(current) === base(r.url) || current.includes(encodeURIComponent(base(r.url))))) {
+            await db.from('events').update({ [f.link]: null, updated_at: now }).eq('id', e.id)
+          }
+        }
+      }
+    }
+  }
+
+  if (!dry && (out.merged || out.statusFixed || out.headlinesDropped || out.daysFolded || out.factsAdded || out.timesFixed || out.datesFollowed || out.linksUnmatched)) {
     revalidatePath('/events/[slug]', 'page')
     revalidatePath('/cities/[city]', 'page')
     revalidatePath('/')
