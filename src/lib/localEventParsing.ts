@@ -208,12 +208,55 @@ export interface ScrapedLocalEvent {
   lat: number | null
   lng: number | null
   ticketUrl: string
+  /** A genuine continuous event's own end (an exhibition running 1–30 Nov): only from a page with ONE event that gives
+   *  an endDate on a later UK day. Never set for performances, and never used to invent sessions. */
+  endDate?: string | null
 }
 
-/** One page -> one event, or null when the page carries no usable Event markup (recurring listings, articles, categories). */
+/** One page -> its first event, or null when the page carries no usable Event markup (recurring listings, articles, categories). */
 export function eventFromPage(html: string, pageUrl: string, fallbackCity: string): ScrapedLocalEvent | null {
   const ev = extractEventsJsonLd(html).find(e => e.name && e.startDate)
   if (!ev) return null
+  return scrapedFromSchema(ev, pageUrl, fallbackCity)
+}
+
+const MAX_PERFORMANCES_PER_PAGE = 150
+const ukDayOf = (iso: string) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/London' }).format(new Date(iso))
+
+/**
+ * One page -> every performance it lists (24 Dec 2026, Derby: the Derby LIVE Snow White page carries one schema.org
+ * Event per performance, 47 of them from 4 to 31 Dec, and the sweep only ever read the first).
+ *
+ * Only performances the page itself states are returned: Events with the SAME name as the page's first event and their
+ * own startDate (other events on the page, such as "you may also like", are ignored). A date range is never expanded
+ * into sessions. The first performance keeps the page address as its key (exactly as before, so rows already on the
+ * site keep updating); every other performance is keyed by its own url when the page gives each one a distinct url on
+ * the same site (Derby LIVE's ?i=<performance id>), otherwise by the page address plus "#<start time>".
+ */
+export function eventsFromPage(html: string, pageUrl: string, fallbackCity: string): ScrapedLocalEvent[] {
+  const all = extractEventsJsonLd(html).filter(e => e.name && e.startDate)
+  if (all.length === 0) return []
+  const name = normaliseTitle(cleanText(all[0].name) ?? '')
+  const same = all.filter(e => normaliseTitle(cleanText(e.name) ?? '') === name)
+  const out: ScrapedLocalEvent[] = []
+  const seenStarts = new Set<string>()
+  let host = ''
+  try { host = new URL(pageUrl).hostname.replace(/^www\./, '') } catch { /* keep '' */ }
+  const ownUrls = same.map(e => (typeof e.url === 'string' ? e.url : '')).filter(u => { try { return new URL(u).hostname.replace(/^www\./, '') === host } catch { return false } })
+  const distinctUrls = same.length > 1 && new Set(ownUrls).size === same.length
+  for (const [i, e] of same.entries()) {
+    if (out.length >= MAX_PERFORMANCES_PER_PAGE) break
+    const ev = scrapedFromSchema(e, pageUrl, fallbackCity)
+    if (!ev || seenStarts.has(ev.startDate)) continue
+    seenStarts.add(ev.startDate)
+    if (i > 0) ev.sourceUrl = distinctUrls ? String(e.url) : `${pageUrl.split('#')[0]}#${ev.startDate.slice(0, 16)}`
+    if (same.length > 1) ev.endDate = null   // performances, not a continuous run
+    out.push(ev)
+  }
+  return out
+}
+
+function scrapedFromSchema(ev: SchemaEvent, pageUrl: string, fallbackCity: string): ScrapedLocalEvent | null {
   const start = startDateToIso(ev.startDate)
   const title = cleanText(ev.name)
   if (!start || !title) return null
@@ -232,7 +275,38 @@ export function eventFromPage(html: string, pageUrl: string, fallbackCity: strin
     postcode: loc.postcode,
     lat: loc.lat, lng: loc.lng,
     ticketUrl: parseOfferUrl(ev.offers) ?? canonical,
+    endDate: (() => {
+      const end = startDateToIso(ev.endDate)
+      return end && end > start && ukDayOf(end) > ukDayOf(start) ? end : null
+    })(),
   }
+}
+
+/**
+ * Which of a page's performances a stored row is: its own key, else the same start time, else the only performance on
+ * the same UK day. A page with one event is that event. Nothing else is guessed. Exported for tests.
+ */
+export function pickPerformance<T extends { sourceUrl: string; startDate: string }>(perfs: T[], row: { source_url: string; start_date?: string | null }): T | undefined {
+  if (perfs.length <= 1) return perfs[0]
+  const byKey = perfs.find(p => p.sourceUrl === row.source_url)
+  if (byKey) return byKey
+  if (!row.start_date) return undefined
+  const t = Date.parse(row.start_date)
+  const exact = perfs.find(p => Date.parse(p.startDate) === t)
+  if (exact) return exact
+  const day = new Date(t).toLocaleDateString('en-CA', { timeZone: 'Europe/London' })
+  const sameDay = perfs.filter(p => new Date(Date.parse(p.startDate)).toLocaleDateString('en-CA', { timeZone: 'Europe/London' }) === day)
+  return sameDay.length === 1 ? sameDay[0] : undefined
+}
+
+/** The last performance a page lists (what decides how long the page keeps being re-checked). */
+export function lastStart(events: Array<Pick<ScrapedLocalEvent, 'startDate' | 'endDate'>>): string | null {
+  let last: string | null = null
+  for (const e of events) {
+    const t = e.endDate ?? e.startDate
+    if (!last || t > last) last = t
+  }
+  return last
 }
 
 // ── Sitemaps ────────────────────────────────────────────────────────────────
@@ -287,7 +361,12 @@ export function chooseUrlsToFetch(
   for (const e of discovered) {
     const row = ledger.get(e.url)
     if (!row) { fresh.push(e); continue }
-    if (row.state === 'event' && row.start_date && new Date(row.start_date).getTime() < now - 6 * 3_600_000) continue
+    // An event page is left alone once its LAST listed performance has passed and we have looked at it since then
+    // (start_date in the ledger is the page's last performance). Pages recorded before 24 Dec 2026 hold their FIRST
+    // performance there, so a page last read before that date had passed gets one more look, which finds any later
+    // performances (Derby LIVE Snow White, 4–31 Dec, was dropped after 4 Dec).
+    if (row.state === 'event' && row.start_date && new Date(row.start_date).getTime() < now - 6 * 3_600_000
+      && new Date(row.checked_at).getTime() >= new Date(row.start_date).getTime()) continue
     const age = now - new Date(row.checked_at).getTime()
     if (age >= RECHECK_AFTER_DAYS[row.state] * DAY) due.push({ url: e.url, age })
   }

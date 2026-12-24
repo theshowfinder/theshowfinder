@@ -17,7 +17,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import type { EventStatus } from './types/database'
 import { eventFromHtml, isHtmlParser } from './localEventHtml'
 import {
-  eventFromPage, withSimpleviewDetails, parseSitemap, matchesDetailPattern, chooseUrlsToFetch, isPastStart, parseRobots, robotsAllows, startOfUkDayIso,
+  eventFromPage, eventsFromPage, lastStart, pickPerformance, withSimpleviewDetails, parseSitemap, matchesDetailPattern, chooseUrlsToFetch, isPastStart, parseRobots, robotsAllows, startOfUkDayIso,
   type RobotsRules,
   type ScrapedLocalEvent, type SitemapEntry, type LedgerRow,
 } from './localEventParsing'
@@ -85,6 +85,8 @@ export interface SourceStats {
   stoppedEarly: boolean
   detail?: string
   goneTitles: string[]
+  performances?: number   // performances read from pages that list several (one row each)
+  aliases?: number        // pages reached under a second address and skipped
 }
 
 function sleep(ms: number) { return new Promise(r => setTimeout(r, ms)) }
@@ -94,12 +96,12 @@ function slugify(str: string): string {
 }
 
 /** Fetch with the real HTTP status, so a 404/410 can be told apart from a timeout, a 403 or a 5xx. */
-async function fetchWithStatus(url: string, accept = 'text/html'): Promise<{ status: number | null; body: string | null }> {
+async function fetchWithStatus(url: string, accept = 'text/html'): Promise<{ status: number | null; body: string | null; finalUrl?: string }> {
   const controller = new AbortController()
   const timeout = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS)
   try {
     const res = await fetch(url, { headers: { 'User-Agent': USER_AGENT, Accept: accept }, signal: controller.signal, redirect: 'follow' })
-    return { status: res.status, body: res.ok ? await res.text() : null }
+    return { status: res.status, body: res.ok ? await res.text() : null, finalUrl: res.url || url }
   } catch {
     return { status: null, body: null }
   } finally {
@@ -127,6 +129,12 @@ function readEventPage(parser: string | null | undefined, html: string, pageUrl:
   // Tourism sites on the Simpleview platform keep the start time, venue and booking link in a data block the page
   // draws with a script: read it so the listing gets its real time and venue (see withSimpleviewDetails).
   return ev ? withSimpleviewDetails(ev, html) : null
+}
+
+/** Every performance on the page (schema.org pages list one Event per performance); HTML readers give one event. */
+function readEventPages(parser: string | null | undefined, html: string, pageUrl: string, fallbackCity: string) {
+  if (isHtmlParser(parser)) { const one = readEventPage(parser, html, pageUrl, fallbackCity); return one ? [one] : [] }
+  return eventsFromPage(html, pageUrl, fallbackCity).map(ev => withSimpleviewDetails(ev, html))
 }
 
 // ── robots.txt: what a site asks crawlers not to read, and how fast to go ─────
@@ -303,6 +311,7 @@ async function upsertLocalEvent(db: DbClient, ev: ScrapedLocalEvent, source: Loc
       category: 'local',
       venue_id: venueId,
       start_date: ev.startDate,
+      ...(ev.endDate !== undefined ? { end_date: ev.endDate } : {}),
       image_url: ev.imageUrl,
       currency: 'GBP',
       own_ticket_url: cleanThirdPartyLink(ev.ticketUrl),
@@ -412,6 +421,8 @@ async function refreshSource(db: DbClient, source: LocalEventSource, settings: S
 
   const now = Date.now()
   const written = new Set<string>()
+  const refreshed = new Set<string>()   // event rows written this run (not re-checked again below)
+  const discovered = new Set(found.entries.map(e => e.url))
   let knownChecked = 0, knownGone = 0, breakerTripped = false
   for (let i = 0; i < toFetch.length; i += concurrency) {
     if (Date.now() > deadline) { stats.stoppedEarly = true; break }
@@ -445,29 +456,41 @@ async function refreshSource(db: DbClient, source: LocalEventSource, settings: S
         return
       }
 
-      const ev = readEventPage(source.parser, page.body, page.url, source.city)
-      if (!ev) { stats.noEvent++; ledgerRows.push({ url: page.url, state: 'noevent' }); return }
-      if (isPastStart(ev.startDate, now)) { stats.past++; ledgerRows.push({ url: page.url, state: 'past', start_date: ev.startDate }); return }
+      // The same page reached under a second address (Derby LIVE /derby-live/whats-on/x/?i=… redirects to /whats-on/x/):
+      // read once, under the address the site itself uses, so one show can never become two records.
+      if (page.finalUrl && page.finalUrl !== page.url && (existingUrls.has(page.finalUrl) || discovered.has(page.finalUrl))) {
+        stats.duplicates++
+        stats.aliases = (stats.aliases ?? 0) + 1
+        ledgerRows.push({ url: page.url, state: 'noevent' })
+        return
+      }
+      const all = readEventPages(source.parser, page.body, page.url, source.city)
+      if (all.length === 0) { stats.noEvent++; ledgerRows.push({ url: page.url, state: 'noevent' }); return }
+      const last = lastStart(all) as string
+      const upcoming = all.filter(ev => !isPastStart(ev.startDate, now))
+      if (upcoming.length === 0) { stats.past++; ledgerRows.push({ url: page.url, state: 'past', start_date: last }); return }
+      if (all.length > 1) stats.performances = (stats.performances ?? 0) + upcoming.length
 
-      const city = resolveEventCity(ev.city, source.city, { lat: ev.lat, lng: ev.lng })
+      const city = resolveEventCity(upcoming[0].city, source.city, { lat: upcoming[0].lat, lng: upcoming[0].lng })
       if (!city) {   // too far from every city we cover: not shown (and taken down if an earlier run had listed it)
         stats.noEvent++
-        ledgerRows.push({ url: page.url, state: 'noevent', start_date: ev.startDate })
+        ledgerRows.push({ url: page.url, state: 'noevent', start_date: last })
         if (existingUrls.has(page.url) && settings.mode === 'live') await loose.from('events').update({ status: 'cancelled', last_synced_at: new Date().toISOString() }).eq('source_url', page.url)
         return
       }
-      const key = `${source.event_source}|${ev.title.toLowerCase().replace(/[^a-z0-9]+/g, '')}|${ev.startDate.slice(0, 10)}`
-      if (seen.has(key)) { stats.duplicates++; ledgerRows.push({ url: page.url, state: 'noevent', start_date: ev.startDate }); return }
-      seen.add(key)
-
-      if (!existingUrls.has(ev.sourceUrl) && await isAlreadyListed(db, ev, city)) { stats.duplicates++; ledgerRows.push({ url: page.url, state: 'noevent', start_date: ev.startDate }); return }
-
-      if (await upsertLocalEvent(db, ev, source, city) === 'written') {
-        stats.events++
-        ledgerRows.push({ url: page.url, state: 'event', start_date: ev.startDate })
-      } else {
-        stats.errors++
+      let wroteAny = false, failed = false
+      for (const ev of upcoming) {
+        // Same show on two sites of one source is written once a run. Performances of one show on the same day are
+        // told apart by their start time, so a matinee and an evening show are never merged.
+        const key = `${source.event_source}|${ev.title.toLowerCase().replace(/[^a-z0-9]+/g, '')}|${all.length > 1 ? ev.startDate.slice(0, 16) : ev.startDate.slice(0, 10)}`
+        if (seen.has(key)) { stats.duplicates++; continue }
+        seen.add(key)
+        if (!existingUrls.has(ev.sourceUrl) && await isAlreadyListed(db, ev, city)) { stats.duplicates++; continue }
+        if (await upsertLocalEvent(db, ev, source, city) === 'written') { stats.events++; wroteAny = true; refreshed.add(ev.sourceUrl) } else { failed = true }
       }
+      if (failed) stats.errors++
+      // The ledger keeps the LAST performance, so the page is re-checked until the run is over (chooseUrlsToFetch).
+      ledgerRows.push({ url: page.url, state: wroteAny || !failed ? 'event' : 'noevent', start_date: last })
     }))
 
     await writeLedger(loose, source.key, ledgerRows)
@@ -488,8 +511,8 @@ async function refreshSource(db: DbClient, source: LocalEventSource, settings: S
       .in('status', LIVE_STATUSES)
       .order('last_synced_at', { ascending: true, nullsFirst: true })
       .limit(500)
-    const dropped = ((rows ?? []) as Array<{ id: string; title: string; source_url: string }>).filter(r => !listed.has(r.source_url)).slice(0, MAX_VERIFY_PER_SOURCE)
-    await verifyEvents(source.parser, loose, dropped, stats, settings, deadline)
+    const dropped = ((rows ?? []) as Array<{ id: string; title: string; source_url: string }>).filter(r => !listed.has(r.source_url) && !refreshed.has(r.source_url)).slice(0, MAX_VERIFY_PER_SOURCE)
+    await verifyEvents(source.parser, loose, dropped, stats, settings, deadline, pause)
   }
   return stats
 }
@@ -502,6 +525,7 @@ async function verifyEvents(
   stats: SourceStats,
   settings: Settings,
   deadline: number,
+  pauseMs = REQUEST_DELAY_MS,
 ): Promise<{ checked: number; stillLive: number; unclear: number; cancelledByPage: number }> {
   const out = { checked: 0, stillLive: 0, unclear: 0, cancelledByPage: 0, gone: 0 }
   if (settings.mode === 'off') return out
@@ -509,7 +533,7 @@ async function verifyEvents(
     if (Date.now() > deadline) { stats.stoppedEarly = true; break }
     const res = await fetchWithStatus(row.source_url)
     out.checked++
-    await sleep(REQUEST_DELAY_MS)
+    await sleep(pauseMs)
     if (res.status === 404 || res.status === 410) {
       out.gone++
       if (out.checked >= 10 && out.gone / out.checked > 0.6) { stats.detail = 'most checked events returned 404; assuming the site changed, nothing removed'; break }
@@ -517,7 +541,12 @@ async function verifyEvents(
       continue
     }
     if (!res.body) { out.unclear++; continue }
-    const ev = readEventPage(parser, res.body, row.source_url, '')
+    // A page that lists several performances: check THIS row's performance (by its own key, else by its start time),
+    // never the page's first one - that collapsed every performance onto the first date.
+    const perfs = readEventPages(parser, res.body, res.finalUrl ?? row.source_url.split('#')[0], '')
+    const ev = pickPerformance(perfs, row)
+    // Several performances and none is this row's: not guessed and not removed here (a time the facts check moved,
+    // or a performance taken off sale) - it is counted as unclear and looked at again next time.
     if (!ev) { out.unclear++; continue }
     if (ev.status === 'cancelled') {
       out.cancelledByPage++
@@ -558,7 +587,9 @@ async function cleanSource(db: DbClient, source: LocalEventSource, settings: Set
     .limit(600)
   const list = (rows ?? []) as Array<{ id: string; title: string; source_url: string }>
   stats.discovered = list.length
-  const result = await verifyEvents(source.parser, loose, list, stats, settings, deadline)
+  const robots = await loadRobots(source.base_url)
+  const pause = robots.crawlDelaySec ? Math.min(robots.crawlDelaySec, MAX_CRAWL_DELAY_SEC) * 1000 : REQUEST_DELAY_MS
+  const result = await verifyEvents(source.parser, loose, list, stats, settings, deadline, pause)
   stats.fetched = result.checked
   stats.events = result.stillLive
   stats.errors = result.unclear

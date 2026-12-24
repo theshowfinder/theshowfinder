@@ -15,6 +15,7 @@ const RUNNABLE = new Set([
   'match-gigsberg',
   'sync-onsale',
   'sync-council-events',
+  'sync-venue-spektrix',
   'check-gigsberg-inventory',
   'sync-gigsberg',
   'sync-city-news',

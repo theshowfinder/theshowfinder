@@ -18,6 +18,7 @@ export const JOB_EXPECTATIONS: Record<string, { label: string; maxHoursSinceSucc
   'match-see-tickets':         { label: 'See Tickets matching',          maxHoursSinceSuccess: 30 },
   'sync-city-news':            { label: 'City news sync',                maxHoursSinceSuccess: 16 },
   'sync-council-events':       { label: 'Local events (all cities)',    maxHoursSinceSuccess: 6 },
+  'sync-venue-spektrix':       { label: 'Theatre shows (Spektrix)',      maxHoursSinceSuccess: 30 },
   'detect-new-shows':          { label: 'New-show detection',            maxHoursSinceSuccess: 16 },
   'refresh-listings':          { label: 'Refresh listings',              maxHoursSinceSuccess: 18 },
   'merge-duplicates':          { label: 'Merge duplicate listings',      maxHoursSinceSuccess: 18 },

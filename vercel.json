@@ -36,6 +36,10 @@
       "schedule": "15 1,5,9,13,17,21 * * *"
     },
     {
+      "path": "/api/cron/sync-venue-spektrix",
+      "schedule": "35 3 * * *"
+    },
+    {
       "path": "/api/cron/enrich-artists",
       "schedule": "50 2 * * *"
     },

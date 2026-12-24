@@ -1,0 +1,144 @@
+// Venue-run shows from theatres that sell through Spektrix (24 Dec 2026: Derby Theatre's own production The Railway
+// Children, 27 Nov 2026 – 2 Jan 2027, was missing entirely, and we listed 12 of its 62 upcoming shows).
+//
+// Spektrix gives every client a public website API (https://system.spektrix.com/<client>/api/v3/events and
+// /events/<id>/instances), the same data the theatre's own site uses. We only list what the theatre has marked for
+// third-party listings (event attribute "ThirdPartyListings" = true); a client without that flag is not imported and
+// is reported, because there is then no sign the theatre wants other sites to list its shows.
+//
+// One row per performance (instance), keyed by "<theatre's own show page>#<instance id>" so a re-run updates the
+// same rows, and a show already on the site from Ticketmaster or See Tickets (same venue, same start within 10
+// minutes) is not added a second time. This file is pure (no network, no database) so every rule is tested.
+
+export interface SpektrixVenueConfig {
+  client: string              // Spektrix client name, e.g. "derbytheatre"
+  source: string              // events.source value, e.g. "derby_theatre"
+  venueSlug: string           // our venue page (venues.slug)
+  city: string
+  siteSitemap: string         // the theatre's own sitemap of show pages (for each show's page address)
+  sitePagePrefix: string      // show pages live under this address
+  requireThirdPartyFlag: boolean
+}
+
+export const SPEKTRIX_VENUES: SpektrixVenueConfig[] = [
+  {
+    client: 'derbytheatre', source: 'derby_theatre', venueSlug: 'derby-theatre-derby', city: 'Derby',
+    siteSitemap: 'https://derbytheatre.co.uk/event-sitemap.xml', sitePagePrefix: 'https://derbytheatre.co.uk/event/',
+    requireThirdPartyFlag: true,
+  },
+]
+
+export interface SpektrixEvent {
+  id: string
+  name: string
+  description?: string | null
+  imageUrl?: string | null
+  isOnSale?: boolean
+  lastInstanceDateTime?: string | null
+  attribute_ThirdPartyListings?: boolean | null
+  attribute_EventType?: string | null
+}
+export interface SpektrixInstance { id: string; start: string; startUtc?: string | null; cancelled?: boolean; isOnSale?: boolean }
+
+export interface PlannedPerformance {
+  title: string
+  startUtc: string
+  sourceUrl: string
+  pageUrl: string
+  category: 'theatre' | 'comedy' | 'family' | 'concert'
+  description: string | null
+  imageUrl: string | null
+}
+
+/** "The Railway Children [2026]" -> "The Railway Children"; trailing course labels after the year tag go too. */
+export function cleanShowName(name: string): string {
+  return name.replace(/\s*\[(?:19|20)\d\d\].*$/, '').replace(/\s+/g, ' ').trim()
+}
+
+export function slugOf(text: string): string {
+  return text.toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[‘’'*]/g, '').replace(/&/g, ' and ')
+    .replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
+}
+
+const STOP = new Set(['the', 'and', 'a', 'an', 'of', 'in', 'by', 'at', 'presents', 'presented', 'production', 'uod'])
+const sig = (slug: string) => new Set(slug.split('-').filter(t => t && !STOP.has(t) && !/^\d+$/.test(t)))
+
+/**
+ * The theatre's own page for a show. Page addresses are written by its editors ("layton-williams-live" for "Layton
+ * Live", "michael-akadiri-dont-call-me-uncle"), so: an exact slug, else the page whose words are all in the show name
+ * or whose words contain all of the show name (at least two words shared), taking the closest; a tie is not guessed.
+ */
+export function pageForShow(name: string, pageUrls: string[], prefix: string): string | null {
+  const want = slugOf(cleanShowName(name))
+  if (!want) return null
+  const pages = pageUrls.filter(u => u.startsWith(prefix)).map(u => ({ u, slug: u.slice(prefix.length).replace(/\/$/, '').split('/').pop() ?? '' }))
+  const exact = pages.find(p => p.slug === want)
+  if (exact) return exact.u
+  const w = sig(want)
+  let best: { u: string; score: number; extra: number } | null = null, tie = false
+  for (const p of pages) {
+    const s = sig(p.slug)
+    const shared = [...s].filter(t => w.has(t)).length
+    const subset = shared === s.size || shared === w.size
+    if (!subset || shared < Math.min(2, w.size) || s.size === 0) continue
+    const extra = s.size + w.size - 2 * shared
+    if (!best || shared > best.score || (shared === best.score && extra < best.extra)) { best = { u: p.u, score: shared, extra }; tie = false }
+    else if (shared === best.score && extra === best.extra) tie = true
+  }
+  return best && !tie ? best.u : null
+}
+
+export function categoryFor(eventType: string | null | undefined): PlannedPerformance['category'] {
+  const t = (eventType ?? '').toLowerCase()
+  if (/comed/.test(t)) return 'comedy'
+  if (/family/.test(t)) return 'family'
+  if (/music(?!al)|concert|gig/.test(t)) return 'concert'
+  return 'theatre'
+}
+
+/** Instance start as UTC ISO: startUtc when given, else the UK wall-clock start converted. */
+export function instanceStartUtc(i: SpektrixInstance): string | null {
+  const raw = i.startUtc ? (/[zZ]|[+-]\d\d:?\d\d$/.test(i.startUtc) ? i.startUtc : `${i.startUtc}Z`) : null
+  const d = raw ? new Date(raw) : null
+  if (d && !Number.isNaN(d.getTime())) return d.toISOString()
+  const m = i.start?.match(/^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d)/)
+  if (!m) return null
+  const guess = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5])
+  const off = (ms: number) => {
+    const p = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).formatToParts(new Date(ms))
+    const g = (t: string) => Number(p.find(x => x.type === t)?.value)
+    return Date.UTC(g('year'), g('month') - 1, g('day'), g('hour'), g('minute')) - Math.floor(ms / 60000) * 60000
+  }
+  return new Date(guess - off(guess - off(guess))).toISOString()
+}
+
+export type SkipReason = 'no third-party listing permission' | 'no show page on the theatre\'s site' | 'no future performances'
+export interface ShowPlan { name: string; reason?: SkipReason; performances: PlannedPerformance[] }
+
+/** What to list for one show, or why not. Only future, non-cancelled performances; nothing is invented from a date range. */
+export function planShow(cfg: SpektrixVenueConfig, ev: SpektrixEvent, instances: SpektrixInstance[], pageUrls: string[], now: number): ShowPlan {
+  const name = cleanShowName(ev.name)
+  if (cfg.requireThirdPartyFlag && ev.attribute_ThirdPartyListings !== true) return { name, reason: 'no third-party listing permission', performances: [] }
+  const page = pageForShow(ev.name, pageUrls, cfg.sitePagePrefix)
+  if (!page) return { name, reason: 'no show page on the theatre\'s site', performances: [] }
+  const seen = new Set<string>()
+  const performances: PlannedPerformance[] = []
+  for (const i of instances) {
+    if (i.cancelled) continue
+    const startUtc = instanceStartUtc(i)
+    if (!startUtc || Date.parse(startUtc) < now || seen.has(startUtc)) continue
+    seen.add(startUtc)
+    performances.push({
+      title: name, startUtc, sourceUrl: `${page}#${i.id}`, pageUrl: page, category: categoryFor(ev.attribute_EventType),
+      description: (ev.description ?? '').replace(/\s+/g, ' ').trim().slice(0, 1200) || null, imageUrl: ev.imageUrl || null,
+    })
+  }
+  performances.sort((a, b) => a.startUtc.localeCompare(b.startUtc))
+  return performances.length ? { name, performances } : { name, reason: 'no future performances', performances }
+}
+
+/** A performance already listed by a ticket seller: same venue, start within 10 minutes. */
+export function alreadyListed(startUtc: string, existing: Array<{ start_date: string; source: string | null }>, ownSource: string): boolean {
+  const t = Date.parse(startUtc)
+  return existing.some(r => r.source !== ownSource && Math.abs(Date.parse(r.start_date) - t) <= 10 * 60_000)
+}

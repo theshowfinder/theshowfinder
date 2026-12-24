@@ -2,7 +2,7 @@ import test, { describe } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   parseAddressString, extractEventsJsonLd, startDateToIso, parseLocation, eventFromPage, parseSitemap, matchesDetailPattern,
-  chooseUrlsToFetch, pageId, mapSchemaStatus, isUkMidnight, startOfUkDayIso, isPastStart, parseRobots, robotsAllows, type LedgerRow,
+  eventsFromPage, lastStart, pickPerformance, chooseUrlsToFetch, pageId, mapSchemaStatus, isUkMidnight, startOfUkDayIso, isPastStart, parseRobots, robotsAllows, type LedgerRow,
 } from './localEventParsing.ts'
 
 const page = (json: unknown) => `<html><script type="application/ld+json">${JSON.stringify(json)}</script></html>`
@@ -192,4 +192,68 @@ describe('Simpleview event data (Visit Manchester, Visit Bristol...)', async () 
   test('a page without the data block is left as it is', () => {
     assert.equal(simpleviewDetails('<html></html>', '2027-03-12'), null)
   })
+})
+
+// ── Multi-performance pages (24 Dec 2026, Derby: Snow White at Derby Arena listed 47 performances, we kept one) ──
+
+const perf = (i: string, start: string, name = 'Snow White') => ({
+  '@context': 'http://www.schema.org', '@type': 'Event', name, startDate: start, endDate: start.replace(/T\d\d/, 'T23'),
+  url: `https://www.derbylive.co.uk/derby-live/whats-on/snow-white/?i=${i}`,
+  location: { '@type': 'Place', name: 'Derby Arena', address: { '@type': 'PostalAddress', streetAddress: 'Royal Way, Pride Park', addressLocality: 'Derby', postalCode: 'DE24 8JB' } },
+  offers: [{ url: `https://www.derbylive.co.uk/derby-live/whats-on/snow-white/?i=${i}` }],
+})
+const ld = (...objs: object[]) => objs.map(o => `<script type="application/ld+json">${JSON.stringify(o)}</script>`).join('\n')
+const DERBY_PAGE = 'https://www.derbylive.co.uk/whats-on/snow-white/'
+
+test('a page listing several performances gives one event per performance, each with its own start and key', () => {
+  const html = ld(perf('734097', '2026-12-04T10:00:00+0000'), perf('736500', '2026-12-24T11:00:00+0000'), perf('737498', '2026-12-24T15:30:00+0000'), perf('737500', '2026-12-31T15:30:00+0000'),
+    { '@type': 'Event', name: 'Peter Pan', startDate: '2027-02-01T19:00:00+0000', url: 'https://www.derbylive.co.uk/derby-live/whats-on/peter-pan/?i=1' })
+  const evs = eventsFromPage(html, DERBY_PAGE, 'Derby')
+  assert.equal(evs.length, 4, 'the unrelated "Peter Pan" event on the page is not a performance of this show')
+  assert.deepEqual(evs.map(e => e.startDate), ['2026-12-04T10:00:00.000Z', '2026-12-24T11:00:00.000Z', '2026-12-24T15:30:00.000Z', '2026-12-31T15:30:00.000Z'])
+  assert.equal(evs[0].sourceUrl, DERBY_PAGE, 'first performance keeps the page address (rows already on the site keep updating)')
+  assert.equal(evs[1].sourceUrl, 'https://www.derbylive.co.uk/derby-live/whats-on/snow-white/?i=736500')
+  assert.equal(new Set(evs.map(e => e.sourceUrl)).size, 4, 'two performances on the same day are separate rows')
+  assert.ok(evs.every(e => e.endDate === null), 'performances never get an end date')
+  assert.equal(lastStart(evs), '2026-12-31T15:30:00.000Z')
+})
+
+test('performances without their own address are keyed by page + start time; duplicates of one start are dropped', () => {
+  const p = (start: string) => ({ '@type': 'TheaterEvent', name: 'The Railway Children', startDate: start })
+  const evs = eventsFromPage(ld(p('2026-12-29T14:30:00'), p('2026-12-29T19:15:00'), p('2026-12-29T19:15:00')), 'https://t.example/show/rc/', 'Derby')
+  assert.deepEqual(evs.map(e => e.sourceUrl), ['https://t.example/show/rc/', 'https://t.example/show/rc/#2026-12-29T19:15'])
+})
+
+test('a date range alone never becomes invented sessions; a continuous event keeps its real end date', () => {
+  const evs = eventsFromPage(ld({ '@type': 'ExhibitionEvent', name: 'Winter Lights', startDate: '2026-12-01', endDate: '2027-01-05' }), 'https://a.example/e/lights', 'Derby')
+  assert.equal(evs.length, 1)
+  assert.equal(evs[0].endDate, startDateToIso('2027-01-05'))
+  const sameDay = eventsFromPage(ld({ '@type': 'Event', name: 'Gig', startDate: '2026-12-01T19:30:00', endDate: '2026-12-01T23:00:00' }), 'https://a.example/e/gig', 'Derby')
+  assert.equal(sameDay[0].endDate, null, 'an end time on the same evening is not a run')
+})
+
+test('a show whose first performance has passed is still re-checked until its last one (and once more for old ledger rows)', () => {
+  const now = Date.parse('2026-12-20T12:00:00Z'), day = 86_400_000
+  const ledger = new Map<string, LedgerRow>([
+    // new rule: the ledger holds the LAST performance (31 Dec) -> still due
+    ['https://a.com/snow-white', { state: 'event', checked_at: new Date(now - 4 * day).toISOString(), start_date: '2026-12-31T15:30:00Z' }],
+    // written before the fix: first performance (4 Dec), last read 29 Nov -> gets one more look
+    ['https://a.com/old-run', { state: 'event', checked_at: '2026-11-29T09:00:00Z', start_date: '2026-12-04T10:00:00Z' }],
+    // a single show that happened, read after it started -> left alone
+    ['https://a.com/done', { state: 'event', checked_at: '2026-12-10T09:00:00Z', start_date: '2026-12-04T10:00:00Z' }],
+  ])
+  const found = ['snow-white', 'old-run', 'done'].map(s => ({ url: `https://a.com/${s}`, lastmod: null }))
+  assert.deepEqual(chooseUrlsToFetch(found, ledger, now, 10).sort(), ['https://a.com/old-run', 'https://a.com/snow-white'])
+})
+
+test('re-checking a stored performance matches that performance, never the page\'s first one', () => {
+  const perfs = [
+    { sourceUrl: DERBY_PAGE, startDate: '2026-12-04T10:00:00.000Z' },
+    { sourceUrl: 'https://www.derbylive.co.uk/derby-live/whats-on/snow-white/?i=736500', startDate: '2026-12-24T11:00:00.000Z' },
+    { sourceUrl: 'https://www.derbylive.co.uk/derby-live/whats-on/snow-white/?i=737498', startDate: '2026-12-24T15:30:00.000Z' },
+  ]
+  assert.equal(pickPerformance(perfs, { source_url: 'https://www.derbylive.co.uk/derby-live/whats-on/snow-white/?i=737498' })?.startDate, '2026-12-24T15:30:00.000Z')
+  assert.equal(pickPerformance(perfs, { source_url: 'https://other/', start_date: '2026-12-24T11:00:00Z' })?.startDate, '2026-12-24T11:00:00.000Z')
+  assert.equal(pickPerformance(perfs, { source_url: 'https://other/', start_date: '2026-12-24T13:00:00Z' }), undefined, 'two performances that day: not guessed')
+  assert.equal(pickPerformance(perfs, { source_url: 'https://other/', start_date: '2026-12-04T19:00:00Z' })?.startDate, '2026-12-04T10:00:00.000Z', 'the only one that day')
 })
