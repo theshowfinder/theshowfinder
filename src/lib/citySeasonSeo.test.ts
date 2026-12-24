@@ -41,3 +41,14 @@ test('titles fit search results and carry the year', () => {
   assert.equal(inSeason(nov), true)
   assert.equal(inSeason(new Date('2026-06-01T12:00:00Z')), false)
 })
+
+test('panto: the show must BE a panto story, not mention one (Nottingham, 24 Dec 2026)', () => {
+  const r = (title: string, category = 'local') => matchesSeason(panto, { title, category, start_date: '2026-12-27T14:00:00Z' }, nov)
+  assert.ok(r('Aladdin', 'theatre'))
+  assert.ok(r('Jack and the Beanstalk', 'theatre'))
+  assert.ok(r('Last Minute Theatre – Cinderella'))
+  assert.ok(r("Dynamic Youth Theatre Present Disney's Aladdin Jr."))
+  assert.ok(r('Manor Operatic Society presents Peter Pan'))
+  assert.ok(r('The Grand Christmas Pantomime'))
+  assert.ok(!r('Folklore: The Trials of Robin Hood'), 'an immersive courtroom experience is not a panto')
+})

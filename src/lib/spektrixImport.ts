@@ -33,6 +33,7 @@ export interface SpektrixVenueReport {
   alreadyListed: number         // performances a ticket seller already lists (not added twice)
   cancelled: number
   notListed: Array<{ show: string; reason: string }>
+  permissionNote?: string
   error?: string
 }
 
@@ -42,9 +43,10 @@ async function importVenue(db: Loose, cfg: SpektrixVenueConfig, dry: boolean, no
   if (!venue?.id) { report.error = `venue ${cfg.venueSlug} not found`; return report }
   const base = `https://system.spektrix.com/${cfg.client}/api/v3`
   const events = await getJson<SpektrixEvent[]>(`${base}/events`)
-  const sitemap = await getText(cfg.siteSitemap)
-  if (!events || !sitemap) { report.error = `could not read ${events ? 'the theatre sitemap' : 'the Spektrix events list'}; nothing changed`; return report }
-  const pageUrls = parseSitemap(sitemap).entries.map(e => e.url.replace(/^http:/, 'https:'))
+  const maps = await Promise.all(cfg.siteSitemaps.map(getText))
+  if (!events || maps.some(m => !m)) { report.error = `could not read ${events ? 'the theatre sitemap' : 'the Spektrix events list'}; nothing changed`; return report }
+  const pageUrls = maps.flatMap(m => parseSitemap(m as string).entries.map(e => e.url.replace(/^http:/, 'https:')))
+  if (!cfg.requireThirdPartyFlag) report.permissionNote = 'this theatre\'s Spektrix has no third-party listing flag; its public main shows are listed as on its own site'
   const future = events.filter(e => e.lastInstanceDateTime && Date.parse(`${e.lastInstanceDateTime}Z`) > now - 86_400_000)
   report.showsOnSource = future.length
 

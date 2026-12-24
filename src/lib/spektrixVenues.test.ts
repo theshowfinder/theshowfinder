@@ -61,3 +61,24 @@ test('a performance a ticket seller already lists is not added twice; categories
   assert.equal(categoryFor('Family 5+'), 'family')
   assert.equal(categoryFor('Musical'), 'theatre')
 })
+
+test('streams, access tours, rehearsals and booking add-ons are never listed as shows', () => {
+  const np = SPEKTRIX_VENUES.find(v => v.client === 'nottinghamplayhouse')!
+  const pg = ['https://nottinghamplayhouse.co.uk/events/aladdin/']
+  for (const n of ['Aladdin - On Demand', 'Touch Tour: Aladdin', 'Aladdin Open Rehearsal ', 'Aladdin Set Tour & On Stage Talk', 'Aladdin - On Demand for Schools & Groups']) {
+    assert.equal(planShow(np, { id: 'x', name: n }, [{ id: 'i', start: '2027-01-05T19:00:00' }], pg, now).reason, 'not a show (stream, tour, add-on)', n)
+  }
+  const ok = planShow(np, { id: 'a', name: 'Aladdin' }, [{ id: 'i1', start: '2027-01-05T19:00:00' }], pg, now)
+  assert.equal(ok.performances[0]?.sourceUrl, 'https://nottinghamplayhouse.co.uk/events/aladdin/#i1', 'no flag at this theatre: main show listed')
+})
+
+test('page matching: possessives, plurals, opening-word pages and the newer of two same-named pages', () => {
+  const np = SPEKTRIX_VENUES.find(v => v.client === 'nottinghamplayhouse')!
+  const pg = ['count-arthur-strong', 'count-arthur-strong-24', 'count-arthur-strongs-and-its-goodnight-from-me', 'julian-clary', 'julian-clary-2', 'faith', 'dire-street', 'the-greatest-hits-of-motown', 'faith-healer'].map(s => `${np.sitePagePrefix}${s}/`)
+  const page = (n: string) => pageForShow(n, pg, np.sitePagePrefix)?.slice(np.sitePagePrefix.length)
+  assert.equal(page("Count Arthur Strong: And It's Goodnight From Me!"), 'count-arthur-strongs-and-its-goodnight-from-me/')
+  assert.equal(page('Julian Clary: Fully Dilated'), 'julian-clary-2/')
+  assert.equal(page('Faith: The George Michael Legacy'), 'faith/')
+  assert.equal(page('Dire Streets'), 'dire-street/')
+  assert.equal(page('Motown: How Sweet It Is'), undefined)
+})

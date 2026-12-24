@@ -15,16 +15,29 @@ export interface SpektrixVenueConfig {
   source: string              // events.source value, e.g. "derby_theatre"
   venueSlug: string           // our venue page (venues.slug)
   city: string
-  siteSitemap: string         // the theatre's own sitemap of show pages (for each show's page address)
+  siteSitemaps: string[]      // the theatre's own sitemaps of show pages (for each show's page address)
   sitePagePrefix: string      // show pages live under this address
+  /** true: only shows the theatre marks ThirdPartyListings. false: the theatre's Spektrix has no such flag at all, so
+   *  public main shows are listed (as its own site lists them) and the report says the flag is absent. */
   requireThirdPartyFlag: boolean
 }
+
+/** Not shows: on-demand streams, access tours, rehearsals, group/school bookings, booking add-ons, fairs. */
+export const ANCILLARY = /\b(on demand|touch tour|open rehearsal|set tour|schools?\s*&?\s*groups?|secure my booking|wedding fayre|gift voucher|membership|backstage tour|workshop for schools)\b/i
 
 export const SPEKTRIX_VENUES: SpektrixVenueConfig[] = [
   {
     client: 'derbytheatre', source: 'derby_theatre', venueSlug: 'derby-theatre-derby', city: 'Derby',
-    siteSitemap: 'https://derbytheatre.co.uk/event-sitemap.xml', sitePagePrefix: 'https://derbytheatre.co.uk/event/',
+    siteSitemaps: ['https://derbytheatre.co.uk/event-sitemap.xml'], sitePagePrefix: 'https://derbytheatre.co.uk/event/',
     requireThirdPartyFlag: true,
+  },
+  {
+    // 24 Dec 2026: Aladdin (27 Nov 2026 - 16 Jan 2027) was missing from Nottingham's panto page. The Playhouse's
+    // Spektrix has no ThirdPartyListings flag; its robots.txt sets no limits.
+    client: 'nottinghamplayhouse', source: 'nottingham_playhouse', venueSlug: 'nottingham-playhouse-nottingham', city: 'Nottingham',
+    siteSitemaps: ['https://nottinghamplayhouse.co.uk/event-sitemap.xml', 'https://nottinghamplayhouse.co.uk/event-sitemap2.xml'],
+    sitePagePrefix: 'https://nottinghamplayhouse.co.uk/events/',
+    requireThirdPartyFlag: false,
   },
 ]
 
@@ -61,7 +74,10 @@ export function slugOf(text: string): string {
 }
 
 const STOP = new Set(['the', 'and', 'a', 'an', 'of', 'in', 'by', 'at', 'presents', 'presented', 'production', 'uod'])
-const sig = (slug: string) => new Set(slug.split('-').filter(t => t && !STOP.has(t) && !/^\d+$/.test(t)))
+const stem = (t: string) => (t.length > 3 && t.endsWith('s') ? t.slice(0, -1) : t)   // "strongs" / "streets"
+const words = (slug: string) => slug.split('-').filter(t => t && !STOP.has(t) && !/^\d+$/.test(t)).map(stem)
+const sig = (slug: string) => new Set(words(slug))
+const suffixNo = (slug: string) => Number(slug.match(/-(\d+)$/)?.[1] ?? 0)
 
 /**
  * The theatre's own page for a show. Page addresses are written by its editors ("layton-williams-live" for "Layton
@@ -75,15 +91,24 @@ export function pageForShow(name: string, pageUrls: string[], prefix: string): s
   const exact = pages.find(p => p.slug === want)
   if (exact) return exact.u
   const w = sig(want)
-  let best: { u: string; score: number; extra: number } | null = null, tie = false
+  const lead = words(want)
+  let best: { u: string; slug: string; score: number; extra: number } | null = null, tie = false
   for (const p of pages) {
     const s = sig(p.slug)
     const shared = [...s].filter(t => w.has(t)).length
     const subset = shared === s.size || shared === w.size
-    if (!subset || shared < Math.min(2, w.size) || s.size === 0) continue
+    // One shared word only counts when the page is named by the show's opening word(s): "faith" for "Faith: The
+    // George Michael Legacy".
+    const opening = shared === s.size && words(p.slug).every((t, i) => lead[i] === t)
+    if (!subset || s.size === 0 || (shared < Math.min(2, w.size) && !opening)) continue
     const extra = s.size + w.size - 2 * shared
-    if (!best || shared > best.score || (shared === best.score && extra < best.extra)) { best = { u: p.u, score: shared, extra }; tie = false }
-    else if (shared === best.score && extra === best.extra) tie = true
+    if (!best || shared > best.score || (shared === best.score && extra < best.extra)) { best = { u: p.u, slug: p.slug, score: shared, extra }; tie = false }
+    else if (shared === best.score && extra === best.extra) {
+      // The same page name twice ("julian-clary", "julian-clary-2"): the site's newer copy carries the higher number.
+      if (sig(p.slug).size === sig(best.slug).size && [...sig(p.slug)].every(t => sig(best!.slug).has(t))) {
+        if (suffixNo(p.slug) > suffixNo(best.slug)) best = { u: p.u, slug: p.slug, score: shared, extra }
+      } else tie = true
+    }
   }
   return best && !tie ? best.u : null
 }
@@ -112,12 +137,13 @@ export function instanceStartUtc(i: SpektrixInstance): string | null {
   return new Date(guess - off(guess - off(guess))).toISOString()
 }
 
-export type SkipReason = 'no third-party listing permission' | 'no show page on the theatre\'s site' | 'no future performances'
+export type SkipReason = 'no third-party listing permission' | 'no show page on the theatre\'s site' | 'no future performances' | 'not a show (stream, tour, add-on)'
 export interface ShowPlan { name: string; reason?: SkipReason; performances: PlannedPerformance[] }
 
 /** What to list for one show, or why not. Only future, non-cancelled performances; nothing is invented from a date range. */
 export function planShow(cfg: SpektrixVenueConfig, ev: SpektrixEvent, instances: SpektrixInstance[], pageUrls: string[], now: number): ShowPlan {
   const name = cleanShowName(ev.name)
+  if (ANCILLARY.test(ev.name)) return { name: ev.name.trim(), reason: 'not a show (stream, tour, add-on)', performances: [] }
   if (cfg.requireThirdPartyFlag && ev.attribute_ThirdPartyListings !== true) return { name, reason: 'no third-party listing permission', performances: [] }
   const page = pageForShow(ev.name, pageUrls, cfg.sitePagePrefix)
   if (!page) return { name, reason: 'no show page on the theatre\'s site', performances: [] }

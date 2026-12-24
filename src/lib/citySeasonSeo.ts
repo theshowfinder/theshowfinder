@@ -42,6 +42,18 @@ export function seasonWindow(s: Season, now: Date = new Date()): { from: string;
 
 const PANTO = /\b(panto|pantomime|cinderella|aladdin|jack and the beanstalk|snow white|peter pan|sleeping beauty|dick whittington|beauty and the beast|mother goose|goldilocks|robin hood|puss in boots|babes in the wood|rapunzel)\b/i
 const NOT_PANTO = /\b(ballet|opera|film|screening|cinema|tribute|disney on ice|musical)\b/i
+const STORY = /^(?:the\s+|disney'?s\s+)?(cinderella|aladdin|jack and the beanstalk|snow white|peter pan|sleeping beauty|dick whittington|beauty and the beast|mother goose|goldilocks|robin hood|puss in boots|babes in the wood|rapunzel)\b/i
+/**
+ * A panto by its title: it says panto/pantomime, or the show IS a panto story ("Aladdin", "Jack and the Beanstalk",
+ * "Last Minute Theatre – Cinderella", "Dynamic Youth Theatre Present Disney's Aladdin Jr."). A story merely mentioned
+ * is not enough (24 Dec 2026: "Folklore: The Trials of Robin Hood", an immersive courtroom experience at the National
+ * Justice Museum, was Nottingham's only "panto").
+ */
+export function isPantoTitle(title: string): boolean {
+  if (NOT_PANTO.test(title) || !PANTO.test(title)) return false
+  if (/\b(panto|pantomime)\b/i.test(title)) return true
+  return title.split(/\s(?:presents?|production of)\s|\s[–—-]\s|:\s/i).some(part => STORY.test(part.trim()))
+}
 const CHRISTMAS = /\b(christmas|xmas|santa|festive|carol|carols|winter wonderland|grotto|nutcracker|yule|mistletoe|elf|elves|reindeer|winterfest|christmas market|lights trail|light trail|boxing day)\b/i
 const NYE = /\b(new year'?s? eve|nye|hogmanay|new year party|new years party)\b/i
 
@@ -50,7 +62,7 @@ const londonDate = (iso: string) => new Intl.DateTimeFormat('en-CA', { timeZone:
 /** Does a listing belong on this season's page? (Window already applied by the query.) */
 export function matchesSeason(s: Season, row: { title: string; category: string; start_date: string }, now: Date = new Date()): boolean {
   // 'local' too: most pantos reach us from council and tourist-board listings, not the big ticket sites.
-  if (s.slug === 'panto') return (row.category === 'theatre' || row.category === 'family' || row.category === 'local') && PANTO.test(row.title) && !NOT_PANTO.test(row.title)
+  if (s.slug === 'panto') return (row.category === 'theatre' || row.category === 'family' || row.category === 'local') && isPantoTitle(row.title)
   if (s.slug === 'christmas') return CHRISTMAS.test(row.title) && !NYE.test(row.title)
   // New Year's Eve: anything on the night of 31 Dec (from 6pm) to 6am on 1 Jan, or billed as a NYE event.
   const y = seasonYear(now)
@@ -64,7 +76,7 @@ export function matchesSeason(s: Season, row: { title: string; category: string;
 export function isFestiveShow(row: { title: string; category: string | null }): boolean {
   if (CHRISTMAS.test(row.title) || NYE.test(row.title)) return true
   const cat = row.category ?? ''
-  return (cat === 'theatre' || cat === 'family' || cat === 'local') && PANTO.test(row.title) && !NOT_PANTO.test(row.title)
+  return (cat === 'theatre' || cat === 'family' || cat === 'local') && isPantoTitle(row.title)
 }
 
 export function seasonTitle(cityName: string, s: Season, now: Date = new Date()): string {

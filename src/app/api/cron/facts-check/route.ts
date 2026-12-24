@@ -16,6 +16,8 @@ import { isTownOnlyVenue, venueFromTitle } from '@/lib/townOnlyVenue'
 import { findSameVenueInCity } from '@/lib/venueAlias'
 import { invariantIssues, beforeAfterLines } from '@/lib/invariants'
 import { alertAdmin } from '@/lib/adminAlert'
+import { quotedSubtitles, staleSubtitle, timeFromBookingPage } from '@/lib/localFacts'
+import { parseRobots, robotsAllows } from '@/lib/localEventParsing'
 
 export const maxDuration = 300
 export const dynamic = 'force-dynamic'
@@ -52,7 +54,7 @@ async function handleGet(request: Request) {
   const dry = new URL(request.url).searchParams.get('dry') === '1'
   const db = createAdminClient() as Loose
   const now = new Date().toISOString()
-  const out = { merged: 0, statusFixed: 0, headlinesDropped: 0, daysFolded: 0, factsAdded: 0, timesFixed: 0, timesResolved: 0, timesPending: 0, timeReports: 0, kickoffsSet: 0, fixturesFolded: 0, kickoffsChecked: 0, actFolded: 0, actToCheck: 0, datesFollowed: 0, linksUnmatched: 0, venuesFixed: 0, samples: [] as string[] }
+  const out = { merged: 0, statusFixed: 0, headlinesDropped: 0, daysFolded: 0, factsAdded: 0, timesFixed: 0, timesResolved: 0, timesPending: 0, timeReports: 0, kickoffsSet: 0, fixturesFolded: 0, kickoffsChecked: 0, actFolded: 0, actToCheck: 0, descriptionsDropped: 0, bookingTimesSet: 0, bookingTimesChecked: 0, datesFollowed: 0, linksUnmatched: 0, venuesFixed: 0, samples: [] as string[] }
   // ?steps=6,7 runs only those steps (the 3-hourly freshness run); default is every step.
   const stepsParam = new URL(request.url).searchParams.get('steps')
   const only = stepsParam ? new Set(stepsParam.split(',').map(Number)) : null
@@ -410,7 +412,75 @@ async function handleGet(request: Request) {
   }
   }
 
-  if (!dry && (out.merged || out.statusFixed || out.headlinesDropped || out.daysFolded || out.factsAdded || out.timesFixed || out.timesResolved || out.kickoffsSet || out.fixturesFolded || out.actFolded || out.datesFollowed || out.linksUnmatched || out.venuesFixed)) {
+  if (want(10)) {
+  // 10. A local listing describing a different production of the act from the one on sale (24 Dec 2026, PAW Patrol
+  //     Live! Birmingham: the tourist board still describes "The Great Pirate Adventure", Ticketmaster sells "Heroes
+  //     Unite"). The description is removed rather than left wrong; the page keeps its title, date and booking link.
+  //     Rule and tests: src/lib/localFacts.ts.
+  {
+    const { data: locals } = await db.from('events').select('id, title, description, start_date')
+      .like('source', '%\\_council').gt('start_date', now).is('merged_into', null).in('status', ['upcoming', 'on_sale', 'sold_out'])
+      .or('description.ilike.%“%,description.ilike.%"%').limit(3000)
+    for (const e of ((locals ?? []) as Loose[]).filter(r => quotedSubtitles(String(r.description)).length > 0).slice(0, 400)) {
+      const act = String(e.title).replace(/[!?.]+$/, '').trim()
+      if (act.length < 4) continue
+      const from = new Date(Date.parse(e.start_date) - 150 * 86_400_000).toISOString(), to = new Date(Date.parse(e.start_date) + 150 * 86_400_000).toISOString()
+      const { data: sellers } = await db.from('events').select('title').or('source.is.null,source.eq.see_tickets')
+        .ilike('title', `${act.replace(/[%_]/g, '')}%`).gte('start_date', from).lte('start_date', to).is('merged_into', null).limit(50)
+      const stale = staleSubtitle(String(e.description), String(e.title), ((sellers ?? []) as Loose[]).map(r => String(r.title)))
+      if (!stale) continue
+      out.descriptionsDropped++
+      if (out.samples.length < 140) out.samples.push(`description dropped: ${e.title} ${String(e.start_date).slice(0, 10)} (describes "${stale}")`)
+      if (!dry) await db.from('events').update({ description: null, updated_at: now }).eq('id', e.id)
+    }
+  }
+  }
+
+  if (want(11)) {
+  // 11. Date-only local listings: the start time from the booking page they link to, when that page states it for the
+  //     same show and day in schema.org markup (Zimmer vs Williams, Nottingham, 27 Dec: no time on our page). Never a
+  //     guess; robots.txt and Crawl-delay respected; each listing is looked at once a fortnight at most.
+  {
+    const { data: rows } = await db.from('events').select('id, title, start_date, source_url, own_ticket_url, details')
+      .like('source', '%\\_council').gt('start_date', now).is('merged_into', null).in('status', ['upcoming', 'on_sale', 'sold_out'])
+      .not('own_ticket_url', 'is', null).order('start_date').limit(4000)
+    const fortnightAgo = Date.now() - 14 * 86_400_000
+    const isMidnight = (iso: string) => new Date(iso).toLocaleTimeString('en-GB', { timeZone: 'Europe/London', hour: '2-digit', minute: '2-digit' }) === '00:00'
+    const host = (u: string | null) => { try { return u ? new URL(u).hostname : '' } catch { return '' } }
+    const due = ((rows ?? []) as Loose[]).filter(r => isMidnight(r.start_date) && host(r.own_ticket_url) && host(r.own_ticket_url) !== host(r.source_url)
+      && !/(^|\.)(prf\.hn|awin1\.com|bit\.ly|datathistle\.com)$/.test(host(r.own_ticket_url))
+      && !(r.details?.booking_time_checked_at && Date.parse(r.details.booking_time_checked_at) > fortnightAgo)).slice(0, 30)
+    const robotsByHost = new Map<string, { rules: ReturnType<typeof parseRobots>; last: number }>()
+    const started = Date.now()
+    for (const r of due) {
+      if (Date.now() - started > 60_000) break
+      const h = host(r.own_ticket_url)
+      let rb = robotsByHost.get(h)
+      if (!rb) {
+        const txt = await fetch(`https://${h}/robots.txt`, { headers: { 'User-Agent': 'Mozilla/5.0 (compatible; TheShowFinderBot/1.0; +https://theshowfinder.com)' }, signal: AbortSignal.timeout(8000) }).then(x => x.ok ? x.text() : '').catch(() => '')
+        rb = { rules: parseRobots(txt), last: 0 }
+        robotsByHost.set(h, rb)
+      }
+      const u = new URL(r.own_ticket_url)
+      if (!robotsAllows(rb.rules, u.pathname + u.search)) continue
+      const wait = Math.min(rb.rules.crawlDelaySec ?? 1, 10) * 1000 - (Date.now() - rb.last)
+      if (wait > 0) await new Promise(res => setTimeout(res, wait))
+      rb.last = Date.now()
+      out.bookingTimesChecked++
+      const html = await fetch(r.own_ticket_url, { headers: { 'User-Agent': 'Mozilla/5.0 (compatible; TheShowFinderBot/1.0; +https://theshowfinder.com)', Accept: 'text/html' }, signal: AbortSignal.timeout(10_000) }).then(x => x.ok ? x.text() : '').catch(() => '')
+      const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/London' }).format(new Date(r.start_date))
+      const start = html ? timeFromBookingPage(html, r.title, day) : null
+      const details = { ...(r.details ?? {}), booking_time_checked_at: now, ...(start ? { time_source: 'booking-page' } : {}) }
+      if (start) {
+        out.bookingTimesSet++
+        if (out.samples.length < 140) out.samples.push(`booking-page time: ${r.title} ${day} -> ${start.slice(11, 16)} UTC (${h})`)
+      }
+      if (!dry) await db.from('events').update({ ...(start ? { start_date: start } : {}), details, updated_at: now }).eq('id', r.id)
+    }
+  }
+  }
+
+  if (!dry && (out.merged || out.statusFixed || out.headlinesDropped || out.daysFolded || out.factsAdded || out.timesFixed || out.timesResolved || out.kickoffsSet || out.fixturesFolded || out.actFolded || out.descriptionsDropped || out.bookingTimesSet || out.datesFollowed || out.linksUnmatched || out.venuesFixed)) {
     revalidatePath('/events/[slug]', 'page')
     revalidatePath('/cities/[city]', 'page')
     revalidatePath('/')
