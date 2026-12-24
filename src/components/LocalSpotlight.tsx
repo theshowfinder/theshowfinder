@@ -25,6 +25,12 @@ const CATEGORIES = [
   { value: 'local',    label: 'Local',    emoji: '📍' },
 ]
 
+/** "december-2026": the slug of this month's city page (/cities/Derby/december-2026), in UK time. */
+function monthSlug(): string {
+  const parts = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', month: 'long', year: 'numeric' }).formatToParts(new Date())
+  return `${parts.find(p => p.type === 'month')?.value.toLowerCase()}-${parts.find(p => p.type === 'year')?.value}`
+}
+
 function formatDate(iso: string) {
   return new Date(iso).toLocaleDateString('en-GB', { timeZone: 'Europe/London', weekday: 'short', day: 'numeric', month: 'short' })
 }
@@ -75,6 +81,19 @@ export default function LocalSpotlight() {
           >
             Explore all of {city} →
           </Link>
+        </div>
+
+        {/* When: tonight, this weekend, this month in the visitor's city (the city pages for each already exist) */}
+        <div className="grid grid-cols-3 gap-2 mb-4">
+          {[
+            { href: `/cities/${encodeURIComponent(city)}/tonight`, label: 'Tonight' },
+            { href: `/cities/${encodeURIComponent(city)}/this-weekend`, label: 'This weekend' },
+            { href: `/cities/${encodeURIComponent(city)}/${monthSlug()}`, label: 'This month' },
+          ].map(w => (
+            <Link key={w.label} href={w.href} className="flex items-center justify-center min-h-[44px] rounded-xl text-sm font-extrabold text-white text-center px-2" style={{ backgroundColor: '#E8003D' }}>
+              {w.label}
+            </Link>
+          ))}
         </div>
 
         {/* City-scoped category quick-links */}
