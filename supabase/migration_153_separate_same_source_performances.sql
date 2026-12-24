@@ -25,5 +25,8 @@ begin
   execute 'create or replace view public.event_canonical_base as ' || d;
 end $$;
 
+-- Same access as before (migration 090): the view is read by the server only.
+grant select on public.event_canonical_base to service_role;
+
 -- Rebuild the stored grouping now rather than waiting for the next scheduled refresh.
 select public.refresh_event_canonical() as rows_changed;
