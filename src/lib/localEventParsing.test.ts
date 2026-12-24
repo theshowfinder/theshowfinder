@@ -2,7 +2,7 @@ import test, { describe } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   parseAddressString, extractEventsJsonLd, startDateToIso, parseLocation, eventFromPage, parseSitemap, matchesDetailPattern,
-  eventsFromPage, lastStart, pickPerformance, chooseUrlsToFetch, pageId, mapSchemaStatus, isUkMidnight, startOfUkDayIso, isPastStart, parseRobots, robotsAllows, type LedgerRow,
+  eventsFromPage, lastStart, pickPerformance, categoryFromSchema, chooseUrlsToFetch, pageId, mapSchemaStatus, isUkMidnight, startOfUkDayIso, isPastStart, parseRobots, robotsAllows, type LedgerRow,
 } from './localEventParsing.ts'
 
 const page = (json: unknown) => `<html><script type="application/ld+json">${JSON.stringify(json)}</script></html>`
@@ -256,4 +256,14 @@ test('re-checking a stored performance matches that performance, never the page\
   assert.equal(pickPerformance(perfs, { source_url: 'https://other/', start_date: '2026-12-24T11:00:00Z' })?.startDate, '2026-12-24T11:00:00.000Z')
   assert.equal(pickPerformance(perfs, { source_url: 'https://other/', start_date: '2026-12-24T13:00:00Z' }), undefined, 'two performances that day: not guessed')
   assert.equal(pickPerformance(perfs, { source_url: 'https://other/', start_date: '2026-12-04T19:00:00Z' })?.startDate, '2026-12-04T10:00:00.000Z', 'the only one that day')
+})
+
+test('the page\'s own event type files a local import under family / theatre / comedy / music, else local', () => {
+  assert.equal(categoryFromSchema('Event', ['ChildrensEvent', 'TheaterEvent']), 'family')
+  assert.equal(categoryFromSchema('TheaterEvent', undefined), 'theatre')
+  assert.equal(categoryFromSchema('https://schema.org/ComedyEvent', undefined), 'comedy')
+  assert.equal(categoryFromSchema('MusicEvent', undefined), 'concert')
+  assert.equal(categoryFromSchema('Event', undefined), undefined)
+  const sw = eventsFromPage(ld({ '@type': 'Event', additionalType: ['ChildrensEvent', 'TheaterEvent'], name: 'Snow White', startDate: '2026-12-27T11:00:00+0000' }), 'https://www.derbylive.co.uk/whats-on/snow-white/', 'Derby')
+  assert.equal(sw[0].category, 'family')
 })

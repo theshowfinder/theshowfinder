@@ -308,7 +308,7 @@ async function upsertLocalEvent(db: DbClient, ev: ScrapedLocalEvent, source: Loc
       title: ev.title,
       slug,
       description: ev.description,
-      category: 'local',
+      category: ev.category ?? 'local',   // the page's own event type when it states one (localEventParsing.categoryFromSchema)
       venue_id: venueId,
       start_date: ev.startDate,
       ...(ev.endDate !== undefined ? { end_date: ev.endDate } : {}),

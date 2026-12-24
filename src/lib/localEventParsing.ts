@@ -4,6 +4,7 @@
 
 export interface SchemaEvent {
   '@type'?: string | string[]
+  additionalType?: string | string[]
   name?: string
   description?: string
   image?: unknown
@@ -211,6 +212,22 @@ export interface ScrapedLocalEvent {
   /** A genuine continuous event's own end (an exhibition running 1–30 Nov): only from a page with ONE event that gives
    *  an endDate on a later UK day. Never set for performances, and never used to invent sessions. */
   endDate?: string | null
+  /** The kind of show when the page says so in its markup (TheaterEvent, ChildrensEvent...), else undefined ('local'). */
+  category?: 'family' | 'theatre' | 'comedy' | 'concert'
+}
+
+/**
+ * The site's category for a schema.org event type, only when the page states it (24 Dec 2026: Derby LIVE marks Snow
+ * White ChildrensEvent + TheaterEvent, but every local import was filed under 'local', so Derby's family and theatre
+ * pages missed it). Children's events are family; theatre, comedy and music map to their own pages.
+ */
+export function categoryFromSchema(type: unknown, additional: unknown): ScrapedLocalEvent['category'] {
+  const list = [type, additional].flatMap(t => (Array.isArray(t) ? t : [t])).filter((t): t is string => typeof t === 'string').map(t => t.replace(/^https?:\/\/schema\.org\//, ''))
+  if (list.includes('ChildrensEvent')) return 'family'
+  if (list.includes('TheaterEvent') || list.includes('DanceEvent')) return 'theatre'
+  if (list.includes('ComedyEvent')) return 'comedy'
+  if (list.includes('MusicEvent')) return 'concert'
+  return undefined
 }
 
 /** One page -> its first event, or null when the page carries no usable Event markup (recurring listings, articles, categories). */
@@ -275,6 +292,7 @@ function scrapedFromSchema(ev: SchemaEvent, pageUrl: string, fallbackCity: strin
     postcode: loc.postcode,
     lat: loc.lat, lng: loc.lng,
     ticketUrl: parseOfferUrl(ev.offers) ?? canonical,
+    category: categoryFromSchema(ev['@type'], ev.additionalType),
     endDate: (() => {
       const end = startDateToIso(ev.endDate)
       return end && end > start && ukDayOf(end) > ukDayOf(start) ? end : null

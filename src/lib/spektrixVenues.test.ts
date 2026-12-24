@@ -82,3 +82,20 @@ test('page matching: possessives, plurals, opening-word pages and the newer of t
   assert.equal(page('Dire Streets'), 'dire-street/')
   assert.equal(page('Motown: How Sweet It Is'), undefined)
 })
+
+test('Siegfried\'s Derby Theatre cases: two same-day performances stay separate; a run that opened stays until its last date', () => {
+  const pg = ['https://derbytheatre.co.uk/event/space-explorers/', 'https://derbytheatre.co.uk/event/the-owl-and-the-pussycat/']
+  const space = planShow(cfg, { id: 'S', name: 'The Space Explorers Academy [2027]', attribute_ThirdPartyListings: true, attribute_EventType: 'Family 5+' },
+    [{ id: '859415AV', start: '2027-01-22T11:00:00' }, { id: '857616AT', start: '2027-01-22T17:00:00' }], pg, now)
+  assert.deepEqual(space.performances.map(p => [p.startUtc, p.sourceUrl]), [
+    ['2027-01-22T11:00:00.000Z', 'https://derbytheatre.co.uk/event/space-explorers/#859415AV'],
+    ['2027-01-22T17:00:00.000Z', 'https://derbytheatre.co.uk/event/space-explorers/#857616AT'],
+  ])
+  assert.equal(space.performances[0].category, 'family')
+  const again = planShow(cfg, { id: 'S', name: 'The Space Explorers Academy [2027]', attribute_ThirdPartyListings: true, attribute_EventType: 'Family 5+' },
+    [{ id: '859415AV', start: '2027-01-22T11:00:00' }, { id: '857616AT', start: '2027-01-22T17:00:00' }], pg, now)
+  assert.deepEqual(again.performances.map(p => p.sourceUrl), space.performances.map(p => p.sourceUrl), 'a repeat import gives the same keys, so rows update, never merge')
+  const owl = planShow(cfg, { id: 'O', name: 'The Owl & The Pussycat [2026]', attribute_ThirdPartyListings: true, attribute_EventType: 'Family under 5s' },
+    [{ id: 'a', start: '2026-12-13T10:30:00' }, { id: 'b', start: '2026-12-27T10:30:00' }, { id: 'c', start: '2027-01-09T13:30:00' }], pg, now)
+  assert.deepEqual(owl.performances.map(p => p.startUtc.slice(0, 10)), ['2026-12-27', '2027-01-09'], 'listed from today until the final performance')
+})
