@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { parseDateText, parseClock, nextSession, eventFromHtml, isHtmlParser } from './localEventHtml.ts'
+import { parseDateText, parseClock, nextSession, currentOrNextSession, eventFromHtml, isHtmlParser } from './localEventHtml.ts'
 
 const NOW = Date.parse('2026-10-21T10:00:00Z')
 
@@ -125,4 +125,15 @@ test('Glasgow: the "Time" header item gives the start time (23 Dec 2026)', () =>
   assert.equal(ev.startDate, '2027-05-14T18:00:00.000Z')
   const urlOnly = eventFromHtml('glasgow', `<h1>X</h1><div class="page-header__meta-label">Time</div><div class="page-header__meta-value">7:30 PM</div>`, 'https://www.visitglasgow.com/events/x-05122026-1/', 'Glasgow', NOW)!
   assert.equal(urlOnly.startDate, '2026-12-05T19:30:00.000Z')
+})
+
+test('a run that has started stays listed until its last day, with its real dates (Jack and the Beanstalk, Nottingham)', () => {
+  const now = Date.parse('2026-12-24T12:00:00Z')
+  const run = { start: [2026, 11, 28] as [number, number, number], end: [2027, 1, 3] as [number, number, number], time: null }
+  assert.equal(nextSession([run], now), null)
+  assert.deepEqual(currentOrNextSession([run], now), run)
+  const over = { start: [2026, 6, 1] as [number, number, number], end: [2026, 12, 20] as [number, number, number], time: null }
+  assert.equal(currentOrNextSession([over], now), null, 'a run that has closed is not brought back')
+  const future = { start: [2027, 2, 1] as [number, number, number], end: null, time: '19:30' }
+  assert.deepEqual(currentOrNextSession([run, future], now), future, 'a dated future session comes first')
 })

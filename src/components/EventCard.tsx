@@ -57,14 +57,18 @@ export interface RunInfo {
 interface Props {
   event: EventWithVenue
   run?: RunInfo
+  /** A run over several days that has already opened: its last day, shown as "On now · until …" instead of its
+   *  opening date (set by the page, which knows the time). */
+  onNowUntil?: string | null
 }
 
 function shortDay(iso: string) {
   return new Date(iso).toLocaleDateString('en-GB', { timeZone: 'Europe/London', day: 'numeric', month: 'short', year: 'numeric' })
 }
 
-export default function EventCard({ event, run }: Props) {
+export default function EventCard({ event, run, onNowUntil }: Props) {
   const isRun = !!run && run.dateCount > 1
+
   const cat       = categoryConfig[event.category] ?? categoryConfig.concert
   const status    = statusConfig[event.status]     ?? statusConfig.upcoming
   const eventHref = `/events/${event.slug}`
@@ -114,7 +118,9 @@ export default function EventCard({ event, run }: Props) {
         </Link>
 
         <div className="flex flex-col gap-1 text-sm text-slate-500">
-          <span>📅 {isRun && !run!.homeCity ? 'Next: ' : ''}{formatDate(event.start_date)}</span>
+          {onNowUntil
+            ? <span>📅 On now · until {shortDay(onNowUntil)}</span>
+            : <span>📅 {isRun && !run!.homeCity ? 'Next: ' : ''}{formatDate(event.start_date)}</span>}
           {event.venue_slug ? (
             <Link
               href={`/venues/${event.venue_slug}`}

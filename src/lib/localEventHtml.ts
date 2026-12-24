@@ -95,6 +95,21 @@ export function nextSession(sessions: Session[], now: number): Session | null {
   return upcoming[0]?.s ?? null
 }
 
+/**
+ * The next session, or else the one running today (a run whose first day has passed but whose last day has not:
+ * Jack and the Beanstalk, Theatre Royal Nottingham, 28 Nov 2026 - 3 Jan 2027, vanished from the site on 28 Nov).
+ * A running session is kept with its real start and end; no performance dates are made up.
+ */
+export function currentOrNextSession(sessions: Session[], now: number): Session | null {
+  const next = nextSession(sessions, now)
+  if (next) return next
+  const today = startOfUkDayIso(now)
+  return sessions.find(s => {
+    const start = ukIso(s.start, null), end = s.end ? ukIso(s.end, null) : null
+    return !!start && !!end && start < today && end >= today
+  }) ?? null
+}
+
 // ── Small HTML helpers ──────────────────────────────────────────────────────────
 
 function first(html: string, re: RegExp): string | null {
@@ -169,7 +184,15 @@ function build(html: string, pageUrl: string, fallbackCity: string, title: strin
     postcode: where.postcode,
     lat: where.lat, lng: where.lng,
     ticketUrl: pageUrl,
+    // A run over several days keeps its real last day (end of that UK day), so it stays listed until it closes.
+    endDate: session.end && ymdKey(session.end) > ymdKey(session.start) ? endOfUkDay(session.end) : null,
   }
+}
+
+function endOfUkDay(day: Ymd): string | null {
+  const next = new Date(Date.UTC(day[0], day[1] - 1, day[2] + 1))
+  const iso = ukIso([next.getUTCFullYear(), next.getUTCMonth() + 1, next.getUTCDate()], null)
+  return iso ? new Date(Date.parse(iso) - 60_000).toISOString() : null
 }
 
 function sessionFromText(dateText: string | null, timeText: string | null): Session[] {
@@ -202,7 +225,7 @@ function readNewMind(html: string, pageUrl: string, fallbackCity: string, now: n
   const lat = Number(first(html, /"latitude":\s*(-?\d+(?:\.\d+)?)/))
   const lng = Number(first(html, /"longitude":\s*(-?\d+(?:\.\d+)?)/))
   if (Number.isFinite(lat) && Number.isFinite(lng) && lat !== 0) { where.lat = lat; where.lng = lng }
-  return build(html, pageUrl, fallbackCity, title, nextSession(sessions, now), where)
+  return build(html, pageUrl, fallbackCity, title, currentOrNextSession(sessions, now), where)
 }
 
 /** edinburgh.org (Forever Edinburgh): data-event-start-date="DD/MM/YYYY", address lines in the map link. */
@@ -219,7 +242,7 @@ function readEdinburgh(html: string, pageUrl: string, fallbackCity: string, now:
   const lat = Number(first(html, /data-latitude="(-?\d+(?:\.\d+)?)"/))
   const lng = Number(first(html, /longitude="(-?\d+(?:\.\d+)?)"/))
   if (Number.isFinite(lat) && Number.isFinite(lng) && lat !== 0) { where.lat = lat; where.lng = lng }
-  return build(html, pageUrl, fallbackCity, titleFrom(html), nextSession(sessions, now), where)
+  return build(html, pageUrl, fallbackCity, titleFrom(html), currentOrNextSession(sessions, now), where)
 }
 
 /** visitglasgow.com: "When" / "Where" header items; the date is also in the URL (-DDMMYYYY-id). */
@@ -235,14 +258,14 @@ function readGlasgow(html: string, pageUrl: string, fallbackCity: string, now: n
   }
   const whereText = textOf(first(html, /page-header__meta-label">\s*Where\s*<\/div>\s*<div class="page-header__meta-value">([\s\S]*?)<\/div>/i))
   const where = whereText ? whereFromLines(whereText.split(/,/)) : { ...NOWHERE }
-  return build(html, pageUrl, fallbackCity, titleFrom(html), nextSession(sessions, now), { ...where })
+  return build(html, pageUrl, fallbackCity, titleFrom(html), currentOrNextSession(sessions, now), { ...where })
 }
 
 /** visitleeds.co.uk: <div class="date">…</div> then <div class="attraction"><a>Venue</a></div>. */
 function readLeeds(html: string, pageUrl: string, fallbackCity: string, now: number): ScrapedLocalEvent | null {
   const sessions = sessionFromText(textOf(first(html, /<div class="date">([\s\S]*?)<\/div>/i)), null)
   const venue = textOf(first(html, /<div class="attraction">\s*<a[^>]*>([\s\S]*?)<\/a>/i))
-  return build(html, pageUrl, fallbackCity, titleFrom(html), nextSession(sessions, now), { ...NOWHERE, venueName: venue })
+  return build(html, pageUrl, fallbackCity, titleFrom(html), currentOrNextSession(sessions, now), { ...NOWHERE, venueName: venue })
 }
 
 /** visitcardiff.com: eventdetail blocks "Date(s)", "Times", "Venue". */
@@ -251,7 +274,7 @@ function readCardiff(html: string, pageUrl: string, fallbackCity: string, now: n
   const sessions = sessionFromText(block('Date\\(s\\)'), block('Times'))
   const venueText = block('Venue')
   const where = venueText ? whereFromLines(venueText.split(',')) : { ...NOWHERE }
-  return build(html, pageUrl, fallbackCity, titleFrom(html), nextSession(sessions, now), { ...where })
+  return build(html, pageUrl, fallbackCity, titleFrom(html), currentOrNextSession(sessions, now), { ...where })
 }
 
 /** visitcambridge.org: <li class="period"><span>15th November 2026</span></li><li class="period"><span>12:00 pm - 5:30 pm</span>. */
@@ -259,7 +282,7 @@ function readCambridge(html: string, pageUrl: string, fallbackCity: string, now:
   const periods = [...html.matchAll(/<li class="period">\s*<span>([\s\S]*?)<\/span>/gi)].map(m => textOf(m[1]) ?? '')
   const dateText = periods.find(p => parseDateText(p)) ?? null
   const timeText = periods.find(p => p !== dateText && parseClock(p)) ?? null
-  return build(html, pageUrl, fallbackCity, titleFrom(html), nextSession(sessionFromText(dateText, timeText), now), { ...NOWHERE })
+  return build(html, pageUrl, fallbackCity, titleFrom(html), currentOrNextSession(sessionFromText(dateText, timeText), now), { ...NOWHERE })
 }
 
 /** welcometosheffield.co.uk: <span class="nobreak">06 Dec 2026</span> … <span class="nobreak">19:00</span>. */
@@ -267,7 +290,7 @@ function readSheffield(html: string, pageUrl: string, fallbackCity: string, now:
   const spans = [...html.matchAll(/<span class="nobreak">([^<]*)<\/span>/gi)].map(m => m[1])
   const dateText = spans.find(s => parseDateText(s)) ?? null
   const timeText = spans.find(s => /^\s*\d{1,2}[:.]\d{2}\s*$/.test(s) || /\d\s*(am|pm)\b/i.test(s)) ?? null
-  return build(html, pageUrl, fallbackCity, titleFrom(html), nextSession(sessionFromText(dateText, timeText), now), { ...NOWHERE })
+  return build(html, pageUrl, fallbackCity, titleFrom(html), currentOrNextSession(sessionFromText(dateText, timeText), now), { ...NOWHERE })
 }
 
 /** bournemouth.co.uk: "Start:" date and time blocks; venue name and coordinates from the Google Maps link. */
@@ -285,7 +308,7 @@ function readBournemouth(html: string, pageUrl: string, fallbackCity: string, no
   if (venueName) where.venueName = venueName
   const lat = Number(first(mapUrl ?? '', /!3d(-?\d+\.\d+)/)), lng = Number(first(mapUrl ?? '', /!4d(-?\d+\.\d+)/))
   if (Number.isFinite(lat) && Number.isFinite(lng) && lat !== 0) { where.lat = lat; where.lng = lng }
-  return build(html, pageUrl, fallbackCity, titleFrom(html), nextSession(sessions, now), where)
+  return build(html, pageUrl, fallbackCity, titleFrom(html), currentOrNextSession(sessions, now), where)
 }
 
 const READERS: Record<HtmlParser, (html: string, pageUrl: string, fallbackCity: string, now: number) => ScrapedLocalEvent | null> = {

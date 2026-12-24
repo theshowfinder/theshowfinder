@@ -34,6 +34,13 @@ export async function generateStaticParams() {
 
 type Row = EventWithVenue & { venue_slug?: string | null }
 
+/** A run that has opened and not closed: its last day (EventCard shows "On now · until …"), else null. */
+function onNowUntil(r: Row): string | null {
+  const end = (r as { end_date?: string | null }).end_date ?? null
+  const now = Date.now()
+  return end && Date.parse(r.start_date) < now && Date.parse(end) > now ? end : null
+}
+
 type Kind = { t?: CityType; s?: Season; m?: CityMonth; g?: CityGenre }
 
 // Genre pages each event belongs to, from its artists' genres. Chunked so the request URL stays short.
@@ -59,7 +66,10 @@ async function loadRows(cityName: string, c: Kind): Promise<{ rows: Row[]; genre
   const rows: Row[] = []
   // Pages of 1000 (the API's row cap), so a busy city's month or season is not cut short.
   for (let from = 0; from < max; from += 1000) {
-    let q = supabase.from('listed_events_with_venue').select('*').ilike('venue_city', cityName).in('status', LIVE_EVENT_STATUSES).gte('start_date', w.from)
+    let q = supabase.from('listed_events_with_venue').select('*').ilike('venue_city', cityName).in('status', LIVE_EVENT_STATUSES)
+    // Season pages (panto, Christmas) also show a run that has opened but not closed (end_date still to come): a panto
+    // running 28 Nov - 3 Jan is on now (Jack and the Beanstalk, Theatre Royal Nottingham, 24 Dec 2026).
+    q = c.s ? q.or(`start_date.gte.${w.from},end_date.gte.${w.from}`) : q.gte('start_date', w.from)
     if (w.to) q = q.lt('start_date', w.to)
     if (c.t) q = q.eq('category', c.t.category)
     const { data } = await (q.order('start_date', { ascending: true }).order('id').range(from, Math.min(from + 1000, max) - 1) as unknown as Promise<{ data: Row[] | null }>)
@@ -263,7 +273,7 @@ export default async function CityTypePage({ params }: { params: Promise<{ city:
         {shown.length > 0 ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
             {shown.map(g => (
-              <EventCard key={g.first.id} event={g.first}
+              <EventCard key={g.first.id} event={g.first} onNowUntil={onNowUntil(g.first)}
                 run={g.dates > 1 ? { dateCount: g.dates, lastDate: g.last, cityCount: 1, homeCity: null, homeDates: g.dates, alsoIn: [], alsoMore: 0 } : undefined} />
             ))}
           </div>

@@ -467,7 +467,8 @@ async function refreshSource(db: DbClient, source: LocalEventSource, settings: S
       const all = readEventPages(source.parser, page.body, page.url, source.city)
       if (all.length === 0) { stats.noEvent++; ledgerRows.push({ url: page.url, state: 'noevent' }); return }
       const last = lastStart(all) as string
-      const upcoming = all.filter(ev => !isPastStart(ev.startDate, now))
+      // Still on: not started yet, or a run whose last day has not passed (kept with its real start and end dates).
+      const upcoming = all.filter(ev => !isPastStart(ev.startDate, now) || (!!ev.endDate && ev.endDate >= startOfUkDayIso(now)))
       if (upcoming.length === 0) { stats.past++; ledgerRows.push({ url: page.url, state: 'past', start_date: last }); return }
       if (all.length > 1) stats.performances = (stats.performances ?? 0) + upcoming.length
 
