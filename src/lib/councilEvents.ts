@@ -686,12 +686,17 @@ export async function syncCouncilEvents(opts: SweepOptions = {}): Promise<{
   const seen = new Set<string>()   // same event on two sites of one source (Derby Market Hall + Derby LIVE) is written once per run
   const results: Array<{ key: string; label: string; city: string } & SourceStats> = []
 
+  // One big tourism site could use a whole run (25 Dec 2026: each 4-hourly run reached one or two sources, so a lap of
+  // all 50 took three days and Derby LIVE waited from 23 Dec while Snow White's run began). Each source now gets at most
+  // a third of the run when others are waiting; a big site carries on where it stopped on its next turn.
+  const perSourceMs = sources.length > 1 && !opts.key ? Math.max(60_000, Math.floor((opts.budgetMs ?? DEFAULT_BUDGET_MS) / 3)) : Infinity
   for (const source of sources) {
     if (Date.now() > deadline) break
     const startedAt = new Date().toISOString()
+    const sourceDeadline = Math.min(deadline, Date.now() + perSourceMs)
     let stats: SourceStats
     try {
-      stats = action === 'clean' ? await cleanSource(db, source, settings, deadline) : await refreshSource(db, source, settings, deadline, seen)
+      stats = action === 'clean' ? await cleanSource(db, source, settings, sourceDeadline) : await refreshSource(db, source, settings, sourceDeadline, seen)
       await logRun(db, `council:${source.key}`, startedAt, stats.events, stats.errors > 0 && stats.events === 0 ? 'error' : 'ok')
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)

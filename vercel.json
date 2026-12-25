@@ -33,7 +33,7 @@
     },
     {
       "path": "/api/cron/sync-council-events",
-      "schedule": "15 1,5,9,13,17,21 * * *"
+      "schedule": "15 */2 * * *"
     },
     {
       "path": "/api/cron/sync-venue-spektrix",

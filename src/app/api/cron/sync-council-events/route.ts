@@ -17,8 +17,8 @@ async function handleGet(request: Request) {
   console.log(`[sync] Starting council events sync at ${started}`)
 
   try {
-    // 50 local sources and each run only gets through a few, so it runs every 2 hours with a 4.5-minute budget:
-    // every source is refreshed about once a day.
+    // 50 local sources and each run only gets through a few, so it runs every 2 hours with a 4.5-minute budget,
+    // at most a third of it per source: every source is refreshed about once a day.
     const result = await syncCouncilEvents({ budgetMs: 270_000 })
     return NextResponse.json({
       success: true,
