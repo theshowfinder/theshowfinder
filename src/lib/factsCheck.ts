@@ -29,7 +29,7 @@ export function accuracyIssues(raw: Partial<Record<keyof AccuracyCounts, unknown
   add('broken_out_links', 'high', c.broken_out_links, 1, 'ticket button clicks in the last day went to a link our checker refused (a dead button).')
   add('duplicate_listings', 'medium', c.duplicate_listings, 1, 'shows listed twice (same venue, same title, same time).')
   add('dead_headline_stories', 'medium', c.dead_headline_stories, 1, 'headline news stories whose shows are all past, cancelled or gone.')
-  add('no_ticket_link', 'medium', c.no_ticket_link, 25, 'shows in the next 60 days with no ticket link at all.')
+  add('no_ticket_link', 'medium', c.no_ticket_link, 25, 'shows in the next 60 days with no seller link at all (pages a seller dropped, which lead with resale searches on purpose, are not counted).')
   add('stale_price', 'medium', c.stale_price, 25, 'prices shown that were last checked over 14 days ago.')
   add('stale_resale', 'medium', c.stale_resale, 25, 'Gigsberg "tickets listed now" badges not re-checked in 3 days.')
   return out
