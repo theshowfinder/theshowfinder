@@ -61,8 +61,11 @@ export async function handleOutbound(request: Request, provider: OutProvider): P
   const decision = decideProviderOutbound(provider, request, dest, tag, human, shared)
 
   let location: string | null = null
-  let outcome: 'invalid' | 'tracked' | 'plain' = 'invalid'
-  let reason: string | null = 'bad-destination'
+  // No destination at all (/out/tm with no ?u=): a bot probing the address, never one of our buttons, which always
+  // carry one (25 Dec 2026: every 'dead button' in the facts check was this, from one US crawler with no referrer).
+  // Counted as 'empty', so the dead-button alert only counts real buttons pointing somewhere we refuse.
+  let outcome: 'invalid' | 'tracked' | 'plain' | 'empty' = rawDest ? 'invalid' : 'empty'
+  let reason: string | null = rawDest ? 'bad-destination' : 'no-destination'
   if (decision.kind === 'redirect') {
     location = decision.location
     outcome = decision.tracked ? 'tracked' : 'plain'
@@ -92,7 +95,7 @@ export async function handleOutbound(request: Request, provider: OutProvider): P
     human,
     shared,
     tag,
-    ...(outcome === 'invalid' ? { dest: (url.searchParams.get('u') ?? '').slice(0, 200) } : {}),
+    ...(outcome === 'invalid' || outcome === 'empty' ? { dest: (url.searchParams.get('u') ?? '').slice(0, 200) } : {}),
   }))
 
   // Durable daily count (outbound_click_daily), so before/after can be shown from our own data. Never delays the
