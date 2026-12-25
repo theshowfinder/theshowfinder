@@ -99,3 +99,16 @@ test('Siegfried\'s Derby Theatre cases: two same-day performances stay separate;
     [{ id: 'a', start: '2026-12-13T10:30:00' }, { id: 'b', start: '2026-12-27T10:30:00' }, { id: 'c', start: '2027-01-09T13:30:00' }], pg, now)
   assert.deepEqual(owl.performances.map(p => p.startUtc.slice(0, 10)), ['2026-12-27', '2027-01-09'], 'listed from today until the final performance')
 })
+
+test('Nottingham Playhouse: bar packages, workshops, classes and clubs are not shows; artform sets the category', () => {
+  const np = SPEKTRIX_VENUES.find(v => v.client === 'nottinghamplayhouse')!
+  const pg = ['https://nottinghamplayhouse.co.uk/events/aladdin/', 'https://nottinghamplayhouse.co.uk/events/rhys-james-chop-logic/']
+  const inst = [{ id: 'i', start: '2027-01-05T19:00:00' }]
+  for (const n of ['VIP Lounge Experience 2026-27', 'Lounge Experience', 'Nottingham Playhouse Business Club May 2027', 'Senior Young Company (Mondays)', 'Nottingham Playhouse Choir', 'Writers Room', 'Punch 2027 Curtain Raiser', 'Al Murray Meet & Greet', 'Dedicate a Seat', 'Down on the Farm: Multi-Sensory Workshop', 'Playhouse Performers Ensemble'])
+    assert.equal(planShow(np, { id: 'x', name: n }, inst, pg, now).reason, 'not a show (stream, tour, add-on)', n)
+  assert.equal(planShow(np, { id: 'w', name: 'Making It Up', attribute_FirstTierArtform: 'Workshops' }, inst, pg, now).reason, 'not a show (stream, tour, add-on)')
+  const comedy = planShow(np, { id: 'c', name: 'Rhys James: Chop Logic', attribute_FirstTierArtform: 'General Entertainment', attribute_SecondTierArtform: 'Comedy & Comedians' }, inst, pg, now)
+  assert.equal(comedy.performances[0]?.category, 'comedy')
+  assert.equal(categoryFor('Children/Family'), 'family')
+  assert.equal(categoryFor('Rock & Pop/Hip hop / Music'), 'concert')
+})

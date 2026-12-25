@@ -23,7 +23,9 @@ export interface SpektrixVenueConfig {
 }
 
 /** Not shows: on-demand streams, access tours, rehearsals, group/school bookings, booking add-ons, fairs. */
-export const ANCILLARY = /\b(on demand|touch tour|open rehearsal|set tour|schools?\s*&?\s*groups?|secure my booking|wedding fayre|gift voucher|membership|backstage tour|workshop for schools)\b/i
+export const ANCILLARY = /\b(on demand|touch tour|open rehearsal|set tour|schools?\s*&?\s*groups?|secure my booking|wedding fayre|gift voucher|membership|backstage tour|workshops?|masterclass|lounge experience|business club|young company|choir|writers'? room|ensemble|curtain raiser|meet (?:&|and) greet|dedicate a seat|co-working|classes|course)\b/i
+/** Spektrix artform labels that are not public shows (25 Dec 2026: Nottingham Playhouse workshops, tours, bar packages). */
+const NOT_A_SHOW_ARTFORM = /^(workshops?|tours\/walks|child workshops|adult workshops)/i
 
 export const SPEKTRIX_VENUES: SpektrixVenueConfig[] = [
   {
@@ -50,6 +52,13 @@ export interface SpektrixEvent {
   lastInstanceDateTime?: string | null
   attribute_ThirdPartyListings?: boolean | null
   attribute_EventType?: string | null
+  attribute_FirstTierArtform?: string | null
+  attribute_SecondTierArtform?: string | null
+}
+
+/** The theatre's own kind-of-show labels (Derby Theatre: EventType; Nottingham Playhouse: First/SecondTierArtform). */
+export function showType(ev: SpektrixEvent): string {
+  return [ev.attribute_EventType, ev.attribute_SecondTierArtform, ev.attribute_FirstTierArtform].filter(Boolean).join(' / ')
 }
 export interface SpektrixInstance { id: string; start: string; startUtc?: string | null; cancelled?: boolean; isOnSale?: boolean }
 
@@ -116,8 +125,8 @@ export function pageForShow(name: string, pageUrls: string[], prefix: string): s
 export function categoryFor(eventType: string | null | undefined): PlannedPerformance['category'] {
   const t = (eventType ?? '').toLowerCase()
   if (/comed/.test(t)) return 'comedy'
-  if (/family/.test(t)) return 'family'
-  if (/music(?!al)|concert|gig/.test(t)) return 'concert'
+  if (/family|children/.test(t)) return 'family'
+  if (/music(?!al)|concert|gig|rock|pop|jazz|folk|classical/.test(t)) return 'concert'
   return 'theatre'
 }
 
@@ -143,7 +152,7 @@ export interface ShowPlan { name: string; reason?: SkipReason; performances: Pla
 /** What to list for one show, or why not. Only future, non-cancelled performances; nothing is invented from a date range. */
 export function planShow(cfg: SpektrixVenueConfig, ev: SpektrixEvent, instances: SpektrixInstance[], pageUrls: string[], now: number): ShowPlan {
   const name = cleanShowName(ev.name)
-  if (ANCILLARY.test(ev.name)) return { name: ev.name.trim(), reason: 'not a show (stream, tour, add-on)', performances: [] }
+  if (ANCILLARY.test(ev.name) || NOT_A_SHOW_ARTFORM.test(ev.attribute_FirstTierArtform ?? '') || NOT_A_SHOW_ARTFORM.test(ev.attribute_SecondTierArtform ?? '')) return { name: ev.name.trim(), reason: 'not a show (stream, tour, add-on)', performances: [] }
   if (cfg.requireThirdPartyFlag && ev.attribute_ThirdPartyListings !== true) return { name, reason: 'no third-party listing permission', performances: [] }
   const page = pageForShow(ev.name, pageUrls, cfg.sitePagePrefix)
   if (!page) return { name, reason: 'no show page on the theatre\'s site', performances: [] }
@@ -155,7 +164,7 @@ export function planShow(cfg: SpektrixVenueConfig, ev: SpektrixEvent, instances:
     if (!startUtc || Date.parse(startUtc) < now || seen.has(startUtc)) continue
     seen.add(startUtc)
     performances.push({
-      title: name, startUtc, sourceUrl: `${page}#${i.id}`, pageUrl: page, category: categoryFor(ev.attribute_EventType),
+      title: name, startUtc, sourceUrl: `${page}#${i.id}`, pageUrl: page, category: categoryFor(showType(ev)),
       description: (ev.description ?? '').replace(/\s+/g, ' ').trim().slice(0, 1200) || null, imageUrl: ev.imageUrl || null,
     })
   }
