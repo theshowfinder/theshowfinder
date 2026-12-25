@@ -1,6 +1,7 @@
 import test, { describe } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  eveningIfAmTypo,
   parseAddressString, extractEventsJsonLd, startDateToIso, parseLocation, eventFromPage, parseSitemap, matchesDetailPattern,
   eventsFromPage, lastStart, pickPerformance, categoryFromSchema, chooseUrlsToFetch, pageId, mapSchemaStatus, isUkMidnight, startOfUkDayIso, isPastStart, parseRobots, robotsAllows, type LedgerRow,
 } from './localEventParsing.ts'
@@ -266,4 +267,13 @@ test('the page\'s own event type files a local import under family / theatre / c
   assert.equal(categoryFromSchema('Event', undefined), undefined)
   const sw = eventsFromPage(ld({ '@type': 'Event', additionalType: ['ChildrensEvent', 'TheaterEvent'], name: 'Snow White', startDate: '2026-12-27T11:00:00+0000' }), 'https://www.derbylive.co.uk/whats-on/snow-white/', 'Derby')
   assert.equal(sw[0].category, 'family')
+})
+
+test('eveningIfAmTypo: a gig at 7:30am is 7:30pm; daytime events and local listings are left alone', () => {
+  const base = { title: 'Funk Connection - Krakatoa', venueName: 'Krakatoa', startDate: '2027-03-27T07:30:00.000Z', category: 'concert' as const }
+  assert.equal(eveningIfAmTypo(base).startDate, '2027-03-27T19:30:00.000Z')
+  assert.equal(eveningIfAmTypo({ ...base, title: 'Breakfast Jazz' }).startDate, base.startDate)
+  assert.equal(eveningIfAmTypo({ ...base, category: undefined }).startDate, base.startDate)
+  assert.equal(eveningIfAmTypo({ ...base, startDate: '2027-03-27T19:30:00.000Z' }).startDate, '2027-03-27T19:30:00.000Z')
+  assert.equal(eveningIfAmTypo({ ...base, startDate: '2027-07-10T06:30:00.000Z' }).startDate, '2027-07-10T18:30:00.000Z')
 })

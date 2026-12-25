@@ -17,7 +17,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import type { EventStatus } from './types/database'
 import { eventFromHtml, isHtmlParser } from './localEventHtml'
 import {
-  eventFromPage, eventsFromPage, lastStart, pickPerformance, withSimpleviewDetails, parseSitemap, matchesDetailPattern, chooseUrlsToFetch, isPastStart, parseRobots, robotsAllows, startOfUkDayIso,
+  eventFromPage, eventsFromPage, lastStart, pickPerformance, withSimpleviewDetails, eveningIfAmTypo, parseSitemap, matchesDetailPattern, chooseUrlsToFetch, isPastStart, parseRobots, robotsAllows, startOfUkDayIso,
   type RobotsRules,
   type ScrapedLocalEvent, type SitemapEntry, type LedgerRow,
 } from './localEventParsing'
@@ -128,13 +128,13 @@ function readEventPage(parser: string | null | undefined, html: string, pageUrl:
   const ev = isHtmlParser(parser) ? eventFromHtml(parser, html, pageUrl, fallbackCity) : eventFromPage(html, pageUrl, fallbackCity)
   // Tourism sites on the Simpleview platform keep the start time, venue and booking link in a data block the page
   // draws with a script: read it so the listing gets its real time and venue (see withSimpleviewDetails).
-  return ev ? withSimpleviewDetails(ev, html) : null
+  return ev ? eveningIfAmTypo(withSimpleviewDetails(ev, html)) : null
 }
 
 /** Every performance on the page (schema.org pages list one Event per performance); HTML readers give one event. */
 function readEventPages(parser: string | null | undefined, html: string, pageUrl: string, fallbackCity: string) {
   if (isHtmlParser(parser)) { const one = readEventPage(parser, html, pageUrl, fallbackCity); return one ? [one] : [] }
-  return eventsFromPage(html, pageUrl, fallbackCity).map(ev => withSimpleviewDetails(ev, html))
+  return eventsFromPage(html, pageUrl, fallbackCity).map(ev => eveningIfAmTypo(withSimpleviewDetails(ev, html)))
 }
 
 // ── robots.txt: what a site asks crawlers not to read, and how fast to go ─────
