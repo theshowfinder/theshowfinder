@@ -97,7 +97,7 @@ test('detail patterns match the path only', () => {
   assert.equal(matchesDetailPattern('https://a.com/events/some-show', '^/events/(?!category)[^/]+$'), true)
 })
 
-test('fetch order: never-seen first (newest lastmod first), then due refreshes; past/gone are left alone', () => {
+test('fetch order: due re-checks first, then never-seen (newest lastmod first); past/gone are left alone', () => {
   const now = Date.parse('2026-10-21T12:00:00Z')
   const day = 86_400_000
   const ledger = new Map<string, LedgerRow>([
@@ -109,7 +109,7 @@ test('fetch order: never-seen first (newest lastmod first), then due refreshes; 
     ['https://a.com/article', { state: 'noevent', checked_at: new Date(now - 30 * day).toISOString(), start_date: null }],
   ])
   const found = ['old-event', 'fresh-event', 'finished', 'past', 'gone', 'article', 'new-a', 'new-b'].map(s => ({ url: `https://a.com/${s}`, lastmod: s === 'new-b' ? '2026-10-20' : s === 'new-a' ? '2026-10-01' : null }))
-  assert.deepEqual(chooseUrlsToFetch(found, ledger, now, 10), ['https://a.com/new-b', 'https://a.com/new-a', 'https://a.com/article', 'https://a.com/old-event'])
+  assert.deepEqual(chooseUrlsToFetch(found, ledger, now, 10), ['https://a.com/article', 'https://a.com/old-event', 'https://a.com/new-b', 'https://a.com/new-a'])
   assert.deepEqual(chooseUrlsToFetch(found, ledger, now, 1), ['https://a.com/new-b'])
 })
 
@@ -276,4 +276,16 @@ test('eveningIfAmTypo: a gig at 7:30am is 7:30pm; daytime events and local listi
   assert.equal(eveningIfAmTypo({ ...base, category: undefined }).startDate, base.startDate)
   assert.equal(eveningIfAmTypo({ ...base, startDate: '2027-03-27T19:30:00.000Z' }).startDate, '2027-03-27T19:30:00.000Z')
   assert.equal(eveningIfAmTypo({ ...base, startDate: '2027-07-10T06:30:00.000Z' }).startDate, '2027-07-10T18:30:00.000Z')
+})
+
+test('fetch order: a listing whose date passed but was not re-read since beats an older ordinary re-check', () => {
+  const now = Date.parse('2026-12-26T12:00:00Z')
+  const day = 86_400_000
+  const ledger = new Map<string, LedgerRow>([
+    ['https://a.com/article', { state: 'noevent', checked_at: new Date(now - 60 * day).toISOString(), start_date: null }],
+    ['https://a.com/jack', { state: 'event', checked_at: '2026-11-02T13:16:52Z', start_date: '2026-11-28T00:00:00Z' }],
+    ['https://a.com/recent-run', { state: 'event', checked_at: new Date(now - 1 * day).toISOString(), start_date: '2026-11-28T00:00:00Z' }],
+  ])
+  const found = ['article', 'jack', 'recent-run', 'new'].map(s => ({ url: `https://a.com/${s}`, lastmod: null }))
+  assert.deepEqual(chooseUrlsToFetch(found, ledger, now, 10).slice(0, 2), ['https://a.com/jack', 'https://a.com/article'])
 })

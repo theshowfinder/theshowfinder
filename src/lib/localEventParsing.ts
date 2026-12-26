@@ -375,7 +375,7 @@ export function chooseUrlsToFetch(
   limit: number,
 ): string[] {
   const fresh: SitemapEntry[] = []
-  const due: { url: string; age: number }[] = []
+  const due: { url: string; age: number; passed: boolean }[] = []
   for (const e of discovered) {
     const row = ledger.get(e.url)
     if (!row) { fresh.push(e); continue }
@@ -386,20 +386,26 @@ export function chooseUrlsToFetch(
     if (row.state === 'event' && row.start_date && new Date(row.start_date).getTime() < now - 6 * 3_600_000
       && new Date(row.checked_at).getTime() >= new Date(row.start_date).getTime()) continue
     const age = now - new Date(row.checked_at).getTime()
-    if (age >= RECHECK_AFTER_DAYS[row.state] * DAY) due.push({ url: e.url, age })
+    const passed = row.state === 'event' && !!row.start_date && new Date(row.start_date).getTime() < now
+    if (passed || age >= RECHECK_AFTER_DAYS[row.state] * DAY) due.push({ url: e.url, age, passed })
   }
   // Never-seen pages: most recently modified day first (sitemaps with real lastmod dates put live events first), then the
   // highest id first (ids rise as events are added, so for a 14,000-page sitemap whose lastmod is "today" for every page,
   // the newest listings - the ones most likely to be upcoming - are read before the archive).
   fresh.sort((a, b) => (b.lastmod ?? '').slice(0, 10).localeCompare((a.lastmod ?? '').slice(0, 10)) || pageId(b.url) - pageId(a.url))
-  due.sort((a, b) => b.age - a.age)
+  // A listing whose date has passed but has not been read since comes first (a run that is still going, like Jack and
+  // the Beanstalk 28 Nov - 3 Jan, still showing 28 Nov on 26 Dec), then the longest unread.
+  due.sort((a, b) => Number(b.passed) - Number(a.passed) || b.age - a.age)
   // A big never-seen backlog must not starve refreshes: up to 30% of each run is kept for pages that are due a re-check,
   // and any share not needed by one list goes to the other.
   const max = Math.max(0, limit)
   const dueSlots = Math.min(due.length, Math.floor(max * 0.3))
   const freshTake = fresh.slice(0, max - dueSlots)
   const dueTake = due.slice(0, max - freshTake.length)
-  return [...freshTake.map(e => e.url), ...dueTake.map(d => d.url)]
+  // Re-checks go first: runs stop at their time limit, and with ~2,300 never-seen pages on Visit Nottinghamshire the
+  // re-checks at the end were never reached (26 Dec 2026: Theatre Royal listings last read 2-10 Nov; Trainspotting's
+  // cancellation and Jack and the Beanstalk's run never picked up).
+  return [...dueTake.map(d => d.url), ...freshTake.map(e => e.url)]
 }
 
 // ── Same show listed twice ──────────────────────────────────────────────────

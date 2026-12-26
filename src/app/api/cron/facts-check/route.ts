@@ -18,6 +18,7 @@ import { invariantIssues, beforeAfterLines } from '@/lib/invariants'
 import { alertAdmin } from '@/lib/adminAlert'
 import { quotedSubtitles, staleSubtitle, timeFromBookingPage } from '@/lib/localFacts'
 import { parseRobots, robotsAllows } from '@/lib/localEventParsing'
+import { cancelledBySeller, type ShowRow as CancelRow } from '@/lib/sellerCancellations'
 
 export const maxDuration = 300
 export const dynamic = 'force-dynamic'
@@ -54,7 +55,7 @@ async function handleGet(request: Request) {
   const dry = new URL(request.url).searchParams.get('dry') === '1'
   const db = createAdminClient() as Loose
   const now = new Date().toISOString()
-  const out = { merged: 0, statusFixed: 0, headlinesDropped: 0, daysFolded: 0, factsAdded: 0, timesFixed: 0, timesResolved: 0, timesPending: 0, timeReports: 0, kickoffsSet: 0, fixturesFolded: 0, kickoffsChecked: 0, actFolded: 0, actToCheck: 0, descriptionsDropped: 0, bookingTimesSet: 0, bookingTimesChecked: 0, datesFollowed: 0, linksUnmatched: 0, venuesFixed: 0, samples: [] as string[] }
+  const out = { merged: 0, statusFixed: 0, headlinesDropped: 0, daysFolded: 0, factsAdded: 0, timesFixed: 0, timesResolved: 0, timesPending: 0, timeReports: 0, kickoffsSet: 0, fixturesFolded: 0, kickoffsChecked: 0, actFolded: 0, actToCheck: 0, descriptionsDropped: 0, bookingTimesSet: 0, bookingTimesChecked: 0, datesFollowed: 0, linksUnmatched: 0, venuesFixed: 0, councilCancelledBySeller: 0, samples: [] as string[] }
   // ?steps=6,7 runs only those steps (the 3-hourly freshness run); default is every step.
   const stepsParam = new URL(request.url).searchParams.get('steps')
   const only = stepsParam ? new Set(stepsParam.split(',').map(Number)) : null
@@ -480,7 +481,31 @@ async function handleGet(request: Request) {
   }
   }
 
-  if (!dry && (out.merged || out.statusFixed || out.headlinesDropped || out.daysFolded || out.factsAdded || out.timesFixed || out.timesResolved || out.kickoffsSet || out.fixturesFolded || out.actFolded || out.descriptionsDropped || out.bookingTimesSet || out.datesFollowed || out.linksUnmatched || out.venuesFixed)) {
+  if (want(12)) {
+  // 12. A seller's cancellation beats a tourism listing (26 Dec 2026: Trainspotting the Musical, Theatre Royal
+  //     Nottingham - all 8 Ticketmaster performances cancelled, Visit Nottinghamshire still listing it, our copy live).
+  //     Rules in src/lib/sellerCancellations.ts. Up to 200 a night.
+  {
+    const { data: local } = await db.from('events').select('title, venue_id, start_date').like('source', '%\\_council')
+      .gt('start_date', now).is('merged_into', null).in('status', ['upcoming', 'on_sale', 'sold_out']).limit(20000)
+    const venues = [...new Set(((local ?? []) as Loose[]).map(r => r.venue_id).filter(Boolean))]
+    const rows: CancelRow[] = []
+    for (let i = 0; i < venues.length; i += 150) {
+      const { data } = await db.from('events').select('id, title, venue_id, start_date, status, source')
+        .in('venue_id', venues.slice(i, i + 150)).gt('start_date', now).is('merged_into', null).limit(20000)
+      rows.push(...((data ?? []) as CancelRow[]))
+    }
+    const ids = cancelledBySeller(rows).slice(0, 200)
+    for (const id of ids) {
+      const r = rows.find(x => x.id === id)!
+      out.councilCancelledBySeller++
+      if (out.samples.length < 150) out.samples.push(`cancelled by seller: ${r.title} ${r.start_date.slice(0, 10)}`)
+      if (!dry) await db.from('events').update({ status: 'cancelled', updated_at: now }).eq('id', id)
+    }
+  }
+  }
+
+  if (!dry && (out.councilCancelledBySeller || out.merged || out.statusFixed || out.headlinesDropped || out.daysFolded || out.factsAdded || out.timesFixed || out.timesResolved || out.kickoffsSet || out.fixturesFolded || out.actFolded || out.descriptionsDropped || out.bookingTimesSet || out.datesFollowed || out.linksUnmatched || out.venuesFixed)) {
     revalidatePath('/events/[slug]', 'page')
     revalidatePath('/cities/[city]', 'page')
     revalidatePath('/')
