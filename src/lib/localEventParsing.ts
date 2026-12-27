@@ -569,8 +569,12 @@ export function withSimpleviewDetails(ev: ScrapedLocalEvent, html: string): Scra
 // Aberdeen lists Funk Connection at Krakatoa "7:30 AM - 11:00 PM"). Same test as the health check's morning_gigs:
 // genuine daytime events (festivals, family shows, workshops, markets, breakfast gigs...) are left alone.
 const DAYTIME_WORDS = /\b(festival|fest|rally|regional|championships?|air ?show|motocross|marathon|race|run|golf|flower|fair|expo|exhibition|convention|market|car show|breakfast|brunch|morning|coffee|toddler|baby|kids?|family|workshop|class|course|guided tour|walking tour|park|circuit|showground|racecourse|school|day ticket|entry tickets?|admission)\b/i
+const EVENING_NIGHT_WORDS = /\b(sessions?|gigs?|live music|band|acoustic|folk|jazz|blues|trad|open mic|quiz|comedy|club night|dj)\b/i
 export function eveningIfAmTypo<T extends Pick<ScrapedLocalEvent, 'title' | 'venueName' | 'startDate' | 'category'>>(ev: T): T {
-  if (ev.category !== 'concert' && ev.category !== 'comedy' && ev.category !== 'theatre') return ev
+  // Local listings (no stated type) only when they read as an evening music or comedy night (27 Dec 2026: Visit Belfast
+  // lists "Blue Room Sessions: Ken Haddock & John McCullough" at 8am; the organiser confirmed doors 8pm, music 8.30pm).
+  const show = ev.category === 'concert' || ev.category === 'comedy' || ev.category === 'theatre'
+  if (!show && !EVENING_NIGHT_WORDS.test(`${ev.title} ${ev.venueName ?? ''}`)) return ev
   const t = Date.parse(ev.startDate)
   if (!Number.isFinite(t)) return ev
   const hour = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', hour: '2-digit', hourCycle: 'h23' }).format(new Date(t)))

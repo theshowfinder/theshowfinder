@@ -289,3 +289,10 @@ test('fetch order: a listing whose date passed but was not re-read since beats a
   const found = ['article', 'jack', 'recent-run', 'new'].map(s => ({ url: `https://a.com/${s}`, lastmod: null }))
   assert.deepEqual(chooseUrlsToFetch(found, ledger, now, 10).slice(0, 2), ['https://a.com/jack', 'https://a.com/article'])
 })
+
+test('eveningIfAmTypo: local music nights at 8am move to 8pm; daytime sessions stay', () => {
+  const blue = { title: 'Blue Room Sessions: Ken Haddock & John McCullough', venueName: 'The Harrison Chambers of Distinction', startDate: '2026-12-30T08:00:00.000Z', category: undefined }
+  assert.equal(eveningIfAmTypo(blue).startDate, '2026-12-30T20:00:00.000Z')
+  assert.equal(eveningIfAmTypo({ ...blue, title: 'Toddler Music Session' }).startDate, blue.startDate)
+  assert.equal(eveningIfAmTypo({ ...blue, title: 'Farmers Market' }).startDate, blue.startDate)
+})

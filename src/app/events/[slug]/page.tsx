@@ -797,10 +797,13 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
     status: event.status,
   })
   const calendarLocation = venue ? [venue.name, venue.address, venue.city, venue.postcode].filter(Boolean).join(', ') : null
+  // An organiser's stated running time (details.duration_hours) sets the calendar entry's end; otherwise 3 hours.
+  const calDuration = Number((event.details as { duration_hours?: unknown } | null)?.duration_hours) || undefined
   const googleCalUrl = googleCalendarUrl({
     uid: event.slug,
     title: event.title,
     startISO: event.start_date,
+    durationHours: calDuration,
     location: calendarLocation,
     description: 'Find tickets on TheShowFinder',
     url: `https://www.theshowfinder.com/events/${event.slug}`,

@@ -9,7 +9,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ slug: s
   const supabase = createPublicClient()
   const { data } = await supabase
     .from('events')
-    .select('id, slug, title, start_date, status, venue:venues(name, address, city, postcode)')
+    .select('id, slug, title, start_date, status, details, venue:venues(name, address, city, postcode)')
     .eq('slug', slug)
     .maybeSingle()
 
@@ -18,6 +18,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ slug: s
     title: string
     start_date: string
     status: string
+    details: { duration_hours?: unknown } | null
     venue: { name: string; address: string | null; city: string | null; postcode: string | null } | null
   } | null
 
@@ -31,6 +32,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ slug: s
     uid: event.slug,
     title: event.title,
     startISO: event.start_date,
+    durationHours: Number(event.details?.duration_hours) || undefined,
     location,
     description: 'Find tickets on TheShowFinder',
     url: `https://www.theshowfinder.com/events/${event.slug}`,
