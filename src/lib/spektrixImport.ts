@@ -52,6 +52,7 @@ async function importVenue(db: Loose, cfg: SpektrixVenueConfig, dry: boolean, no
 
   const keep = new Set<string>()
   for (const ev of future) {
+    if (cfg.include && !cfg.include(ev)) { report.showsOnSource--; continue }   // films, exhibitions, talks: not counted
     const instances = (ev.attribute_ThirdPartyListings === true || !cfg.requireThirdPartyFlag) ? await getJson<SpektrixInstance[]>(`${base}/events/${ev.id}/instances`) ?? [] : []
     const plan = planShow(cfg, ev, instances, pageUrls, now)
     if (plan.reason) { report.notListed.push({ show: plan.name, reason: plan.reason }); continue }

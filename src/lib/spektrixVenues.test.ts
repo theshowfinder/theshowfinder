@@ -112,3 +112,27 @@ test('Nottingham Playhouse: bar packages, workshops, classes and clubs are not s
   assert.equal(categoryFor('Children/Family'), 'family')
   assert.equal(categoryFor('Rock & Pop/Hip hop / Music'), 'concert')
 })
+
+test('HOME Manchester: theatre performances only, one row per performance with its own booking page, schools left out', () => {
+  const home = SPEKTRIX_VENUES.find(c => c.client === 'home')!
+  const now = Date.parse('2026-12-27T12:00:00Z')
+  const sorcerer = { id: '612001ADQ', name: "The Sorcerer's Apprentice", attribute_ShowType: 'Theatre', attribute_IlluminateEventType: 'Performance', attribute_IlluminateSubDiscipline: 'Musical Theatre' }
+  const inst = [
+    { id: '1757203ABCD', start: '2026-12-29T14:00:00', startUtc: '2026-12-29T14:00:00' },
+    { id: '1757204ABCD', start: '2026-12-29T19:00:00', startUtc: '2026-12-29T19:00:00' },
+    { id: '1757205ABCD', start: '2026-12-30T10:30:00', startUtc: '2026-12-30T10:30:00', attribute_SchoolsPerformance: true },
+    { id: '1756000ABCD', start: '2026-12-20T19:00:00', startUtc: '2026-12-20T19:00:00' },
+  ]
+  const plan = planShow(home, sorcerer, inst, [], now)
+  assert.equal(plan.reason, undefined)
+  assert.deepEqual(plan.performances.map(p => [p.startUtc, p.sourceUrl]), [
+    ['2026-12-29T14:00:00.000Z', 'https://tickets.homemcr.org/home/website/ChooseSeats.aspx?EventInstanceId=1757203&resize=true'],
+    ['2026-12-29T19:00:00.000Z', 'https://tickets.homemcr.org/home/website/ChooseSeats.aspx?EventInstanceId=1757204&resize=true'],
+  ])
+  assert.equal(plan.performances[0].category, 'theatre')
+  const sam = planShow(home, { id: 'x', name: 'Fireman Sam Live: The Lost Pirate Treasure', attribute_ShowType: 'Theatre', attribute_IlluminateEventType: 'Performance', attribute_IlluminateSubDiscipline: 'CYP Theatre' },
+    [{ id: '1800001X', start: '2027-02-19T14:00:00', startUtc: '2027-02-19T14:00:00Z' }], [], now)
+  assert.equal(sam.performances[0].category, 'family')
+  assert.equal(planShow(home, { id: 'f', name: 'Innocent Sorcerers (18)', attribute_ShowType: 'Film', attribute_IlluminateEventType: 'Screening' }, [], [], now).reason, 'not a stage show (film, exhibition, talk)')
+  assert.equal(planShow(home, { id: 't', name: "Touch Tour: The Sorcerer's Apprentice", attribute_ShowType: 'Theatre', attribute_IlluminateEventType: 'N/A' }, [], [], now).performances.length, 0)
+})

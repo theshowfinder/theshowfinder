@@ -9,7 +9,7 @@ const JOBS: Array<{ job: string; label: string }> = [
   { job: 'match-gigsberg', label: 'Gigsberg matching' },
   { job: 'sync-onsale', label: 'Ticketmaster on-sale' },
   { job: 'sync-council-events', label: 'Council events' },
-  { job: 'sync-venue-spektrix', label: 'Theatre shows (Derby Theatre, Nottingham Playhouse)' },
+  { job: 'sync-venue-spektrix', label: 'Theatre shows (Derby Theatre, Nottingham Playhouse, HOME Manchester)' },
   { job: 'geocode-venues', label: 'Venue map positions' },
 ]
 

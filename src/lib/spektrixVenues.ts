@@ -20,6 +20,12 @@ export interface SpektrixVenueConfig {
   /** true: only shows the theatre marks ThirdPartyListings. false: the theatre's Spektrix has no such flag at all, so
    *  public main shows are listed (as its own site lists them) and the report says the flag is absent. */
   requireThirdPartyFlag: boolean
+  /** Which of the theatre's events are stage shows (HOME also sells films, exhibitions and talks). Default: all. */
+  include?: (ev: SpektrixEvent) => boolean
+  /** Booking page for one performance, from the numeric part of its Spektrix instance id. Used as the show's link when
+   *  the theatre's own pages cannot be read (HOME's site answers automated visitors with a bot check, which we never
+   *  get past; its Spektrix booking pages are the ones its own site links to). */
+  bookingUrl?: (instanceNo: string) => string
 }
 
 /** Not shows: on-demand streams, access tours, rehearsals, group/school bookings, booking add-ons, fairs. */
@@ -41,6 +47,17 @@ export const SPEKTRIX_VENUES: SpektrixVenueConfig[] = [
     sitePagePrefix: 'https://nottinghamplayhouse.co.uk/events/',
     requireThirdPartyFlag: false,
   },
+  {
+    // 27 Dec 2026 (Siegfried's Manchester check): The Sorcerer's Apprentice (27 Nov - 2 Jan, 7 performances left) was
+    // missing and Fireman Sam Live had one date with no time. HOME's Spektrix has no ThirdPartyListings flag; it sells
+    // films, exhibitions and talks too, so only theatre performances (ShowType Theatre, event type Performance) are
+    // listed, and school-only performances are left out. Links go to the performance's HOME booking page.
+    client: 'home', source: 'home_manchester', venueSlug: 'home-manchester-manchester', city: 'Manchester',
+    siteSitemaps: [], sitePagePrefix: 'https://www.homemcr.org/whats-on/',
+    requireThirdPartyFlag: false,
+    include: ev => ev.attribute_ShowType === 'Theatre' && ev.attribute_IlluminateEventType === 'Performance',
+    bookingUrl: n => `https://tickets.homemcr.org/home/website/ChooseSeats.aspx?EventInstanceId=${n}&resize=true`,
+  },
 ]
 
 export interface SpektrixEvent {
@@ -54,13 +71,16 @@ export interface SpektrixEvent {
   attribute_EventType?: string | null
   attribute_FirstTierArtform?: string | null
   attribute_SecondTierArtform?: string | null
+  attribute_ShowType?: string | null
+  attribute_IlluminateEventType?: string | null
+  attribute_IlluminateSubDiscipline?: string | null
 }
 
 /** The theatre's own kind-of-show labels (Derby Theatre: EventType; Nottingham Playhouse: First/SecondTierArtform). */
 export function showType(ev: SpektrixEvent): string {
-  return [ev.attribute_EventType, ev.attribute_SecondTierArtform, ev.attribute_FirstTierArtform].filter(Boolean).join(' / ')
+  return [ev.attribute_EventType, ev.attribute_SecondTierArtform, ev.attribute_FirstTierArtform, ev.attribute_IlluminateSubDiscipline].filter(Boolean).join(' / ')
 }
-export interface SpektrixInstance { id: string; start: string; startUtc?: string | null; cancelled?: boolean; isOnSale?: boolean }
+export interface SpektrixInstance { id: string; start: string; startUtc?: string | null; cancelled?: boolean; isOnSale?: boolean; attribute_SchoolsPerformance?: boolean | null }
 
 export interface PlannedPerformance {
   title: string
@@ -125,7 +145,7 @@ export function pageForShow(name: string, pageUrls: string[], prefix: string): s
 export function categoryFor(eventType: string | null | undefined): PlannedPerformance['category'] {
   const t = (eventType ?? '').toLowerCase()
   if (/comed/.test(t)) return 'comedy'
-  if (/family|children/.test(t)) return 'family'
+  if (/family|children|\bcyp\b/.test(t)) return 'family'   // HOME: "CYP Theatre" = children and young people
   if (/music(?!al)|concert|gig|rock|pop|jazz|folk|classical/.test(t)) return 'concert'
   return 'theatre'
 }
@@ -146,25 +166,29 @@ export function instanceStartUtc(i: SpektrixInstance): string | null {
   return new Date(guess - off(guess - off(guess))).toISOString()
 }
 
-export type SkipReason = 'no third-party listing permission' | 'no show page on the theatre\'s site' | 'no future performances' | 'not a show (stream, tour, add-on)'
+export type SkipReason = 'not a stage show (film, exhibition, talk)' | 'no third-party listing permission' | 'no show page on the theatre\'s site' | 'no future performances' | 'not a show (stream, tour, add-on)'
 export interface ShowPlan { name: string; reason?: SkipReason; performances: PlannedPerformance[] }
 
 /** What to list for one show, or why not. Only future, non-cancelled performances; nothing is invented from a date range. */
 export function planShow(cfg: SpektrixVenueConfig, ev: SpektrixEvent, instances: SpektrixInstance[], pageUrls: string[], now: number): ShowPlan {
   const name = cleanShowName(ev.name)
   if (ANCILLARY.test(ev.name) || NOT_A_SHOW_ARTFORM.test(ev.attribute_FirstTierArtform ?? '') || NOT_A_SHOW_ARTFORM.test(ev.attribute_SecondTierArtform ?? '')) return { name: ev.name.trim(), reason: 'not a show (stream, tour, add-on)', performances: [] }
+  if (cfg.include && !cfg.include(ev)) return { name, reason: 'not a stage show (film, exhibition, talk)', performances: [] }
   if (cfg.requireThirdPartyFlag && ev.attribute_ThirdPartyListings !== true) return { name, reason: 'no third-party listing permission', performances: [] }
-  const page = pageForShow(ev.name, pageUrls, cfg.sitePagePrefix)
-  if (!page) return { name, reason: 'no show page on the theatre\'s site', performances: [] }
+  const page = cfg.bookingUrl ? null : pageForShow(ev.name, pageUrls, cfg.sitePagePrefix)
+  if (!page && !cfg.bookingUrl) return { name, reason: 'no show page on the theatre\'s site', performances: [] }
   const seen = new Set<string>()
   const performances: PlannedPerformance[] = []
   for (const i of instances) {
-    if (i.cancelled) continue
+    if (i.cancelled || i.attribute_SchoolsPerformance === true) continue
     const startUtc = instanceStartUtc(i)
     if (!startUtc || Date.parse(startUtc) < now || seen.has(startUtc)) continue
     seen.add(startUtc)
     performances.push({
-      title: name, startUtc, sourceUrl: `${page}#${i.id}`, pageUrl: page, category: categoryFor(showType(ev)),
+      ...(cfg.bookingUrl
+        ? (() => { const u = cfg.bookingUrl!(i.id.match(/^\d+/)?.[0] ?? i.id); return { sourceUrl: u, pageUrl: u } })()
+        : { sourceUrl: `${page}#${i.id}`, pageUrl: page as string }),
+      title: name, startUtc, category: categoryFor(showType(ev)),
       description: (ev.description ?? '').replace(/\s+/g, ' ').trim().slice(0, 1200) || null, imageUrl: ev.imageUrl || null,
     })
   }
