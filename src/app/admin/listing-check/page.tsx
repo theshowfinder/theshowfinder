@@ -50,7 +50,7 @@ export default async function ListingCheckPage() {
         <h1 className="text-xl font-extrabold text-slate-900">Listings check</h1>
         <p className="text-sm text-slate-600">
           Every morning the site checks all upcoming listings. Exact duplicates are hidden automatically ({hiddenCount ?? 0} hidden so far).
-          These are the ones it was not sure about. Open the listing, then tap <strong>Looks fine</strong> or <strong>Hide from site</strong>. Each one only ever comes up once.
+          These are the ones it was not sure about. <strong>Looks fine</strong> keeps both listings on the site; each <strong>Hide</strong> button names the one listing it takes off. Each one only ever comes up once.
         </p>
         {error && <p className="rounded-xl border px-4 py-3 text-sm font-semibold bg-red-50 border-red-200 text-red-800">Could not load the check ({error.message}). Has migration 124 been run?</p>}
         <p className="text-sm font-bold text-slate-900">{total ?? 0} to look at{(total ?? 0) > issues.length ? ` (showing the newest ${issues.length})` : ''}</p>
@@ -65,13 +65,22 @@ export default async function ListingCheckPage() {
               <div className="flex flex-wrap gap-2 pt-1">
                 <form action={markListingFineAction}>
                   <input type="hidden" name="issueId" value={i.id} />
-                  <button type="submit" className="min-h-[40px] px-4 rounded-xl border border-slate-300 text-sm font-bold text-slate-800">Looks fine</button>
+                  <button type="submit" className="min-h-[40px] px-4 rounded-xl border border-slate-300 text-sm font-bold text-slate-800">Looks fine (keep both)</button>
                 </form>
+                {/* Each button names the listing it hides (Chris, 28 Dec 2026: "the top one is the one I want, not the
+                    premium one" - there was no way to hide the second listing). Looks fine keeps both. */}
                 {i.event && (
                   <form action={hideListingAction}>
                     <input type="hidden" name="issueId" value={i.id} />
                     <input type="hidden" name="eventId" value={i.event.id} />
-                    <button type="submit" className="min-h-[40px] px-4 rounded-xl text-sm font-bold text-white" style={{ backgroundColor: '#E8003D' }}>Hide from site</button>
+                    <button type="submit" className="min-h-[40px] px-4 rounded-xl text-sm font-bold text-white text-left" style={{ backgroundColor: '#E8003D' }}>Hide &ldquo;{i.event.title.slice(0, 40)}&rdquo;{i.other ? ' (top)' : ''}</button>
+                  </form>
+                )}
+                {i.other && (
+                  <form action={hideListingAction}>
+                    <input type="hidden" name="issueId" value={i.id} />
+                    <input type="hidden" name="eventId" value={i.other.id} />
+                    <button type="submit" className="min-h-[40px] px-4 rounded-xl text-sm font-bold text-white text-left" style={{ backgroundColor: '#E8003D' }}>Hide &ldquo;{i.other.title.slice(0, 40)}&rdquo; (Same as?)</button>
                   </form>
                 )}
               </div>
