@@ -19,6 +19,7 @@ import { alertAdmin } from '@/lib/adminAlert'
 import { quotedSubtitles, staleSubtitle, timeFromBookingPage } from '@/lib/localFacts'
 import { parseRobots, robotsAllows } from '@/lib/localEventParsing'
 import { cancelledBySeller, type ShowRow as CancelRow } from '@/lib/sellerCancellations'
+import { decidePair, type PairRow } from '@/lib/sellerFirst'
 
 export const maxDuration = 300
 export const dynamic = 'force-dynamic'
@@ -55,7 +56,7 @@ async function handleGet(request: Request) {
   const dry = new URL(request.url).searchParams.get('dry') === '1'
   const db = createAdminClient() as Loose
   const now = new Date().toISOString()
-  const out = { merged: 0, statusFixed: 0, headlinesDropped: 0, daysFolded: 0, factsAdded: 0, timesFixed: 0, timesResolved: 0, timesPending: 0, timeReports: 0, kickoffsSet: 0, fixturesFolded: 0, kickoffsChecked: 0, actFolded: 0, actToCheck: 0, descriptionsDropped: 0, bookingTimesSet: 0, bookingTimesChecked: 0, datesFollowed: 0, linksUnmatched: 0, venuesFixed: 0, councilCancelledBySeller: 0, samples: [] as string[] }
+  const out = { merged: 0, statusFixed: 0, headlinesDropped: 0, daysFolded: 0, factsAdded: 0, timesFixed: 0, timesResolved: 0, timesPending: 0, timeReports: 0, kickoffsSet: 0, fixturesFolded: 0, kickoffsChecked: 0, actFolded: 0, actToCheck: 0, descriptionsDropped: 0, bookingTimesSet: 0, bookingTimesChecked: 0, datesFollowed: 0, linksUnmatched: 0, venuesFixed: 0, councilCancelledBySeller: 0, pairsFolded: 0, pairsClosed: 0, samples: [] as string[] }
   // ?steps=6,7 runs only those steps (the 3-hourly freshness run); default is every step.
   const stepsParam = new URL(request.url).searchParams.get('steps')
   const only = stepsParam ? new Set(stepsParam.split(',').map(Number)) : null
@@ -505,7 +506,43 @@ async function handleGet(request: Request) {
   }
   }
 
-  if (!dry && (out.councilCancelledBySeller || out.merged || out.statusFixed || out.headlinesDropped || out.daysFolded || out.factsAdded || out.timesFixed || out.timesResolved || out.kickoffsSet || out.fixturesFolded || out.actFolded || out.descriptionsDropped || out.bookingTimesSet || out.datesFollowed || out.linksUnmatched || out.venuesFixed)) {
+  if (want(13)) {
+  // 13. Seller listings first (Chris, 28 Dec 2026): a possible duplicate in the listings check where one listing has a
+  //     ticket seller's link and the other has none (same venue, same UK day) - the one without folds into the seller's.
+  //     Pairs whose listings are past, folded or cancelled are closed. Rules in src/lib/sellerFirst.ts.
+  {
+    const cols = 'id, venue_id, start_date, merged_into, status, tickets_url, see_tickets_affiliate_url, gigsberg_affiliate_url, stubhub_url, ttd_url, viagogo_url, gigsberg_url'
+    const { data: open } = await db.from('listing_quality_issues').select('id, event_id, other_event_id')
+      .eq('status', 'open').eq('kind', 'near_duplicate').not('other_event_id', 'is', null).limit(5000)
+    const issues = (open ?? []) as Array<{ id: string; event_id: string; other_event_id: string }>
+    const ids = [...new Set(issues.flatMap(i => [i.event_id, i.other_event_id]))]
+    const byId = new Map<string, PairRow>()
+    for (let i = 0; i < ids.length; i += 200) {
+      const { data } = await db.from('events').select(cols).in('id', ids.slice(i, i + 200))
+      for (const r of (data ?? []) as PairRow[]) byId.set(r.id, r)
+    }
+    const nowMs = Date.parse(now)
+    const folded = new Set<string>()
+    for (const i of issues) {
+      const d = decidePair(byId.get(i.event_id) ?? null, byId.get(i.other_event_id) ?? null, nowMs)
+      if (d.action === 'review') continue
+      if (d.action === 'close') {
+        out.pairsClosed++
+        if (!dry) await db.from('listing_quality_issues').update({ status: 'ok', reviewed_at: now }).eq('id', i.id)
+        continue
+      }
+      if (folded.has(d.keep) || folded.has(d.fold)) continue   // a chain: decided on the next night with fresh rows
+      folded.add(d.fold)
+      out.pairsFolded++
+      if (out.samples.length < 160) out.samples.push(`seller first: folded ${d.fold} into ${d.keep}`)
+      if (dry) continue
+      await db.from('events').update({ merged_into: d.keep, updated_at: now }).eq('id', d.fold).is('merged_into', null)
+      await db.from('listing_quality_issues').update({ status: 'hidden', reviewed_at: now }).eq('id', i.id)
+    }
+  }
+  }
+
+  if (!dry && (out.pairsFolded || out.councilCancelledBySeller || out.merged || out.statusFixed || out.headlinesDropped || out.daysFolded || out.factsAdded || out.timesFixed || out.timesResolved || out.kickoffsSet || out.fixturesFolded || out.actFolded || out.descriptionsDropped || out.bookingTimesSet || out.datesFollowed || out.linksUnmatched || out.venuesFixed)) {
     revalidatePath('/events/[slug]', 'page')
     revalidatePath('/cities/[city]', 'page')
     revalidatePath('/')
