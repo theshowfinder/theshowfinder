@@ -28,6 +28,7 @@ import { enrichArtist } from '@/lib/artistEnrichRun'
 import { LIVE_EVENT_STATUSES } from '@/lib/eventPools'
 import { fallbackEventImage, artistPhotoUrl, teamImageFor } from '@/lib/eventImages'
 import { withDbRetry } from '@/lib/dbResult'
+import { criticalRead } from '@/lib/criticalRead'
 import {
   toArtistEventRows, shouldIndexArtistPage, artistMetaDescription, buildArtistSummary, fallbackGenreLabel, dominantArtistCategory,
   type ArtistEventLink, type ArtistEventRow, artistTourSummary,
@@ -42,8 +43,8 @@ import {
 // the real source of an artist's dates; tours/tour_dates only exist for a
 // couple of hand-curated artists. Cached per request so generateMetadata and
 // the page share one query.
-const getArtistUpcomingEvents = cache(async (artistId: string): Promise<ArtistEventRow[]> => {
-  const supabase = createPublicClient()
+// Dates decide whether the page is indexed: a failed lookup throws (criticalRead), it never counts as "no dates".
+const getArtistUpcomingEvents = cache((artistId: string): Promise<ArtistEventRow[]> => criticalRead(`artist events ${artistId}`, async supabase => {
   const { data } = await supabase
     .from('event_artists')
     .select('events!inner(id, slug, title, start_date, status, category, presale_start, public_onsale_start, onsale_date, price_from, resale_from, gigsberg_affiliate_url, gigsberg_inventory_status, venue:venues(name, city))')
@@ -53,24 +54,22 @@ const getArtistUpcomingEvents = cache(async (artistId: string): Promise<ArtistEv
     .limit(200) as unknown as { data: ArtistEventLink[] | null }
   // Package / duplicate records are not separate tour dates.
   return dropDuplicateEvents(supabase, toArtistEventRows(data))
-})
+}))
 
-const getArtistTourDateCount = cache(async (artistId: string): Promise<number> => {
-  const supabase = createPublicClient()
+const getArtistTourDateCount = cache((artistId: string): Promise<number> => criticalRead(`artist tour dates ${artistId}`, async supabase => {
   const { data: tours } = await supabase.from('tours').select('id').eq('artist_id', artistId).limit(1) as unknown as { data: { id: string }[] | null }
   if (!tours?.[0]) return 0
   const { count } = await supabase
     .from('tour_dates').select('*', { count: 'exact', head: true })
     .eq('tour_id', tours[0].id).gte('date', new Date().toISOString())
   return count ?? 0
-})
+}))
 export async function buildArtistMetadata(slug: string): Promise<Metadata> {
-  const supabase  = createPublicClient()
-  const { data: artist } = await supabase
+  const { data: artist } = await criticalRead(`artist meta ${slug}`, db => db
     .from('artists')
     .select('id, name, bio, image_url')
     .eq('slug', slug)
-    .single() as unknown as { data: Pick<Artist, 'id' | 'name' | 'bio' | 'image_url'> | null }
+    .single()) as unknown as { data: Pick<Artist, 'id' | 'name' | 'bio' | 'image_url'> | null }
 
   if (!artist) return { title: 'Artist Not Found' }
 
@@ -130,25 +129,25 @@ export async function ArtistPageView({ slug, city }: { slug: string; city?: stri
   // A duplicate record merged into another (src/lib/artistMerge.ts): its page moves there for good.
   const mergedInto = (artist as Artist & { merged_into?: string | null }).merged_into
   if (mergedInto) {
-    const { data: kept } = await supabase.from('artists').select('slug').eq('id', mergedInto).maybeSingle() as unknown as { data: { slug: string } | null }
+    const { data: kept } = await criticalRead(`artist merged ${slug}`, db => db.from('artists').select('slug').eq('id', mergedInto).maybeSingle()) as unknown as { data: { slug: string } | null }
     if (kept?.slug) permanentRedirect(`/artists/${kept.slug}${city ? `/in/${encodeURIComponent(city)}` : ''}`)
   }
 
-  const { data: tours } = await supabase
+  const { data: tours } = await criticalRead(`artist tour ${slug}`, db => db
     .from('tours')
     .select('*')
     .eq('artist_id', artist.id)
     .order('created_at', { ascending: false })
-    .limit(1) as unknown as { data: Tour[] | null }
+    .limit(1)) as unknown as { data: Tour[] | null }
 
   const tour = tours?.[0] ?? null
 
   const { data: tourDates } = tour
-    ? await supabase
+    ? await criticalRead(`artist tour dates ${slug}`, db => db
         .from('tour_dates')
         .select('*')
         .eq('tour_id', tour.id)
-        .order('date', { ascending: true }) as unknown as { data: TourDate[] | null }
+        .order('date', { ascending: true })) as unknown as { data: TourDate[] | null }
     : { data: [] as TourDate[] }
 
   const dates = tourDates ?? []

@@ -4,7 +4,12 @@ import { event, venue, ukTime, uuid, LONG_AGO } from './rows.mjs'
 const LIVE = ['upcoming', 'on_sale', 'sold_out']
 export const ORDER_TOKEN = 'a'.repeat(32)
 const hall = venue({ id: uuid(1), name: 'Fixture Hall', slug: 'fixture-hall-derby' })
+// Leeds is kept for the outage checks: nothing opens these pages before the database "fails".
+const outageHall = venue({ id: uuid(2), name: 'Outage Hall', slug: 'outage-hall-leeds', city: 'Leeds', postcode: 'LS1 1AA', address: '2 Fixture Street', lat: 53.8, lng: -1.55 })
+const quietHall = venue({ id: uuid(3), name: 'Quiet Hall', slug: 'quiet-hall-derby' })   // nothing on: noindex is right
 const act = { id: uuid(10), name: 'The Fixture Players', slug: 'the-fixture-players', bio: 'An invented act used by the release checks.', genre: 'Rock', image_url: 'https://s1.ticketm.net/dam/a/fixture.jpg', website: null, spotify_id: null, created_at: LONG_AGO, ticketmaster_id: null, description: null, tour_name: null, onsale_date: null, tickets_url: null, is_featured: false, gigsberg_url: null, viagogo_url: null, stubhub_url: null, vivid_seats_url: null, featured_onsale: false, see_tickets_url: null, eventim_url: null, axs_url: null, gigantic_url: null, bio_source: null, wikipedia_url: null, social_links: null, enriched_at: null, musicbrainz_id: null, musicbrainz_checked_at: null, merged_into: null, aliases: null, not_same_as: null }
+const outageAct = { ...act, id: uuid(11), name: 'The Outage Band', slug: 'the-outage-band' }
+const restingAct = { ...act, id: uuid(12), name: 'The Resting Band', slug: 'the-resting-band', image_url: null }   // no dates: noindex is right
 const organiser = { id: uuid(20), email: 'organiser@example.com', name: 'Fixture Promotions', slug: 'fixture-promotions', website: null, bio: null, logo_url: null, instagram: null, facebook: null, plan: 'free', plan_status: null, created_at: LONG_AGO, stripe_account_id: 'acct_fixture', stripe_charges_enabled: true, stripe_payouts_enabled: true, stripe_details_submitted: true, paid_tickets_approved: true, stripe_fees_collector: 'application' }
 const base = { venue_id: hall.id }
 
@@ -22,6 +27,10 @@ export const EVENTS = {
   // One seller, venue facts and a price: indexed ONLY because the act has other dates, so a failed lookup shows.
   tourDate: event({ ...base, id: uuid(109), title: 'The Fixture Players Late Show', slug: 'the-fixture-players-late-show', start_date: ukTime(75, '19:30'), tickets_url: 'https://www.ticketmaster.co.uk/event/TMFIXTURE8', price_from: 20 }),
   tourDate2: event({ ...base, id: uuid(110), title: 'The Fixture Players Winter Show', slug: 'the-fixture-players-winter-show', start_date: ukTime(90, '19:30'), tickets_url: 'https://www.ticketmaster.co.uk/event/TMFIXTURE9', price_from: 20 }),
+  // One seller and a doors time: indexed ONLY because of the price in the See Tickets catalogue.
+  cataloguePrice: event({ ...base, id: uuid(112), title: 'Fixture Priced Gig', slug: 'fixture-priced-gig', start_date: ukTime(64, '19:30'), doors_time: ukTime(64, '18:30'), see_tickets_affiliate_url: 'https://www.seetickets.com/event/fixture/8' }),
+  // Leeds, for the outage checks: ten comedy nights (just enough for an indexed comedy page), one within the week.
+  ...Object.fromEntries([3, 70, 75, 80, 85, 90, 95, 100, 105, 110].map((days, i) => [`leeds${i}`, event({ venue_id: uuid(2), id: uuid(120 + i), title: `Outage Comedy Night ${i + 1}`, slug: `outage-comedy-night-${i + 1}`, category: 'comedy', start_date: ukTime(days, '19:30'), tickets_url: `https://www.ticketmaster.co.uk/event/TMLEEDS${i}`, see_tickets_affiliate_url: `https://www.seetickets.com/event/leeds/${i}` })])),
   outage: event({ ...base, id: uuid(111), title: 'Fixture Outage Gig', slug: 'fixture-outage-gig', start_date: ukTime(63, '19:30'), tickets_url: 'https://www.ticketmaster.co.uk/event/TMFIXTUREA', see_tickets_affiliate_url: 'https://www.seetickets.com/event/fixture/6' }),
 }
 export const TICKET = { id: uuid(30), event_id: EVENTS.own.id, name: 'Standard', price_pence: 1500, capacity: 100, sold: 0, max_per_order: 6, sales_start: null, sales_end: null, sort: 0, created_at: LONG_AGO, active: true }
@@ -29,10 +38,13 @@ export const ORDER_ID = uuid(40)
 const story = { slug: 'fixture-players-announce-tour', dedupe_key: 'fixture', artist_id: act.id, artist_name: act.name, artist_slug: act.slug, story_type: 'tour', headline: 'The Fixture Players announce a UK tour', template_headline: 'The Fixture Players announce a UK tour', standfirst: 'Three invented dates at Fixture Hall in Derby.', headline_source: 'template', image_url: act.image_url, image_url_large: act.image_url, facts: {}, event_ids: [uuid(100), uuid(109)], score: 10, is_headline: true, status: 'published', published_at: new Date(Date.now() - 86_400_000).toISOString(), updated_at: LONG_AGO, alerted_at: null, alert_preview_at: null }
 
 export const tables = {
-  venues: [hall], artists: [act], organisers: [organiser], events: Object.values(EVENTS), ticket_types: [TICKET], ticket_orders: [], tickets: [], discount_codes: [],
-  event_artists: ['compared', 'duplicate', 'tourDate', 'tourDate2'].map(k => ({ event_id: EVENTS[k].id, artist_id: act.id, is_headliner: true, order: 0, source: null, created_at: LONG_AGO })),
+  venues: [hall, outageHall, quietHall], artists: [act, outageAct, restingAct], organisers: [organiser], events: Object.values(EVENTS), ticket_types: [TICKET], ticket_orders: [], tickets: [], discount_codes: [],
+  event_artists: ['compared', 'duplicate', 'tourDate', 'tourDate2'].map(k => ({ event_id: EVENTS[k].id, artist_id: act.id, is_headliner: true, order: 0, source: null, created_at: LONG_AGO }))
+    .concat(['leeds0', 'leeds1', 'leeds2'].map(k => ({ event_id: EVENTS[k].id, artist_id: outageAct.id, is_headliner: true, order: 0, source: null, created_at: LONG_AGO }))),
+  tours: [], tour_dates: [],
+  see_tickets_catalogue_events: [{ id: 'st8', matched_event_id: EVENTS.cataloguePrice.id, min_price: 22, max_price: 30, gone_at: null }],
   event_canonical_map: Object.values(EVENTS).filter(e => LIVE.includes(e.status)).map(e => ({ id: e.id, canonical_id: ['duplicate', 'merged'].some(k => EVENTS[k].id === e.id) ? EVENTS.compared.id : e.id, is_package: e.id === EVENTS.duplicate.id, is_canonical: !['duplicate', 'merged'].some(k => EVENTS[k].id === e.id), refreshed_at: LONG_AGO })),
-  listing_hides: [], news_stories: [{ id: uuid(50), ...story }, { id: uuid(51), ...story, slug: 'fixture-outage-story', dedupe_key: 'fixture-outage' }],
+  listing_hides: [], news_stories: [{ id: uuid(50), ...story }, { id: uuid(51), ...story, slug: 'fixture-outage-story', dedupe_key: 'fixture-outage', published_at: new Date(Date.now() - 120 * 86_400_000).toISOString() }],
 }
 
 // The two public views, following their live definitions (read 29 Dec 2026).
@@ -47,6 +59,8 @@ export const views = {
 }
 
 export const rpc = {
+  refresh_event_canonical: () => 1, refresh_event_prices: () => null, refresh_ttd_links: () => null,
+  take_changed_event_pages: () => [{ slug: EVENTS.compared.slug, venue_slug: 'fixture-hall-derby', artist_slugs: [act.slug], list_changed: true }],
   bump_outbound_click: () => null, bump_event_stat: () => null, bump_venue_view: () => null, city_story_ids: () => [{ id: uuid(50) }], onsale_reissued_ids: () => [], show_dates: () => [],
   // One tile per listed show, soonest first (the live function also groups tours).
   browse_show_tiles: (a, db) => {

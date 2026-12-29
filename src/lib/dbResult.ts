@@ -49,3 +49,48 @@ export async function withDbRetry<T extends { error: DbError }>(run: () => Promi
   }
   throw new DbUnavailableError(label, last)
 }
+
+// ── Watching a whole group of lookups ────────────────────────────────────────
+// Many list helpers turn a failed query into an empty list, which is right for a decorative strip but wrong where the
+// answer decides whether a page exists, is indexed or looks empty (BL-01, BL-02, 29 Dec 2026: such a page was cached
+// for up to seven days). The guard sits under the database client, so it sees every failure, including one a helper
+// swallowed; src/lib/criticalRead.ts then refuses to use the result.
+
+type Fetch = typeof fetch
+/** PostgREST's two "nothing there" answers: 406 = .single() found no row, 416 = a page past the end of the list. */
+const isAnswer = (status: number) => (status >= 200 && status < 400) || status === 406 || status === 416
+
+export interface LookupGuard {
+  /** Wraps the client's fetch: retries like withDbRetry, then remembers the failure. */
+  wrap: (base: Fetch) => Fetch
+  /** What went wrong, or null when every lookup so far was answered. */
+  failure: () => string | null
+}
+
+export function createLookupGuard(tries = 3, backoffMs = 250): LookupGuard {
+  let failed: string | null = null
+  // A plain 500 (not a thrown error): the client library retries thrown errors itself for another seven seconds.
+  const refusal = () => new Response(JSON.stringify({ message: failed }), { status: 500, headers: { 'content-type': 'application/json' } })
+  return {
+    failure: () => failed,
+    wrap: base => async (input, init) => {
+      let last = 'unknown error'
+      for (let i = 0; i < tries; i++) {
+        if (failed) return refusal()   // one lookup already failed for good: don't keep asking a struggling database
+        try {
+          const res = await base(input, init)
+          const noBody = init?.method === 'HEAD' || res.status === 204 || res.status === 304
+          const body = noBody ? null : await res.text()   // read here, so a connection cut half-way is seen too
+          if (isAnswer(res.status)) return new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers })
+          last = `HTTP ${res.status} ${(body ?? '').slice(0, 200)}`.trim()
+          if (res.status < 500 && res.status !== 408 && res.status !== 429) break   // a refused query won't change
+        } catch (err) {
+          last = err instanceof Error ? err.message : String(err)
+        }
+        if (i < tries - 1) await sleep(backoffMs * (i + 1))
+      }
+      failed ??= last
+      return refusal()
+    },
+  }
+}

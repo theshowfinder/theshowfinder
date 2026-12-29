@@ -1,5 +1,6 @@
 import { notFound, permanentRedirect } from 'next/navigation'
 import { withDbRetry } from '@/lib/dbResult'
+import { criticalRead } from '@/lib/criticalRead'
 import { stationsNearVenue } from '@/lib/venueStations'
 import { stationLabel } from '@/lib/nearestStations'
 import { findVenueBySlugStem } from '@/lib/venueSlugFix'
@@ -55,14 +56,14 @@ export default async function VenueView({ slug, page }: { slug: string; page: nu
   if (!venue) {
     // An old link with the wrong town on the end (Search Console, Dec 2026: barrowland-ballroom-bath,
     // hampden-park-edinburgh): the same venue under its real town is an exact replacement, so redirect there.
-    const fixed = await findVenueBySlugStem(supabase, slug)
+    const fixed = await criticalRead(`renamed venue ${slug}`, db => findVenueBySlugStem(db, slug))
     if (fixed) permanentRedirect(`/venues/${fixed}`)
     notFound()
   }
   // A merged duplicate record (src/lib/venueMerge.ts): its page moves to the venue that was kept.
   const keptId = venue.details?.duplicate_of
   if (typeof keptId === 'string') {
-    const { data: kept } = await supabase.from('venues').select('slug').eq('id', keptId).maybeSingle() as unknown as { data: { slug: string | null } | null }
+    const { data: kept } = await criticalRead(`venue merged ${slug}`, db => db.from('venues').select('slug').eq('id', keptId).maybeSingle()) as unknown as { data: { slug: string | null } | null }
     if (kept?.slug && kept.slug !== slug) permanentRedirect(`/venues/${kept.slug}`)
   }
 
@@ -72,7 +73,7 @@ export default async function VenueView({ slug, page }: { slug: string; page: nu
   // upcoming shows (Ticketmaster often lists a standard + a premium-package
   // listing per show, doubling the row count) had its later dates vanish
   // from the page entirely with no indication anything was missing.
-  const { data: events, count } = await supabase
+  const { data: events, count } = await criticalRead(`venue events ${slug}`, db => db
     .from('listed_events_with_venue')
     .select('*', { count: 'exact' })
     .eq('venue_id', venue.id)
@@ -81,7 +82,7 @@ export default async function VenueView({ slug, page }: { slug: string; page: nu
     // see eventPools.ts's LIVE_EVENT_STATUSES comment.
     .in('status', LIVE_EVENT_STATUSES)
     .order('start_date', { ascending: true })
-    .range(from, to) as unknown as { data: EventWithVenue[] | null; count: number | null }
+    .range(from, to)) as unknown as { data: EventWithVenue[] | null; count: number | null }
 
   const upcomingEvents = events ?? []
 

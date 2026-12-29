@@ -59,6 +59,7 @@ import { buildEdition } from '@/lib/cityBrief'
 import { fetchCityStoriesSplit } from '@/lib/newsStoriesData'
 import { HeadlineNewsStrip } from '@/components/HeadlineNews'
 import LocalBusinessAds from '@/components/LocalBusinessAds'
+import { criticalRead } from '@/lib/criticalRead'
 import { fetchMainVenues } from '@/lib/mainVenuesQuery'
 
 // No city page is built at deploy time: each is generated on first request, then
@@ -156,6 +157,8 @@ export default async function CityPage({
   // The Around-<city> show strip also draws on neighbouring cities (Derby: Nottingham, Sheffield...).
   const stripAreas = [...nearbyAreas, ...getNeighbourCities(cityName)]
 
+  // What makes this a real page rather than an empty one (its shows, count and venues) goes through criticalRead: a
+  // failed lookup throws, so an empty city is never cached. Extras (partners, news, nearby towns) may be missing.
   const [
     tonightEvents,
     eventsThisWeek,
@@ -174,7 +177,7 @@ export default async function CityPage({
     // Today only, Europe/London calendar day, soonest first — see
     // src/lib/tonight.ts for the exact rules (cancelled/postponed and
     // already-finished shows excluded).
-    fetchTonightEvents(supabase, { city: cityName }),
+    criticalRead(`city tonight ${cityName}`, db => fetchTonightEvents(db, { city: cityName })),
 
     // Tomorrow through the following 7 London days, biggest venues first
     // — ticketed shows and hand-curated local events (markets, community
@@ -183,14 +186,14 @@ export default async function CityPage({
     // the homepage's national version of this section (src/lib/
     // eventPools.ts) so the two never drift the way the old per-page
     // copies did.
-    fetchEventsThisWeek(supabase, { city: cityName, limit: 30 }),
+    criticalRead(`city week ${cityName}`, db => fetchEventsThisWeek(db, { city: cityName, limit: 30 })),
 
     // Council / venue / tourist-board listings for this city over the next ~8 weeks (the "What's on locally" section).
     fetchLocalEvents(supabase, { city: cityName, limit: 16 }),
 
     // The biggest shows beyond this week, out to ~2 months — same shared
     // helper as the homepage's Top Events section.
-    fetchTopEvents(supabase, { city: cityName, limit: 14 }),
+    criticalRead(`city top events ${cityName}`, db => fetchTopEvents(db, { city: cityName, limit: 14 })),
 
     // On sale this week — the genuine public on-sale date (onsale_date)
     // falling within the current Monday-Sunday UK week, never the
@@ -210,15 +213,15 @@ export default async function CityPage({
     // listedEventsCount (src/lib/listedEvents.ts) is the one canonical count:
     // de-duplicated listings, live statuses, future only. Same helper feeds
     // the metadata description, the city cards and the category chips.
-    listedEventsCount(supabase, { city: cityName, fromISO: nowISO }) as Promise<{ count: number | null; error: unknown }>,
+    criticalRead(`city count ${cityName}`, db => listedEventsCount(db, { city: cityName, fromISO: nowISO })) as Promise<{ count: number | null; error: unknown }>,
 
     // Venues in this city sorted by capacity
-    supabase
+    criticalRead(`city venues ${cityName}`, db => db
       .from('venues')
       .select('id, name, slug, capacity, address, image_url, lat, lng')
       .ilike('city', cityName)
       .order('capacity', { ascending: false, nullsFirst: false })
-      .limit(20) as unknown as Promise<{ data: { id: string; name: string; slug: string; capacity: number | null; address: string; image_url: string | null; lat: number | null; lng: number | null }[] | null }>,
+      .limit(20)) as unknown as Promise<{ data: { id: string; name: string; slug: string; capacity: number | null; address: string; image_url: string | null; lat: number | null; lng: number | null }[] | null }>,
 
     // Local advertising placements for this city — Featured first, grouped by area (nearest big venue);
     // at most 3 Featured + 6 Standard per area (src/lib/localBusinessPlacements.ts).
@@ -255,7 +258,7 @@ export default async function CityPage({
     fetchCityCategoryCounts(supabase, cityName),
 
     // Friday–Sunday this week (the "This weekend" section): the most searched "what's on" window.
-    fetchEventsThisWeekend(supabase, { city: cityName, limit: 12 }),
+    criticalRead(`city weekend ${cityName}`, db => fetchEventsThisWeekend(db, { city: cityName, limit: 12 })),
   ])
 
   const localBusinesses = localBusinessesResult.data ?? []
@@ -317,11 +320,11 @@ export default async function CityPage({
   // back to the solid colour + emoji treatment.
   const cityHeroImage = candidateVenues.find(v => v.image_url)?.image_url ?? null
   const cityLandmarkImage = CITY_HERO_IMAGES[cityName] ?? null
-  const venueCountResults = await Promise.all(
+  const venueCountResults = await criticalRead(`city venue counts ${cityName}`, db => Promise.all(
     candidateVenues.map(v =>
-      listedEventsCount(supabase, { venueId: v.id, fromISO: nowISO }) as Promise<{ count: number | null }>
+      listedEventsCount(db, { venueId: v.id, fromISO: nowISO }) as Promise<{ count: number | null }>
     )
-  )
+  ))
 
   // Build venue event count map and filter to venues with upcoming events
   const countByVenue: Record<string, number> = {}

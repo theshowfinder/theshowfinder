@@ -18,7 +18,7 @@ export const maxDuration = 60
 import { notFound, redirect } from 'next/navigation'
 import Link from 'next/link'
 import type { Metadata } from 'next'
-import { createPublicClient } from '@/lib/supabase/public'
+import { criticalRead } from '@/lib/criticalRead'
 import EventCard from '@/components/EventCard'
 import { CITIES } from '@/lib/cities'
 import { fetchEventsThisWeek } from '@/lib/eventPools'
@@ -76,8 +76,8 @@ export default async function CityThisWeekPage({
   const cityName = cityConfig.name
   if (requestedCityName !== cityName) redirect(cityThisWeekCanonicalUrl(cityName))
 
-  const supabase = createPublicClient()
-  const eventsThisWeek = await fetchEventsThisWeek(supabase, { city: cityName, limit: 30 })
+  // A failed lookup throws: it must never be shown (and cached) as a week with nothing on.
+  const eventsThisWeek = await criticalRead(`city this week ${cityName}`, db => fetchEventsThisWeek(db, { city: cityName, limit: 30 }))
 
   const cityUrl  = `https://www.theshowfinder.com/cities/${encodeURIComponent(cityName)}`
   const canonical = `${cityUrl}/this-week`

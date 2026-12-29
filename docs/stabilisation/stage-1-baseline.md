@@ -79,13 +79,22 @@ count them as faults, because those pages lead with resale searches.
 |---|---|---|
 | BL-08 | The page rebuild queue is far behind and takes rows in no set order, so a cancellation or new date can stay hidden behind an old cached page for up to 7 days | Measured above. `take_changed_event_pages` has a limit and no order |
 | BL-03 | Cancelled shows come back: (a) StubHub, See Tickets and Gigsberg imports only compare with live shows; (b) a council refresh writes `upcoming` over a cancellation | Both reproduced. 11 council listings live today where every matching Ticketmaster show that day is cancelled |
-| BL-01 | A failed secondary lookup makes a good event page noindex, and that copy is cached for up to 7 days. Venue and artist pages use the same pattern (read in code, not reproduced) | Reproduced on the event page: still noindex after the database came back |
 | BL-04 | The "site changed, remove nothing" stop only starts at the 10th page, so up to 9 shows are cancelled first | Reproduced. Matches 7 Brighton cancellations on 29 Dec |
-| BL-02 | A news story answers 404 during a database error | Reproduced. It recovered as soon as the database did |
 | BL-10 | Jobs report `ok` when work inside them fails: `festival-lineups` gets "401" from its AI service, `import-feed-events` hits the same duplicate See Tickets row (44353204944) daily | Runtime errors since 11 Dec and 24 Dec |
 | BL-07 | Add-ons (car parks, merch) are in the sitemap but their pages are 404 | Reproduced; 18 live this morning |
 | BL-09 | No automated test of the SQL rules, and Preview is not isolated | See "Not known" |
 | BL-06 | A copy that is grouped but not merged loses its StubHub or Theatre Tickets Direct link | Reproduced; 1 live case |
 | BL-05 | If only a feed sells a matinee and an evening, the second is skipped as a duplicate | Reproduced; 0 live See Tickets cases today |
 
-BL-01 to BL-07 have fixtures in `tests/release`. BL-08 to BL-10 do not.
+BL-03 to BL-07 have fixtures in `tests/release`. BL-08 to BL-10 do not.
+
+### Fixed on `fix/false-404-noindex` (29 Dec 2026)
+| Id | Fault | Now |
+|---|---|---|
+| BL-01 | A failed secondary lookup made a good event, artist, venue or city page noindex or empty, and that copy was cached for up to 7 days | The lookups go through `src/lib/criticalRead.ts`: a failure is a 5xx (or the last good copy), never cached |
+| BL-02 | A news story answered 404 during a database error | 5xx while it lasts |
+
+Both are permanent tests in `tests/release`, for event, artist, venue, city, city category and news pages.
+
+Same pattern, found in the audit and NOT changed: `partners/[id]`, `promoters/[slug]`, `on-sale-this-week/[slug]`,
+`west-end/[show]`, and the conditional noindex on `hot-tickets` and `gigsberg`.

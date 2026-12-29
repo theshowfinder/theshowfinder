@@ -3,19 +3,20 @@ import test, { before, beforeEach, after, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { startFixtureDb } from './support/fixture-db.mjs'
 import { event, venue, ukTime, ukDay } from './support/rows.mjs'
+import { views } from './support/site-fixtures.mjs'
 import { knownFailure } from './support/known-failure.ts'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 let fx: any
 const outside = new Map<string, { status: number; body: string }>()   // pretend council web pages
 const realFetch = globalThis.fetch
-let feed: any, council: any, merge: any, news: any, publicDb: any, dbResult: any
+let feed: any, council: any, merge: any, news: any, publicDb: any, dbResult: any, critical: any, pools: any
 const hall = venue({ id: '00000000-0000-4000-8000-0000000000a1' })
 const LIVE = ['upcoming', 'on_sale', 'sold_out']
 const live = () => fx.db.tables.events.filter((e: any) => LIVE.includes(e.status) && !e.merged_into)
 
 before(async () => {
-  fx = await startFixtureDb({ tables: {}, rpc: { refresh_event_canonical: () => 0 } })
+  fx = await startFixtureDb({ tables: {}, views, rpc: { refresh_event_canonical: () => 0 } })
   process.env.NEXT_PUBLIC_SUPABASE_URL = fx.url
   process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = 'fixture'
   process.env.SUPABASE_SERVICE_ROLE_KEY = 'fixture'
@@ -30,6 +31,8 @@ before(async () => {
   merge = await import('@/lib/venueFamilyMerge')
   news = await import('@/lib/newsStoriesData')
   dbResult = await import('@/lib/dbResult')
+  critical = await import('@/lib/criticalRead')
+  pools = await import('@/lib/eventPools')
   publicDb = (await import('@/lib/supabase/public')).createPublicClient()
 })
 after(async () => { globalThis.fetch = realFetch; await fx.close() })
@@ -172,9 +175,65 @@ describe('a temporary database error is never "this page does not exist"', () =>
     assert.equal(await news.fetchStory(publicDb, 'no-such-story'), null)
   })
 
-  knownFailure('BL-02', 'a news story lookup that fails throws instead of saying "no such story"', async () => {
+  test('BL-02: a news story lookup that fails throws instead of saying "no such story"', async () => {
     fx.db.tables.news_stories = [story]
     fx.db.fail.add('news_stories')
-    await assert.rejects(news.fetchStory(publicDb, 'fixture-story'), 'fetchStory ignores the error, so the page answers 404')
+    await assert.rejects(news.fetchStory(publicDb, 'fixture-story'), { name: 'DbUnavailableError' })
+    fx.db.fail.clear()
+    assert.equal((await news.fetchStory(publicDb, 'fixture-story'))?.slug, 'fixture-story')
+  })
+
+  // criticalRead (src/lib/criticalRead.ts) around the real list helpers, which turn a failed query into "nothing".
+  describe('criticalRead', () => {
+    const soon = event({ slug: 'soon', title: 'Soon', venue_id: hall.id, start_date: ukTime(3, '19:30') })
+    const week = () => critical.criticalRead('week', (db: any) => pools.fetchEventsThisWeek(db, { city: 'Derby', limit: 10 }))
+
+    test('control: the helper alone reports a failed query as an empty week', async () => {
+      fx.db.tables.events = [soon]; fx.db.fail.add('listed_events_with_venue')
+      assert.deepEqual(await pools.fetchEventsThisWeek(publicDb, { city: 'Derby', limit: 10 }), [])
+    })
+    for (const [name, mode] of [['an error', ''], ['a dropped connection', ':reset']]) test(`${name} throws, and the same read works once the database is back`, async () => {
+      fx.db.tables.events = [soon]; fx.db.fail.add(`listed_events_with_venue${mode}`)
+      await assert.rejects(week(), { name: 'DbUnavailableError' })
+      fx.db.fail.clear()
+      assert.deepEqual((await week()).map((e: any) => e.slug), ['soon'])
+    })
+    test('a genuinely empty week is an answer, not a failure', async () => { assert.deepEqual(await week(), []) })
+    test('a failed duplicate lookup, which the helper hides, throws', async () => {
+      fx.db.tables.events = [soon]; fx.db.fail.add('event_canonical_map')
+      const listed = await import('@/lib/listedEvents')
+      await assert.rejects(critical.criticalRead('dupes', (db: any) => listed.dropDuplicateEvents(db, [soon])), { name: 'DbUnavailableError' })
+    })
+    test('an old venue address: a failed lookup throws, no match is null, a match is found', async () => {
+      const { findVenueBySlugStem } = await import('@/lib/venueSlugFix')
+      const find = (slug: string) => critical.criticalRead('venue', (db: any) => findVenueBySlugStem(db, slug))
+      assert.equal(await find('fixture-hall-bath'), hall.slug)
+      assert.equal(await find('nowhere-at-all-bath'), null)
+      fx.db.fail.add('venues')
+      await assert.rejects(find('fixture-hall-bath'), { name: 'DbUnavailableError' })
+    })
+    test('a query that never answers fails once its time is up', async () => {
+      fx.db.fail.add('events:hang')
+      const guard = dbResult.createLookupGuard(2, 1)
+      const quick = guard.wrap((input: any, init: any) => fetch(input, { ...init, signal: AbortSignal.timeout(80) }))
+      const res = await quick(`${fx.url}/rest/v1/events?select=id`)
+      assert.equal(res.status, 500)
+      assert.match(guard.failure(), /timeout|aborted/i)
+    })
+    test('"no such row" and "past the last page" are answers; a slow first try is retried', async () => {
+      const guard = dbResult.createLookupGuard(3, 1)
+      const statuses = [500, 406, 416]
+      const f = guard.wrap(async () => new Response('{}', { status: statuses.shift() }))
+      assert.equal((await f('http://x')).status, 406)
+      assert.equal((await f('http://x')).status, 416)
+      assert.equal(guard.failure(), null)
+    })
+    test('after one lookup fails for good, the rest are not sent', async () => {
+      let sent = 0
+      const guard = dbResult.createLookupGuard(2, 1)
+      const f = guard.wrap(async () => { sent++; return new Response('{}', { status: 500 }) })
+      await f('http://x'); await f('http://y'); await f('http://z')
+      assert.equal(sent, 2)
+    })
   })
 })

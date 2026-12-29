@@ -16,10 +16,15 @@ The checks never see the project's own settings (keys, limits), so a live build 
 
 It writes to `.next`, so stop `npm run dev` first and run `npm run build` before using `npm start` again.
 
+## Database failures on public pages
+A lookup that decides whether a page exists, is indexed or looks empty must use `criticalRead` (or `withDbRetry`), so a
+failure is an error and never "nothing found". Decorative strips may stay lenient. The smoke test breaks each table in
+turn (`OUTAGES` in `smoke.mjs`), expects a 5xx, restores it and expects the right page. Add new page types there.
+
 ## What stops a release
 1. **Active as soon as this branch reaches `main`:** `vercel.json` runs `release:gate` before the build. If it fails, the
    build fails, Vercel never points the domain at it, and the previous version stays live.
-2. **Needs switching on (Chris):** the smoke test runs on GitHub, and Vercel does not wait for it until this is set:
+2. **On since 29 Dec 2026:** Vercel waits for GitHub's `release-check` (with the smoke test) before production. The settings are:
    - Vercel > theshowfinder > Settings > Environments > Production: check that automatic domain assignment is on.
    - Vercel > theshowfinder > Settings > Build and Deployment > Deployment Checks > Add Checks > GitHub > `release-check`.
      It appears in the list after the workflow has run once.

@@ -1,6 +1,7 @@
 import type { Metadata } from 'next'
 import { venueWorthIndexing } from '@/lib/pageValue'
 import { withDbRetry } from '@/lib/dbResult'
+import { criticalRead } from '@/lib/criticalRead'
 import { stationsNearVenue } from '@/lib/venueStations'
 import { createPublicClient } from '@/lib/supabase/public'
 import { LIVE_EVENT_STATUSES } from '@/lib/eventPools'
@@ -28,14 +29,15 @@ export async function buildVenueMetadata(slug: string): Promise<Metadata> {
   if (!venue) return { title: 'Venue Not Found' }
 
   // What is on here, for a description that tells a searcher something real.
-  const { data: next, count } = await supabase
+  // The count decides whether the page is indexed, so a failed lookup throws rather than counting as "nothing on".
+  const { data: next, count } = await criticalRead(`venue meta events ${slug}`, db => db
     .from('listed_events_with_venue')
     .select('title', { count: 'exact' })
     .eq('venue_id', venue.id)
     .gte('start_date', new Date().toISOString())
     .in('status', LIVE_EVENT_STATUSES)
     .order('start_date', { ascending: true })
-    .limit(6) as unknown as { data: { title: string }[] | null; count: number | null }
+    .limit(6)) as unknown as { data: { title: string }[] | null; count: number | null }
   const upcomingCount = count ?? (next?.length ?? 0)
 
   const capStr      = venue.capacity ? ` — Capacity ${venue.capacity.toLocaleString('en-GB')}` : ''

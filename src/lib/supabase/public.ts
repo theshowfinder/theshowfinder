@@ -1,5 +1,6 @@
 import { createClient as createSupabaseClient } from '@supabase/supabase-js'
 import type { Database } from '@/lib/types/database'
+import type { LookupGuard } from '@/lib/dbResult'
 
 // Cookie-free Supabase client for PUBLIC reads (anon key, no user session).
 //
@@ -14,11 +15,11 @@ import type { Database } from '@/lib/types/database'
 // Do NOT use this for anything user-specific (favourites, profile, auth): use
 // ./server.ts there. Row-level security still applies exactly as before — this
 // is the same anon key the cookie client uses when nobody is signed in.
-export function createPublicClient() {
+export function createPublicClient(guard?: LookupGuard) {   // guard: see src/lib/criticalRead.ts
   return createSupabaseClient<Database>(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-    { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false }, global: { fetch: fetchWithTimeout } },
+    { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false }, global: { fetch: guard ? guard.wrap(fetchWithTimeout) : fetchWithTimeout } },
   )
 }
 

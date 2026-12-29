@@ -8,7 +8,7 @@ export const maxDuration = 60
 import { notFound, redirect } from 'next/navigation'
 import Link from 'next/link'
 import type { Metadata } from 'next'
-import { createPublicClient } from '@/lib/supabase/public'
+import { criticalRead } from '@/lib/criticalRead'
 import EventCard from '@/components/EventCard'
 import { CITIES } from '@/lib/cities'
 import { LIVE_EVENT_STATUSES, fetchDuplicateIds } from '@/lib/listedEvents'
@@ -41,11 +41,11 @@ function onNowUntil(r: Row): string | null {
   return end && Date.parse(r.start_date) < now && Date.parse(end) > now ? end : null
 }
 
+type Db = Parameters<Parameters<typeof criticalRead>[1]>[0]
 type Kind = { t?: CityType; s?: Season; m?: CityMonth; g?: CityGenre }
 
 // Genre pages each event belongs to, from its artists' genres. Chunked so the request URL stays short.
-async function genresByEvent(ids: string[]): Promise<Map<string, Set<string>>> {
-  const supabase = createPublicClient()
+async function genresByEvent(supabase: Db, ids: string[]): Promise<Map<string, Set<string>>> {
   const out = new Map<string, Set<string>>()
   for (let i = 0; i < ids.length; i += 150) {
     const { data } = await (supabase.from('event_artists').select('event_id, artists(genre)').in('event_id', ids.slice(i, i + 150)) as unknown as Promise<{ data: Array<{ event_id: string; artists: { genre: string | null } | null }> | null }>)
@@ -59,8 +59,11 @@ async function genresByEvent(ids: string[]): Promise<Map<string, Set<string>>> {
   return out
 }
 
-async function loadRows(cityName: string, c: Kind): Promise<{ rows: Row[]; genreShows: Map<string, number> }> {
-  const supabase = createPublicClient()
+// The number of shows decides whether the page is indexed, so a failed lookup throws (criticalRead) instead of
+// counting as an empty page.
+const loadRows = (cityName: string, c: Kind) => criticalRead(`city page ${cityName} ${(c.g ?? c.t ?? c.s ?? c.m)?.slug ?? ''}`, db => readRows(db, cityName, c))
+
+async function readRows(supabase: Db, cityName: string, c: Kind): Promise<{ rows: Row[]; genreShows: Map<string, number> }> {
   const w = c.s ? seasonWindow(c.s) : c.m ? monthWindow(c.m) : { from: new Date().toISOString(), to: null }
   const max = c.t && !c.g ? 800 : 4000
   const rows: Row[] = []
@@ -82,7 +85,7 @@ async function loadRows(cityName: string, c: Kind): Promise<{ rows: Row[]; genre
   // Concert and genre pages: count shows per genre (for the genre links), then keep this genre's.
   const genreShows = new Map<string, number>()
   if (c.t?.category === 'concert') {
-    const byEvent = await genresByEvent(kept.map(r => r.id))
+    const byEvent = await genresByEvent(supabase, kept.map(r => r.id))
     const seen = new Map<string, Set<string>>()
     for (const r of kept) for (const g of byEvent.get(r.id) ?? []) {
       if (!seen.has(g)) seen.set(g, new Set())

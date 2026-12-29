@@ -4,6 +4,8 @@ import { storyWorthIndexing } from '@/lib/pageValue'
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
+import { cache } from 'react'
+import { criticalRead } from '@/lib/criticalRead'
 import { createPublicClient } from '@/lib/supabase/public'
 import { fetchStory, fetchLatestStories, saleStatus, storyImage, type NewsStory } from '@/lib/newsStoriesData'
 import { longDayLabel, clockLabel, storyUrl } from '@/lib/newsStories'
@@ -34,17 +36,22 @@ function displayVenueName(name: string | null): string | null {
   return name === 'St James Park' ? 'St James’ Park' : name
 }
 
+// Past 90 days this decides whether the story stays indexed, so a failed lookup throws. The page asks too: this route is
+// rendered on every visit, and an error in the metadata alone would arrive after a "200" had already been sent.
+const storyHasUpcomingShow = cache(async (story: NewsStory): Promise<boolean> => {
+  if (!story.is_headline || !story.event_ids?.length) return false
+  const { count } = await criticalRead(`news story shows ${story.slug}`, db => db.from('events').select('id', { count: 'exact', head: true })
+    .in('id', story.event_ids.slice(0, 200)).gte('start_date', new Date().toISOString()).in('status', LIVE_EVENT_STATUSES))
+  return (count ?? 0) > 0
+})
+const getStory = cache((slug: string) => fetchStory(createPublicClient(), slug))
+
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { slug } = await params
-  const story = await fetchStory(createPublicClient(), slug)
+  const story = await getStory(slug)
   if (!story) return { title: 'News story not found', robots: { index: false } }
   // Past 90 days, a headline story stays indexed while any show it covers is still to come (pageValue.ts).
-  let hasUpcomingShow = false
-  if (story.is_headline && story.event_ids?.length) {
-    const { count } = await createPublicClient().from('events').select('id', { count: 'exact', head: true })
-      .in('id', story.event_ids.slice(0, 200)).gte('start_date', new Date().toISOString()).in('status', LIVE_EVENT_STATUSES)
-    hasUpcomingShow = (count ?? 0) > 0
-  }
+  const hasUpcomingShow = await storyHasUpcomingShow(story)
   const url = storyUrl(story.slug)
   const image = storyImage(story, true)
   const standfirst = storyEditorial(story.slug)?.standfirst ?? story.standfirst
@@ -83,15 +90,15 @@ function saleLine(at: string): string {
   return `${longDayLabel(at)} at ${clockLabel(at)}`
 }
 
-async function liveDates(db: ReturnType<typeof createPublicClient>, story: NewsStory): Promise<LiveDate[]> {
+async function liveDates(story: NewsStory): Promise<LiveDate[]> {
   if (!story.event_ids.length) return []
-  const { data } = await db
+  const { data } = await criticalRead(`news story dates ${story.slug}`, db => db
     .from('listed_events_with_venue')
     .select('id,slug,start_date,status,venue_name,venue_city')
     .in('id', story.event_ids.slice(0, 300))
     .in('status', LIVE_EVENT_STATUSES)
     .gte('start_date', new Date().toISOString())
-    .order('start_date', { ascending: true })
+    .order('start_date', { ascending: true }))
   // One row per venue per day (ticket feeds repeat shows for presale/premium variants).
   const seen = new Set<string>()
   return ((data ?? []) as LiveDate[]).filter(d => {
@@ -105,11 +112,12 @@ async function liveDates(db: ReturnType<typeof createPublicClient>, story: NewsS
 export default async function NewsStoryPage({ params }: Props) {
   const { slug } = await params
   const db = createPublicClient()
-  const story = await fetchStory(db, slug)
+  const story = await getStory(slug)
   if (!story) notFound()
+  await storyHasUpcomingShow(story)
 
   const [dates, more, artist] = await Promise.all([
-    liveDates(db, story),
+    liveDates(story),
     fetchLatestStories(db, { limit: 4, excludeId: story.id }),
     story.artist_id
       ? db.from('artists').select('bio,bio_source').eq('id', story.artist_id).maybeSingle().then(r => r.data as { bio: string | null; bio_source: string | null } | null)

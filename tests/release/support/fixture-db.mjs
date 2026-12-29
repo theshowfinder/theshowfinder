@@ -131,6 +131,9 @@ export async function startFixtureDb({ tables, views = {}, rpc = {}, port = 0 })
       const m = /^\/rest\/v1\/(rpc\/)?(\w+)$/.exec(url.pathname)
       if (!m) { db.unsupported.push(`${req.method} ${url.pathname}`); return send(501, { message: 'fixture-db: path' }) }
       const name = m[2]
+      if (db.fail.has(`${name}:reset`)) return req.socket.destroy()   // connection dropped
+      if (db.fail.has(`${name}:hang`)) return                          // never answers: the caller times out
+      if (db.fail.has(`${name}:head`) && req.method === 'HEAD') return send(500)   // only count lookups fail
       if (db.fail.has(name) || db.fail.has('*')) return send(500, { code: '57014', message: 'canceling statement due to statement timeout (fixture failure)' })
       if (m[1]) {
         const args = raw ? JSON.parse(raw) : Object.fromEntries(url.searchParams)

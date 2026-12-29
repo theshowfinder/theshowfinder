@@ -2,52 +2,83 @@ import { NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { resend, FROM_EMAIL } from '@/lib/resend'
 import { withJobRun } from '@/lib/jobRuns'
-import { robotsProblem, sitemapProblem, type FetchResult } from '@/lib/seoFilesCheck'
+import {
+  FIXED_PAGES, SAMPLED_TYPES, pageProblem, robotsProblem, samplePages, sitemapCounts, sitemapDrops, sitemapProblem,
+  type FetchResult, type SitemapCounts,
+} from '@/lib/seoFilesCheck'
 
 export const maxDuration = 60
 export const dynamic = 'force-dynamic'
 
-// Every 5 minutes (21 Dec 2026, after Google reported robots.txt fetch failures of up to 31.6%): fetches the live
-// robots.txt and sitemap.xml from the public address, the way a crawler would, and checks status, content type,
-// redirects, Vercel security challenges, content and crawler permissions (seoFilesCheck.ts). Any failure is recorded
-// in job_runs (Admin -> Health) and emailed to ALERT_EMAIL, at most once an hour while it continues. Once an hour it
-// also checks the homepage, London, /events and /west-end are not marked noindex.
+// Every 3 hours (vercel.json; every 5 minutes until 23 Dec 2026). EVERY run fetches, the way a crawler would:
+//  - robots.txt and sitemap.xml: status, content type, redirects, Vercel security challenges, content, and the number of
+//    addresses against recent runs (seoFilesCheck.ts);
+//  - the main pages, plus one event, venue, artist and news page from the sitemap: they must open, unchallenged, and
+//    not be marked noindex. A page that fails is confirmed with a second try (for a sampled type, a second page: a show
+//    can be cancelled after the daily sitemap was made, two at once is a fault).
+// The page checks used to run only in minutes 0-4 of the hour, which a job at minute 17 never reaches (29 Dec 2026).
+// Any failure is recorded in job_runs (Admin -> Health) and emailed to ALERT_EMAIL, at most once an hour.
+// About 11 light requests a run, 3 at a time, 8 runs a day. Time limits add up to under maxDuration even if all fail.
 // Note: these requests come from Vercel's own network, so they show what the site serves, not exactly what the
 // firewall does to Googlebot's addresses; Search Console's crawl stats remain the final word on that.
 const SITE = 'https://www.theshowfinder.com'
 const UA = 'TheShowFinderMonitor/1.0 (+https://www.theshowfinder.com/about)'
 
-async function grab(path: string): Promise<FetchResult> {
+async function grab(path: string, { fresh = false, timeoutMs = 6_000 } = {}): Promise<FetchResult> {
   const started = Date.now()
   try {
-    const res = await fetch(`${SITE}${path}?check=${started}`, { redirect: 'manual', cache: 'no-store', headers: { 'user-agent': UA }, signal: AbortSignal.timeout(15_000) })
+    const res = await fetch(`${SITE}${path}${fresh ? `?check=${started}` : ''}`, { redirect: 'manual', cache: 'no-store', headers: { 'user-agent': UA }, signal: AbortSignal.timeout(timeoutMs) })
     const body = res.status === 200 ? await res.text() : (await res.text()).slice(0, 2000)
     return {
       status: res.status, contentType: res.headers.get('content-type') ?? '', location: res.headers.get('location'),
-      challenged: !!res.headers.get('x-vercel-mitigated') || /Vercel Security Checkpoint/.test(body), body, ms: Date.now() - started,
+      challenged: !!res.headers.get('x-vercel-mitigated') || /Vercel Security Checkpoint/.test(body), body, ms: Date.now() - started, robotsHeader: res.headers.get('x-robots-tag'),
     }
   } catch (e) {
-    return { status: 0, contentType: '', location: null, challenged: false, body: '', ms: Date.now() - started, error: e instanceof Error ? e.name === 'TimeoutError' ? 'timed out after 15s' : e.message : String(e) }
+    return { status: 0, contentType: '', location: null, challenged: false, body: '', ms: Date.now() - started, error: e instanceof Error ? e.name === 'TimeoutError' ? `timed out after ${timeoutMs / 1000}s` : e.message : String(e) }
   }
+}
+
+/** Checks one page; if it looks wrong, looks once more (at `confirm` when given) before calling it a problem. */
+async function checkPage(path: string, confirm = path): Promise<string | null> {
+  const first = pageProblem(await grab(path))
+  if (!first) return null
+  const second = pageProblem(await grab(confirm))
+  return second ? `${path}: ${first}${confirm === path ? '' : ` (also ${confirm}: ${second})`}` : null
+}
+
+/** Address counts from the last week's good runs. Empty when there are none or the database can't be read. */
+async function recentCounts(): Promise<SitemapCounts[]> {
+  try {
+    const db = createAdminClient() as any // eslint-disable-line @typescript-eslint/no-explicit-any
+    const { data } = await db.from('job_runs').select('summary').eq('job', 'seo-files-check').eq('status', 'ok')
+      .gte('started_at', new Date(Date.now() - 7 * 86_400_000).toISOString()).order('started_at', { ascending: false }).limit(24)
+    return ((data ?? []) as Array<{ summary: { sitemapCounts?: SitemapCounts } | null }>).flatMap(r => r.summary?.sitemapCounts ? [r.summary.sitemapCounts] : [])
+  } catch { return [] }
 }
 
 async function handleGet(request: Request) {
   const cronSecret = process.env.CRON_SECRET
   if (!cronSecret || request.headers.get('authorization') !== `Bearer ${cronSecret}`) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-  const [robots, sitemap] = await Promise.all([grab('/robots.txt'), grab('/sitemap.xml')])
+  const [robots, sitemap] = await Promise.all([grab('/robots.txt', { fresh: true, timeoutMs: 12_000 }), grab('/sitemap.xml', { fresh: true, timeoutMs: 12_000 })])
   const problems = [
     ...(robotsProblem(robots) ? [`robots.txt: ${robotsProblem(robots)}`] : []),
     ...(sitemapProblem(sitemap) ? [`sitemap.xml: ${sitemapProblem(sitemap)}`] : []),
   ]
-  // Once an hour (and after each deployment, within the hour): the key public pages must not be marked noindex.
-  if (new Date().getUTCMinutes() < 5) {
-    for (const path of ['/', '/cities/London', '/events', '/west-end']) {
-      const page = await grab(path)
-      if (page.status === 200 && !page.challenged && /<meta[^>]+name="robots"[^>]+noindex/i.test(page.body)) problems.push(`${path}: marked noindex`)
-      else if (page.status !== 200 && !page.challenged) problems.push(`${path}: HTTP ${page.status || page.error}`)
-    }
+  const sitemapOk = !sitemapProblem(sitemap)
+  const counts = sitemapOk ? sitemapCounts(sitemap.body) : null
+  if (counts) problems.push(...sitemapDrops(counts, await recentCounts()))
+
+  // Every run, whatever the minute. Three at a time.
+  const turn = Math.floor(Date.now() / 3_600_000)
+  const pages: string[][] = [
+    ...FIXED_PAGES.map(p => [p]),
+    ...(sitemapOk ? SAMPLED_TYPES.map(t => samplePages(sitemap.body, t, turn)).filter(p => p.length) : []),
+  ]
+  for (let i = 0; i < pages.length; i += 3) {
+    const found = await Promise.all(pages.slice(i, i + 3).map(([path, confirm]) => checkPage(path, confirm)))
+    problems.push(...found.filter((p): p is string => !!p))
   }
-  const timings = { robotsMs: robots.ms, sitemapMs: sitemap.ms, robotsStatus: robots.status, sitemapStatus: sitemap.status }
+  const timings = { robotsMs: robots.ms, sitemapMs: sitemap.ms, robotsStatus: robots.status, sitemapStatus: sitemap.status, sitemapCounts: counts, pagesChecked: pages.map(p => p[0]) }
   if (!problems.length) return NextResponse.json({ success: true, ...timings })
 
   // Email at most once an hour while problems continue.
@@ -58,8 +89,8 @@ async function handleGet(request: Request) {
   let emailed = false
   if (!emailedRecently) {
     const to = process.env.ALERT_EMAIL || 'hello@theshowfinder.com'
-    const text = `Crawler file check failed:\n\n${problems.join('\n')}\n\nGoogle stops crawling the whole site when it can't fetch robots.txt. Check Vercel -> Firewall and Admin -> Health.`
-    const { error } = await resend.emails.send({ from: FROM_EMAIL, to, subject: 'TheShowFinder: robots.txt / sitemap check failed', text })
+    const text = `Search engine check failed:\n\n${problems.join('\n')}\n\nGoogle stops crawling the whole site when it can't fetch robots.txt, and drops pages that are missing or marked noindex. Check Vercel -> Firewall and Admin -> Health.`
+    const { error } = await resend.emails.send({ from: FROM_EMAIL, to, subject: 'TheShowFinder: search engine check failed', text })
     emailed = !error
   }
   return NextResponse.json({ success: false, error: problems.join('; '), problems, emailed, ...timings })

@@ -8,7 +8,7 @@ export const maxDuration = 60
 import { notFound, redirect } from 'next/navigation'
 import Link from 'next/link'
 import type { Metadata } from 'next'
-import { createPublicClient } from '@/lib/supabase/public'
+import { criticalRead } from '@/lib/criticalRead'
 import EventCard from '@/components/EventCard'
 import { CITIES } from '@/lib/cities'
 import { LIVE_EVENT_STATUSES, dropDuplicateEvents } from '@/lib/listedEvents'
@@ -30,8 +30,8 @@ const tonightDescription = (city: string, n: number) =>
 
 const tomorrowDate = () => new Date(Date.now() + 24 * 3600_000)
 
-async function loadDay(cityName: string, day: Date): Promise<EventWithVenue[]> {
-  const supabase = createPublicClient()
+// A failed lookup throws (criticalRead): it must never be shown as a night with nothing on.
+const loadDay = (cityName: string, day: Date): Promise<EventWithVenue[]> => criticalRead(`city tonight ${cityName}`, async supabase => {
   const w = londonDayWindow(day)
   const { data } = await (supabase.from('listed_events_with_venue').select('*')
     .ilike('venue_city', cityName).in('status', LIVE_EVENT_STATUSES)
@@ -40,7 +40,7 @@ async function loadDay(cityName: string, day: Date): Promise<EventWithVenue[]> {
   const now = Date.now()
   const live = (await dropDuplicateEvents(supabase, data ?? [])).filter(e => isTonightEvent({ start_date: e.start_date, end_date: e.end_date ?? null, status: e.status }, now, w))
   return trimTonight(sortTonightEvents(live), { limit: 60 })
-}
+})
 
 function resolveCity(param: string) {
   const requested = decodeURIComponent(param)

@@ -2,6 +2,7 @@
 import type { createPublicClient } from '@/lib/supabase/public'
 import type { StoryFacts } from './newsStories.ts'
 import { orderStories } from './newsStories.ts'
+import { withDbRetry } from './dbResult.ts'
 
 export interface NewsStory {
   id: string
@@ -82,8 +83,9 @@ export async function fetchStoriesForEventIds(db: Db, eventIds: string[], limit 
   return orderStories((data ?? []) as unknown as NewsStory[]).slice(0, limit)
 }
 
+/** One published story, or null when there is none. A database failure throws: null makes the page a 404 (BL-02). */
 export async function fetchStory(db: Db, slug: string): Promise<NewsStory | null> {
-  const { data } = await db.from('news_stories').select(LIST_COLUMNS).eq('slug', slug).eq('status', 'published').maybeSingle()
+  const { data } = await withDbRetry(() => db.from('news_stories').select(LIST_COLUMNS).eq('slug', slug).eq('status', 'published').maybeSingle(), `news story ${slug}`)
   return (data as unknown as NewsStory | null) ?? null
 }
 

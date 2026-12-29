@@ -74,6 +74,7 @@ import VenueViewBeacon from '@/components/VenueViewBeacon'
 import { loadOrganiserGroup, loadOrganiserEvents } from '@/lib/organiserGroup'
 import { buildSiblingOffers, type SiblingEvent, type SiblingOffer } from '@/lib/eventOffers'
 import { withDbRetry, throwIfDbFailure } from '@/lib/dbResult'
+import { criticalRead } from '@/lib/criticalRead'
 import { multiDayStem, multiDayLabel, datesConfirmed, sortDayOptions, isPass } from '@/lib/multiDay'
 import { stationsNearVenue } from '@/lib/venueStations'
 import { stationLabel } from '@/lib/nearestStations'
@@ -178,23 +179,22 @@ const getEvent = cache(async (slug: string): Promise<EventDetail | null> => {
   // Ticketmaster's UK feed almost never supplies a price. When this event is
   // matched to a See Tickets listing, use that listing's face-value minimum so
   // the page can say "From £x" (and the Event schema can carry a real price).
-  // The catalogue table is not publicly readable, hence the server-side client;
-  // any failure just leaves the price blank.
-  if (event.price_from == null && event.see_tickets_affiliate_url) {
-    try {
-      const { data: rows } = await createAdminClient()
-        .from('see_tickets_catalogue_events')
-        .select('min_price, max_price')
-        .eq('matched_event_id', event.id)
-        .is('gone_at', null) as unknown as { data: CatalogueRowPrice[] | null }
-      const price = pickSeeTicketsPrice(rows)
-      if (price) {
-        event.price_from = price.from
-        event.price_to = price.to
-        event.currency = 'GBP'
-      }
-    } catch (err) {
-      console.error('[event] See Tickets price lookup failed', err)
+  // The catalogue table is not publicly readable, hence the server-side client.
+  // The price counts towards whether the page is indexed (pageValue.ts), so a
+  // failed lookup is an error, not "no price". Without the key (previews) the
+  // price is left blank, as before.
+  if (event.price_from == null && event.see_tickets_affiliate_url && process.env.SUPABASE_SERVICE_ROLE_KEY) {
+    const { data: rows } = await withDbRetry(() => createAdminClient()
+      .from('see_tickets_catalogue_events')
+      .select('min_price, max_price')
+      .eq('matched_event_id', event.id)
+      .is('gone_at', null)
+      .abortSignal(AbortSignal.timeout(10_000)), `event price ${slug}`) as unknown as { data: CatalogueRowPrice[] | null }
+    const price = pickSeeTicketsPrice(rows)
+    if (price) {
+      event.price_from = price.from
+      event.price_to = price.to
+      event.currency = 'GBP'
     }
   }
   return event
@@ -208,10 +208,11 @@ const getEvent = cache(async (slug: string): Promise<EventDetail | null> => {
 // the canonical page shows the duplicates' ticket links as extra options.
 // An event the map has not seen yet (imported since the last refresh) is
 // treated as its own canonical event.
-const getCanonicalInfo = cache(async (eventId: string, own: { tickets_url: string | null; see_tickets_affiliate_url: string | null; gigsberg_affiliate_url: string | null }) => {
-  const supabase = createPublicClient()
-  const none = { canonicalSlug: null as string | null, offers: [] as SiblingOffer[] }
-  try {
+// A failed lookup throws (criticalRead): read as "not a duplicate", it would put
+// the copy in the index under its own address for as long as the page is cached.
+const getCanonicalInfo = cache((eventId: string, own: { tickets_url: string | null; see_tickets_affiliate_url: string | null; gigsberg_affiliate_url: string | null }) =>
+  criticalRead(`event grouping ${eventId}`, async supabase => {
+    const none = { canonicalSlug: null as string | null, offers: [] as SiblingOffer[] }
     const { data: m } = await supabase
       .from('event_canonical_map')
       .select('canonical_id, is_canonical')
@@ -241,11 +242,7 @@ const getCanonicalInfo = cache(async (eventId: string, own: { tickets_url: strin
     const siblings: SiblingEvent[] = ((rows ?? []) as unknown as Omit<SiblingEvent, 'is_package'>[])
       .map(r => ({ ...r, is_package: pkg.get(r.id) ?? false }))
     return { canonicalSlug: null as string | null, offers: buildSiblingOffers(own, siblings) }
-  } catch (err) {
-    console.error('[event] canonical grouping lookup failed', err)
-    return none
-  }
-})
+  }))
 
 // ── Multi-day events ────────────────────────────────────────────────────────
 // The days and passes of one event (Royal Ascot Day 1-5, Country to Country Friday/Saturday/Sunday, Continental Cup
@@ -269,8 +266,9 @@ const getDayOptions = cache(async (event: DayOption): Promise<DayOption[]> => {
 
 // ── Related events (internal links) ─────────────────────────────────────────
 
-const getRelatedEvents = cache(async (event: EventDetail, headlinerId: string | null) => {
-  const supabase = createPublicClient()
+// The act's other dates count towards whether the page is indexed (pageValue.ts), so a failed lookup throws: read as
+// "no other dates" it left good pages noindex for up to a week (BL-01, 29 Dec 2026).
+const getRelatedEvents = cache((event: EventDetail, headlinerId: string | null) => criticalRead(`event related ${event.slug}`, async supabase => {
   const nowISO = new Date().toISOString()
   const [venueRes, artistRes] = await Promise.all([
     event.venue
@@ -298,7 +296,7 @@ const getRelatedEvents = cache(async (event: EventDetail, headlinerId: string | 
   const venueEvents = (venueRes.data ?? []) as { id: string; slug: string; title: string; start_date: string }[]
   const artistEvents: ArtistEventRow[] = (await dropDuplicateEvents(supabase, toArtistEventRows(artistRes.data as unknown as ArtistEventLink[]))).slice(0, 8)
   return { venueEvents, artistEvents }
-})
+}))
 
 // ── Ticket providers ────────────────────────────────────────────────────────
 
@@ -485,14 +483,15 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
   // later dates stay available to visitors but out of search (see repeatPerformances.ts).
   let repeat = false
   if (venue?.id) {
-    const { count } = await createPublicClient()
+    const venueId = venue.id
+    const { count } = await criticalRead(`event repeat count ${slug}`, db => db
       .from('events')
       .select('id', { count: 'exact', head: true })
-      .eq('venue_id', venue.id)
+      .eq('venue_id', venueId)
       .eq('title', event.title)
       .in('status', LIVE_EVENT_STATUSES)
       .gte('start_date', new Date().toISOString())
-      .lt('start_date', event.start_date)
+      .lt('start_date', event.start_date))
     repeat = isRepeatPerformance(count ?? 0)
   }
 
@@ -539,7 +538,7 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
     // Ticketmaster renamed the show after this link was made: find it by its id tail and send the visitor on.
     const tail = slugIdTail(slug)
     if (tail) {
-      const { data: found } = await createPublicClient().from('events').select('slug, ticketmaster_id').like('ticketmaster_id', idTailPattern(tail)).limit(5) as unknown as { data: Array<{ slug: string; ticketmaster_id: string | null }> | null }
+      const { data: found } = await criticalRead(`renamed event ${slug}`, db => db.from('events').select('slug, ticketmaster_id').like('ticketmaster_id', idTailPattern(tail)).limit(5)) as unknown as { data: Array<{ slug: string; ticketmaster_id: string | null }> | null }
       const hits = (found ?? []).filter(e => e.ticketmaster_id?.endsWith(tail) && e.slug !== slug)
       if (hits.length === 1) permanentRedirect(`/events/${hits[0].slug}`)
     }
@@ -548,9 +547,9 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
     // pages in Search Console (Nov 2026) were removed Twist Museum / Chimney Lift time slots.
     const stem = slug.replace(/-[A-Za-z0-9_-]{8}$/, '')
     if (stem !== slug && stem.length >= 6) {
-      const { data: same } = await createPublicClient().from('events').select('slug')
+      const { data: same } = await criticalRead(`removed event ${slug}`, db => db.from('events').select('slug')
         .like('slug', `${stem.replace(/[%_\\]/g, '\\$&')}-%`).in('status', LIVE_EVENT_STATUSES).gte('start_date', new Date().toISOString())
-        .order('start_date', { ascending: true }).limit(1) as unknown as { data: Array<{ slug: string }> | null }
+        .order('start_date', { ascending: true }).limit(1)) as unknown as { data: Array<{ slug: string }> | null }
       if (same?.[0] && same[0].slug !== slug) permanentRedirect(`/events/${same[0].slug}`)
     }
     notFound()
@@ -559,13 +558,13 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
   // Not a show (merch bundle, parking, glamping...) or hidden by the listings check: no page of its own.
   if (isListingAddon(event.title)) notFound()
   {
-    const { data: hiddenRow } = await createPublicClient().from('listing_hides').select('event_id, reason').eq('event_id', event.id).maybeSingle() as unknown as { data: { event_id: string; reason: string | null } | null }
+    const { data: hiddenRow } = await criticalRead(`event hidden ${slug}`, db => db.from('listing_hides').select('event_id, reason').eq('event_id', event.id).maybeSingle()) as unknown as { data: { event_id: string; reason: string | null } | null }
     if (hiddenRow) {
       // A hidden duplicate whose reason names the listing it duplicates sends visitors and Google there (301) rather
       // than a 404 (full audit, 23 Dec 2026), while that listing is live.
       const twinId = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i.exec(hiddenRow.reason ?? '')?.[0]
       if (twinId && twinId !== event.id) {
-        const { data: twin } = await createPublicClient().from('events').select('slug, status, start_date').eq('id', twinId).maybeSingle() as unknown as { data: { slug: string; status: string; start_date: string } | null }
+        const { data: twin } = await criticalRead(`event twin ${slug}`, db => db.from('events').select('slug, status, start_date').eq('id', twinId).maybeSingle()) as unknown as { data: { slug: string; status: string; start_date: string } | null }
         if (twin && twin.slug !== slug && LIVE_EVENT_STATUSES.includes(twin.status) && !isEventPast(twin.start_date)) permanentRedirect(`/events/${twin.slug}`)
       }
       notFound()
@@ -575,7 +574,7 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
   // Merged into another listing of the same show (src/lib/venueFamilyMerge.ts): send visitors and search engines
   // there, while that listing is still live. If it is not, this page stands on its own again.
   if (event.merged_into) {
-    const { data: kept } = await createPublicClient().from('events').select('slug, status, start_date').eq('id', event.merged_into).maybeSingle() as unknown as { data: { slug: string; status: string; start_date: string } | null }
+    const { data: kept } = await criticalRead(`event merged ${slug}`, db => db.from('events').select('slug, status, start_date').eq('id', event.merged_into!).maybeSingle()) as unknown as { data: { slug: string; status: string; start_date: string } | null }
     if (kept && kept.slug !== slug && LIVE_EVENT_STATUSES.includes(kept.status) && !isEventPast(kept.start_date)) permanentRedirect(`/events/${kept.slug}`)
   }
 

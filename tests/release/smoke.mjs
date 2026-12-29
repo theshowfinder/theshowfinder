@@ -189,22 +189,60 @@ async function booking() {
   })
 }
 
+async function rulesStillApply() {
+  console.log('\nPages that should stay out of search')
+  for (const [name, p] of [['venue with nothing on', '/venues/quiet-hall-derby'], ['artist with no dates', '/artists/the-resting-band'], ['city category with too few shows', '/cities/Derby/family']])
+    await check(`${name} opens and is noindex ${p}`, async () => { const r = await open(p); expect(r.status === 200 && r.noindex, `status ${r.status}, noindex ${r.noindex}`) })
+}
+
+// Each page is opened for the first time while one table fails, then again with the database back. `tables` are the
+// lookups that decide whether it exists, is indexed or looks empty.
+const OUTAGES = [
+  ['event page (BL-01)', eventPath(EVENTS.tourDate), ['events', 'events:head', 'event_artists', 'event_canonical_map', 'listing_hides', 'listed_events_with_venue'], 'Fixture Hall'],
+  ['event page priced from the catalogue', eventPath(EVENTS.cataloguePrice), ['see_tickets_catalogue_events'], 'Fixture Priced Gig'],
+  ['artist page', '/artists/the-outage-band', ['artists', 'event_artists', 'tours', 'event_canonical_map'], 'Outage Hall'],
+  ['venue page', '/venues/outage-hall-leeds', ['venues', 'listed_events_with_venue'], 'Outage Comedy Night 1'],
+  ['city page', '/cities/Leeds', ['venues', 'events', 'listed_events_with_venue'], 'Outage Comedy Night'],
+  ['city this week', '/cities/Leeds/this-week', ['listed_events_with_venue'], 'Outage Comedy Night 1'],
+  ['city tonight', '/cities/Leeds/tonight', ['listed_events_with_venue'], 'Leeds'],
+  ['city category page', '/cities/Leeds/comedy', ['listed_events_with_venue', 'event_canonical_map', 'listing_hides'], 'Outage Comedy Night 10'],
+  ['news story (BL-02)', '/news/fixture-outage-story', ['news_stories', 'events:head', 'listed_events_with_venue'], 'Fixture Hall'],
+]
+
 async function databaseTrouble() {
-  console.log('\nTemporary database errors')
-  await check('event page: an outage is a 5xx, not a 404, and the page is back afterwards', async () => {
-    await setFailing(['events']); const down = await open(eventPath(EVENTS.outage)); await setFailing([]); const up = await open(eventPath(EVENTS.outage))
-    expect(down.status >= 500, `during the outage: status ${down.status}`)
-    expect(up.status === 200 && !up.noindex, `afterwards: status ${up.status}, noindex ${up.noindex}`)
+  console.log('\nTemporary database errors: a 5xx while it lasts, the right page straight after')
+  for (const [name, p, tables, text] of OUTAGES) await check(`${name} ${p}: ${tables.join(', ')}`, async () => {
+    const bad = []
+    for (const table of tables) {
+      await setFailing([table]); const down = await open(p)
+      if (down.status < 500) bad.push(`${table} down: ${down.status}${down.noindex ? ' noindex' : ''}`)
+    }
+    await setFailing([]); const up = await open(p)
+    if (up.status !== 200 || up.noindex || !up.html.includes(text)) bad.push(`database back: ${up.status}${up.noindex ? ' noindex' : ''}${up.html.includes(text) ? '' : `, "${text}" missing`}`)
+    expect(!bad.length, bad.join('; '))
   })
-  await knownFailure('BL-02', 'news story: an outage is a 5xx, not a 404 that stays', async () => {
-    await setFailing(['news_stories']); const down = await open('/news/fixture-outage-story'); await setFailing([]); const up = await open('/news/fixture-outage-story')
-    expect(down.status >= 500 && up.status === 200, `during the outage: ${down.status}; after the database is back: ${up.status}`)
+  await check('dropped connections are treated the same way', async () => {
+    const p = `/cities/Leeds/this-weekend`
+    await setFailing(['listed_events_with_venue:reset']); const down = await open(p); await setFailing([]); const up = await open(p)
+    expect(down.status >= 500 && up.status === 200, `during: ${down.status}, after: ${up.status}`)
   })
-  await knownFailure('BL-01', 'event page: a failed "other dates" lookup does not leave the page noindex', async () => {
-    await setFailing(['event_artists']); const down = await open(eventPath(EVENTS.tourDate)); await setFailing([]); const up = await open(eventPath(EVENTS.tourDate))
-    const control = await open(eventPath(EVENTS.tourDate2))
-    if (control.status !== 200 || control.noindex) throw new Error(`control page is ${control.status}, noindex ${control.noindex}`)
-    expect(!down.noindex && !up.noindex, `during: ${down.status} noindex ${down.noindex}; after the database is back: ${up.status} noindex ${up.noindex} (cached up to 7 days)`)
+  await check('a page that does not exist is a 5xx during an outage and a 404 after it', async () => {
+    const paths = ['/events/never-was-a-show-AbCd1234', '/venues/never-was-a-venue', '/artists/never-was-an-artist', '/news/never-was-a-story']
+    await setFailing(['*']); const down = []; for (const p of paths) down.push((await open(p)).status)
+    await setFailing([]); const up = []; for (const p of paths) up.push((await open(p)).status)
+    expect(down.every(s => s >= 500) && up.every(s => s === 404), `during: ${down}, after: ${up}`)
+  })
+
+  console.log('\nLast good copy: cached pages while the database is down')
+  const cached = [['/events/the-fixture-players-derby', 'Fixture Hall'], ['/venues/fixture-hall-derby', 'Fixture Musical'], ['/artists/the-fixture-players', 'Fixture Hall'], ['/cities/Derby', 'Fixture']]
+  const look = async () => { const bad = []; for (const [p, text] of cached) { const r = await open(p); if (r.status !== 200 || r.noindex || !r.html.includes(text)) bad.push(`${p}: ${r.status}${r.noindex ? ' noindex' : ''}`) } return bad }
+  await check('weekly refresh due during an outage: the old page stays up, then refreshes', async () => {
+    const before = await look(); expect(!before.length, `before: ${before}`)
+    await setFailing(['*']); server.kill('SIGUSR2')
+    const first = await look(); await new Promise(r => setTimeout(r, 6000)); const second = await look()
+    await setFailing([]); const third = await look(); await new Promise(r => setTimeout(r, 4000)); const fourth = await look()
+    expect(!first.length && !second.length && !third.length && !fourth.length, `outage: ${first} / ${second}; back: ${third} / ${fourth}`)
+    expect(/ISR|refresh|DbUnavailable|\[db\]/.test(serverLog), 'the refresh was never tried, so this proved nothing')
   })
 }
 
@@ -223,7 +261,7 @@ try {
     if (i > 60 || server.exitCode !== null) throw new Error(`the site did not start\n${serverLog.slice(-2000)}`)
     await new Promise(r => setTimeout(r, 500))
   }
-  await pages(); await crawlerFiles(); await sellerLinks(); await booking(); await databaseTrouble()
+  await pages(); await crawlerFiles(); await sellerLinks(); await booking(); await rulesStillApply(); await databaseTrouble()
   console.log('\nThe checks themselves')
   await check('the stand-in database understood every query', async () => expect(fx.db.unsupported.length === 0, [...new Set(fx.db.unsupported)].slice(0, 8).join('\n        ')))
   await check('nothing tried to reach an outside service', async () => expect(fx.db.blocked.length === 0, [...new Set(fx.db.blocked)].join(', ')))

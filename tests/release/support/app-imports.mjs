@@ -7,7 +7,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../.
 const withExt = base => ['', '.ts', '.tsx', '/index.ts'].map(e => base + e).find(p => /\.[a-z]+$/.test(p) && existsSync(p))
 registerHooks({
   resolve(specifier, context, next) {
-    if (specifier === 'next/cache') return next('next/cache.js', context)
+    if (specifier === 'next/cache' || specifier === 'next/server') return next(`${specifier}.js`, context)
     let base = null
     if (specifier.startsWith('@/')) base = path.join(root, 'src', specifier.slice(2))
     else if (/^\.\.?\//.test(specifier) && context.parentURL?.startsWith('file:') && !context.parentURL.includes('/node_modules/')) base = path.resolve(path.dirname(fileURLToPath(context.parentURL)), specifier)

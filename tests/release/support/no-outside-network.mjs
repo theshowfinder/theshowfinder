@@ -2,6 +2,16 @@
 // server; every other outside address is refused and recorded. So a release check cannot take a payment, send an
 // email, register an affiliate click or touch production, even if a real key were present by mistake.
 const real = globalThis.fetch
+
+// SIGUSR2 moves Next.js's cache clock on by eight days, so the smoke test can see what happens when a cached page is due
+// for its weekly refresh while the database is down. Only the cache's clock moves; `new Date()` stays right.
+let ahead = 0
+if (process.env.RELEASE_FIXTURE_URL) {
+  process.on('SIGUSR2', () => { ahead += 8 * 86_400_000 })
+  const now = Date.now.bind(Date), perfNow = performance.now.bind(performance)
+  Date.now = () => now() + ahead
+  performance.now = () => perfNow() + ahead
+}
 const fixture = process.env.RELEASE_FIXTURE_URL
 globalThis.fetch = async function releaseCheckFetch(input, init) {
   const url = new URL(typeof input === 'string' || input instanceof URL ? input : input.url)
