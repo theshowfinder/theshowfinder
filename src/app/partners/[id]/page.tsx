@@ -8,10 +8,12 @@ export async function generateStaticParams() {
   return []
 }
 
+import { cache } from 'react'
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { createPublicClient } from '@/lib/supabase/public'
+import { criticalRead } from '@/lib/criticalRead'
 import { categoryLabel, safeWebsite } from '@/lib/localPlacements'
 import { distanceLabel } from '@/lib/businessOffers'
 import { fetchMainVenues } from '@/lib/mainVenuesQuery'
@@ -25,11 +27,12 @@ type Partner = {
   offer_text: string | null; booking_url: string | null; lat: number | null; lng: number | null; status: string
 }
 
-async function getPartner(id: string): Promise<Partner | null> {
+// A failed lookup throws: read as "no such partner", it made a paying advertiser's page a 404 for a day.
+const getPartner = cache(async (id: string): Promise<Partner | null> => {
   if (!/^[0-9a-f-]{36}$/i.test(id)) return null
-  const { data } = await createPublicClient().from('local_businesses').select(COLUMNS).eq('id', id).eq('status', 'active').maybeSingle()
+  const { data } = await criticalRead(`partner ${id}`, db => db.from('local_businesses').select(COLUMNS).eq('id', id).eq('status', 'active').maybeSingle())
   return (data as Partner | null) ?? null
-}
+})
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {
   const { id } = await params

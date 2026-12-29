@@ -2,6 +2,9 @@
 // scaled-content policy: "republishing feeds ... without adding value"). A page stays on the site for visitors either
 // way; these rules only decide what we ask Google to index and list in the sitemap. One definition, used by the
 // sitemap and by each page's robots tag, so the two never disagree. Pure module for node --test.
+import { isListingAddon } from './listingAddons.ts'
+import { isEventPast } from './pastEvents.ts'
+import { isRepeatPerformance } from './repeatPerformances.ts'
 
 export interface EventValueInput {
   source: string | null
@@ -50,6 +53,25 @@ export function eventWorthIndexing(e: EventValueInput): boolean {
   const priced = e.price_from != null || e.resale_from != null || e.stubhub_from != null
   const facts = !!e.doors_time || !!e.support?.length || !!e.age
   return (priced && facts) || usefulnessScore(e) >= 3
+}
+
+export interface EventPageInput extends EventValueInput { title: string; status: string; start_date: string }
+
+/**
+ * Whether an event's own page is one we ask Google to index: the single answer for the page's robots tag AND the
+ * sitemap (29 Dec 2026: they had drifted apart, and the sitemap listed 71 noindex and 18 missing event pages).
+ * `duplicate`: another listing's page stands for this show. `earlierPerformances`: listed performances of the same
+ * show (same title, same venue) still to come before this one.
+ */
+export function eventPageIndexable(e: EventPageInput, ctx: { duplicate: boolean; earlierPerformances: number }): boolean {
+  if (isListingAddon(e.title) || e.status === 'cancelled' || isEventPast(e.start_date)) return false
+  if (ctx.duplicate || isRepeatPerformance(ctx.earlierPerformances)) return false
+  return eventWorthIndexing(e)
+}
+
+/** The venue facts that count towards an event page: postcode plus capacity, website or a station nearby. */
+export function venueHasFacts(v: { postcode?: string | null; capacity?: number | null; website?: string | null } | null | undefined, station: boolean): boolean {
+  return !!v?.postcode?.trim() && ((v.capacity ?? 0) > 0 || !!v.website?.trim() || station)
 }
 
 /** 0-4: price, show facts, other tour dates, venue facts. */

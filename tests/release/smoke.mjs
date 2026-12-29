@@ -5,7 +5,7 @@
 //   node tests/release/smoke.mjs --no-build reuse the last fixture build
 import { spawn } from 'node:child_process'
 import { createHmac } from 'node:crypto'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { startFixtureDb } from './support/fixture-db.mjs'
@@ -37,14 +37,6 @@ async function check(name, fn) {
   catch (err) { results.push({ name, ok: false, detail: err.message }); console.log(`  FAIL  ${name}\n        ${err.message}`) }
 }
 class Expected extends Error {}
-/** A fault that exists today, written as it should behave. Green only while exactly this expectation fails. */
-async function knownFailure(id, name, fn) {
-  try { await fn() } catch (err) {
-    if (!(err instanceof Expected)) { results.push({ name, ok: false, detail: err.message }); console.log(`  FAIL  ${id} ${name}: unexpected ${err.message}`); return }
-    results.push({ name, ok: true, known: id }); console.log(`  KNOWN ${id} ${name}\n        ${err.message}`); return
-  }
-  results.push({ name, ok: false, detail: `${id} is fixed` }); console.log(`  FAIL  ${id} now passes: change knownFailure to check so the fix is protected (${name})`)
-}
 const expect = (cond, msg) => { if (!cond) throw new Expected(msg) }
 
 const browser = { 'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36', 'accept-language': 'en-GB', 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document' }
@@ -56,6 +48,32 @@ async function open(p, init = {}) {
 }
 const setFailing = tables => fetch(`${fx.url}/__fail`, { method: 'POST', body: JSON.stringify(tables) })
 const eventPath = e => `/events/${e.slug}`
+// Opened for the first time by the outage checks, so nothing may cache them before.
+const OUTAGE_ONLY = /Leeds|leeds|outage|late-show|priced-gig|promotions|partners|phantom/
+
+/** The Event block of a page's structured data, or null. */
+const eventMarkup = html => [...html.matchAll(/<script type="application\/ld\+json">(.*?)<\/script>/gs)].map(m => JSON.parse(m[1])).find(d => /Event$/.test(d['@type'])) ?? null
+async function structuredData() {
+  console.log('\nStructured data says what the page says')
+  const of = async k => eventMarkup((await open(eventPath(EVENTS[k]))).html)
+  const S = 'https://schema.org/'
+  await check('bookable show: scheduled, in stock, real venue, the promoter the seller names', async () => {
+    const m = await of('compared')
+    expect(m?.eventStatus === S + 'EventScheduled' && m.offers?.availability === S + 'InStock' && Number(m.offers.price) === 25 && m.offers.url === LIVE + eventPath(EVENTS.compared), JSON.stringify(m?.offers))
+    expect(m.location.name === 'Fixture Hall' && m.location.address.postalCode === 'DE1 1AA' && m.startDate === EVENTS.compared.start_date.replace(/\.000Z$/, '.000Z') && m.organizer?.name === 'Fixture Live Ltd', JSON.stringify(m))
+  })
+  for (const [k, status] of [['cancelled', 'EventCancelled'], ['postponed', 'EventPostponed']]) await check(`${k} show: ${status}, nothing to buy, no invented organiser`, async () => {
+    const m = await of(k); expect(m?.eventStatus === S + status && !m.offers && !m.organizer, JSON.stringify(m))
+  })
+  await check('a show that only vanished from its seller claims neither "cancelled" nor "going ahead"', async () => expect(await of('vanished') === null, 'it has Event markup'))
+  await check('sold out: SoldOut. Sale not open: its date, not "in stock"', async () => {
+    const a = await of('soldOut0'), b = await of('notOnSale')
+    expect(a?.offers?.availability === S + 'SoldOut' && b?.offers && !b.offers.availability && b.offers.validFrom === EVENTS.notOnSale.onsale_date, JSON.stringify([a?.offers, b?.offers]))
+  })
+  await check('organiser event: their name, and tickets while some are left', async () => {
+    const m = await of('own'); expect(m?.organizer?.name === 'Fixture Promotions' && m.offers?.availability === S + 'InStock', JSON.stringify(m))
+  })
+}
 
 async function pages() {
   console.log('\nPublic pages: open, indexable, own canonical address, a heading')
@@ -96,6 +114,24 @@ async function pages() {
     const r = await open(eventPath(EVENTS.merged))
     expect(r.status === 308 && r.location?.endsWith(eventPath(EVENTS.compared)), `status ${r.status} to ${r.location}`)
   })
+  for (const [k, to] of [['chainOld', 'compared'], ['hiddenTwin', 'compared'], ['copyMain', 'copyKept']]) await check(`${k}: one permanent redirect, straight to the page that opens`, async () => {
+    const r = await open(eventPath(EVENTS[k])), end = await open(eventPath(EVENTS[to]))
+    expect(r.status === 308 && r.location?.endsWith(eventPath(EVENTS[to])) && end.status === 200, `status ${r.status} to ${r.location}, then ${end.status}`)
+  })
+  await check('a grouped copy whose main listing was merged back into it is its own, indexable page', async () => {
+    const r = await open(eventPath(EVENTS.copyKept))
+    expect(r.status === 200 && !r.noindex && r.canonical === LIVE + eventPath(EVENTS.copyKept), `status ${r.status}, noindex ${r.noindex}, canonical ${r.canonical}`)
+  })
+  await check('a duplicate names the main listing as canonical and is noindex', async () => {
+    const r = await open(eventPath(EVENTS.duplicate)); expect(r.status === 200 && r.noindex && r.canonical === LIVE + eventPath(EVENTS.compared), `status ${r.status}, noindex ${r.noindex}, canonical ${r.canonical}`)
+  })
+  await check('a removed time slot goes to its own run at that venue; a removed gig never goes to another town', async () => {
+    const slot = await open('/events/fixture-museum-ZZZZZZZZ'), gig = await open('/events/fixture-tourers-ZZZZZZZZ')
+    expect(slot.status === 308 && slot.location?.endsWith('/events/fixture-museum-AAAAAAAA') && gig.status === 404, `slot ${slot.status} to ${slot.location}; gig ${gig.status}`)
+  })
+  await check('other spellings of a city address redirect permanently', async () => {
+    for (const [from, to] of [['/cities/derby', '/cities/Derby'], ['/cities/derby/this-week', '/cities/Derby/this-week'], ['/cities/leeds/comedy', '/cities/Leeds/comedy']]) { const r = await open(from); expect(r.status === 308 && r.location?.endsWith(to), `${from}: ${r.status} to ${r.location}`) }
+  })
   for (const k of ['cancelled', 'past']) await check(`${k} show opens, is noindex and has no ticket button`, async () => {
     const r = await open(eventPath(EVENTS[k]))
     expect(r.status === 200 && r.noindex, `status ${r.status}, noindex ${r.noindex}`)
@@ -103,7 +139,7 @@ async function pages() {
   })
 
   console.log('\nGenuine 404s')
-  for (const p of ['/events/no-such-fixture-event', '/venues/no-such-fixture-venue', '/artists/no-such-fixture-artist', '/cities/NoSuchCity', '/news/no-such-fixture-story', '/no-such-page', eventPath(EVENTS.parking)])
+  for (const p of ['/events/no-such-fixture-event', '/venues/no-such-fixture-venue', '/artists/no-such-fixture-artist', '/cities/NoSuchCity', '/news/no-such-fixture-story', '/no-such-page', eventPath(EVENTS.parking), eventPath(EVENTS.hiddenAlone), '/partners/00000000-0000-4000-8000-000000000999', '/promoters/no-such-organiser', '/west-end/no-such-show', '/on-sale-this-week/no-such-act'])
     await check(`404 ${p}`, async () => { const r = await open(p); expect(r.status === 404, `status ${r.status}`) })
 }
 
@@ -122,11 +158,23 @@ async function crawlerFiles() {
     expect(new Set(urls).size === urls.length, 'duplicate addresses')
     expect(urls.every(u => u.startsWith(LIVE)), 'an address on another domain')
   })
-  await check('sitemap leaves out cancelled, past, merged and duplicate shows', async () => {
-    for (const k of ['cancelled', 'past', 'merged', 'duplicate']) expect(!urls.includes(LIVE + eventPath(EVENTS[k])), `${k} show is listed`)
+  await check('sitemap leaves out cancelled, postponed, past, merged, hidden and duplicate shows', async () => {
+    for (const k of ['cancelled', 'postponed', 'vanished', 'past', 'merged', 'copyMain', 'chainOld', 'hiddenTwin', 'hiddenAlone', 'duplicate']) expect(!urls.includes(LIVE + eventPath(EVENTS[k])), `${k} show is listed`)
   })
-  await knownFailure('BL-07', 'sitemap leaves out add-ons (car park, merch) whose pages answer 404', async () => {
+  await check('sitemap leaves out add-ons (car park, merch) whose pages answer 404 (BL-07)', async () => {
     expect(!urls.includes(LIVE + eventPath(EVENTS.parking)), 'the car park add-on is listed but its page is a 404')
+  })
+  await check('sitemap keeps the shows a wrong rule would drop', async () => {
+    for (const k of ['copyKept', 'stubhubPriced', 'notOnSale', 'tourDate', 'westEnd0', 'soldOut0', 'runA']) if (k !== 'runA') expect(urls.includes(LIVE + eventPath(EVENTS[k])), `${k} is missing`)
+    for (const p of ['/west-end/fixture-phantom-savoy-theatre', '/hot-tickets', '/promoters/fixture-promotions', '/cities/Leeds/comedy']) expect(urls.some(u => u.startsWith(LIVE + p)), `${p} is missing: ${urls.filter(u => u.includes(p.split('/')[1])).join(' ')}`)
+  })
+  await check('EVERY sitemap address opens, is indexable and is its own canonical', async () => {
+    const bad = []
+    for (const u of urls.filter(u => !OUTAGE_ONLY.test(u))) {
+      const p = u.slice(LIVE.length) || '/', r = await open(p.replaceAll('&amp;', '&'))
+      if (r.status !== 200 || r.noindex || (r.canonical ?? '').replace(/\/$/, '') !== u.replace(/\/$/, '')) bad.push(`${p}: ${r.status}${r.noindex ? ' noindex' : ''}, canonical ${r.canonical}`)
+    }
+    expect(!bad.length, `${bad.length} of ${urls.length}: ${bad.slice(0, 8).join('; ')}`)
   })
 }
 
@@ -199,7 +247,7 @@ async function rulesStillApply() {
 // Each page is opened for the first time while one table fails, then again with the database back. `tables` are the
 // lookups that decide whether it exists, is indexed or looks empty.
 const OUTAGES = [
-  ['event page (BL-01)', eventPath(EVENTS.tourDate), ['events', 'events:head', 'events:multiple', 'events:schema', 'event_artists', 'event_canonical_map', 'event_canonical_map:multiple', 'listing_hides', 'listed_events_with_venue'], 'Fixture Hall'],
+  ['event page (BL-01)', eventPath(EVENTS.tourDate), ['events', 'listed_events_with_venue:head', 'events:multiple', 'events:schema', 'event_artists', 'event_canonical_map', 'event_canonical_map:multiple', 'listing_hides', 'listed_events_with_venue'], 'Fixture Hall'],
   ['event page priced from the catalogue', eventPath(EVENTS.cataloguePrice), ['see_tickets_catalogue_events'], 'Fixture Priced Gig'],
   ['artist page', '/artists/the-outage-band', ['artists', 'artists:multiple', 'artists:schema', 'event_artists', 'tours', 'event_canonical_map'], 'Outage Hall'],
   ['venue page', '/venues/outage-hall-leeds', ['venues', 'venues:multiple', 'venues:schema', 'listed_events_with_venue', 'listed_events_with_venue:range'], 'Outage Comedy Night 1'],
@@ -208,6 +256,9 @@ const OUTAGES = [
   ['city this weekend', '/cities/Leeds/this-weekend', ['listed_events_with_venue', 'listed_events_with_venue:reset'], 'Outage Weekend Gig'],
   ['city tonight', '/cities/Leeds/tonight', ['listed_events_with_venue'], 'Leeds'],
   ['city category page', '/cities/Leeds/comedy', ['listed_events_with_venue', 'event_canonical_map', 'listing_hides'], 'Outage Comedy Night 10'],
+  ['partner page', `/partners/${site.PARTNER.id}`, ['local_businesses', 'local_businesses:multiple'], 'Fixture Kitchen'],
+  ['promoter page', '/promoters/fixture-promotions', ['organisers', 'organisers:schema', 'events', 'event_canonical_map'], 'Fixture Night at the Hall'],
+  ['on sale page', '/on-sale-this-week/the-outage-band', ['listed_events_with_venue', 'artists'], 'Fixture Arena 5'],
   ['news story (BL-02)', '/news/fixture-outage-story', ['news_stories', 'news_stories:multiple', 'news_stories:schema', 'events:head', 'listed_events_with_venue'], 'Fixture Hall'],
 ]
 
@@ -223,6 +274,11 @@ async function databaseTrouble() {
     if (up.status !== 200 || up.noindex || !up.html.includes(text)) bad.push(`database back: ${up.status}${up.noindex ? ' noindex' : ''}${up.html.includes(text) ? '' : `, "${text}" missing`}`)
     expect(!bad.length, bad.join('; '))
   })
+  await check('a West End show is never a 404 because of an outage (its list is held for 3 hours, then it is an error)', async () => {
+    const p = '/west-end/fixture-phantom-savoy-theatre'
+    await setFailing(['*']); const down = await open(p); await setFailing([]); const up = await open(p), none = await open('/west-end/not-a-show')
+    expect(down.status !== 404 && !(down.status === 200 && down.noindex) && up.status === 200 && !up.noindex && up.html.includes('Fixture Phantom') && none.status === 404, `during: ${down.status}, after: ${up.status}, made up: ${none.status}`)
+  })
   await check('a page that does not exist is a 5xx during an outage and a 404 after it', async () => {
     const paths = ['/events/never-was-a-show-AbCd1234', '/venues/never-was-a-venue', '/artists/never-was-an-artist', '/news/never-was-a-story']
     await setFailing(['*']); const down = []; for (const p of paths) down.push((await open(p)).status)
@@ -231,20 +287,25 @@ async function databaseTrouble() {
   })
 
   console.log('\nLast good copy: cached pages while the database is down')
-  const cached = [['/events/the-fixture-players-derby', 'Fixture Hall'], ['/venues/fixture-hall-derby', 'Fixture Musical'], ['/artists/the-fixture-players', 'Fixture Hall'], ['/cities/Derby', 'Fixture']]
+  const cached = [['/events/the-fixture-players-derby', 'Fixture Hall'], ['/venues/fixture-hall-derby', 'Fixture Musical'], ['/artists/the-fixture-players', 'Fixture Hall'], ['/cities/Derby', 'Fixture'], ['/hot-tickets', 'Fixture Sellout'], ['/gigsberg', 'Fixture Sellout'], ['/west-end', 'Fixture Phantom']]
   const look = async () => { const bad = []; for (const [p, text] of cached) { const r = await open(p); if (r.status !== 200 || r.noindex || !r.html.includes(text)) bad.push(`${p}: ${r.status}${r.noindex ? ' noindex' : ''}`) } return bad }
   // The scheduled jobs mark changed pages for a refresh; the database then fails before anyone has visited them.
   await check('a job refreshes cached pages, then the database fails: the old pages stay up, then show the new data', async () => {
     const job = async p => { const r = await open(p, { headers: { authorization: `Bearer ${CRON_SECRET}` } }); expect(r.status === 200, `${p}: ${r.status} ${r.html.slice(0, 200)}`) }
-    const pages = [...cached, ['/cities/Derby/this-weekend', 'Derby']], NEW = 'Fixture Encore Night'
+    const pages = [...cached.filter(([p]) => !/hot|gigs|west/.test(p)), ['/cities/Derby/this-weekend', 'Derby']], NEW = 'Fixture Encore Night'
     const at = async want => { const bad = []; for (const [p, text] of pages) { const r = await open(p); const isNew = r.html.includes(NEW); if (r.status !== 200 || r.noindex || !r.html.includes(text) || (want !== undefined && isNew !== want)) bad.push(`${p}: ${r.status}${r.noindex ? ' noindex' : ''}${want !== undefined && isNew !== want ? (isNew ? ' new data already' : ' still the old data') : ''}`) } return bad }
     const before = await at(false); expect(!before.length, `before: ${before.join('; ')}`)
     site.addEncore(fx.db, NEW)
+    // A listing hidden since the sitemap was built: its lookup has no date in it, so an old reply could be reused.
+    fx.db.tables.listing_hides.push({ event_id: EVENTS.evening.id, reason: 'Hidden while the checks ran' })
+    const inMap = async p => (await open('/sitemap.xml')).html.includes(`${LIVE}${p}<`)
+    expect(await inMap(eventPath(EVENTS.evening)) && !await inMap('/events/fixture-encore-night'), 'sitemap before')
     await job('/api/cron/refresh-listings')
     await setFailing(['*']); await job('/api/cron/refresh-city-pages')
+    expect((await open('/sitemap.xml')).status === 200 && await inMap(eventPath(EVENTS.evening)), 'the sitemap went down with the database')
     const first = await at(false); await new Promise(r => setTimeout(r, 4000)); const second = await at(false)
     await setFailing([]); await at(); let after = []
-    for (let i = 0; i < 20; i++) { await new Promise(r => setTimeout(r, 2000)); after = await at(true); if (!after.length) break }
+    for (let i = 0; i < 20; i++) { await new Promise(r => setTimeout(r, 2000)); after = await at(true); if (!await inMap('/events/fixture-encore-night') || await inMap(eventPath(EVENTS.evening))) after.push('/sitemap.xml still has the old list'); if (!after.length) break }
     expect(!first.length && !second.length && !after.length, `outage: ${first.join('; ')} / ${second.join('; ')}; back: ${after.join('; ')}`)
   })
   await check('weekly refresh due during an outage: the old page stays up, then refreshes', async () => {
@@ -262,6 +323,7 @@ let code = 1
 try {
   if (!process.argv.includes('--no-build') || !existsSync(MARK)) {
     console.log('Building against fixture data...')
+    rmSync(path.join(ROOT, '.next/cache/fetch-cache'), { recursive: true, force: true })   // replies kept from an earlier run
     if (await run(['build']) !== 0) throw new Error('the build failed')
     writeFileSync(MARK, 'Built against fixture data by tests/release/smoke.mjs. Never deploy this folder.\n')
   }
@@ -272,12 +334,12 @@ try {
     if (i > 60 || server.exitCode !== null) throw new Error(`the site did not start\n${serverLog.slice(-2000)}`)
     await new Promise(r => setTimeout(r, 500))
   }
-  await pages(); await crawlerFiles(); await sellerLinks(); await booking(); await rulesStillApply(); await databaseTrouble()
+  await pages(); await structuredData(); await crawlerFiles(); await sellerLinks(); await booking(); await rulesStillApply(); await databaseTrouble()
   console.log('\nThe checks themselves')
   await check('the stand-in database understood every query', async () => expect(fx.db.unsupported.length === 0, [...new Set(fx.db.unsupported)].slice(0, 8).join('\n        ')))
   await check('nothing tried to reach an outside service', async () => expect(fx.db.blocked.length === 0, [...new Set(fx.db.blocked)].join(', ')))
-  const failed = results.filter(r => !r.ok), known = results.filter(r => r.known)
-  console.log(`\nSmoke: ${results.length - failed.length - known.length} passed, ${known.length} known failures (${known.map(k => k.known).join(', ')}), ${failed.length} failed`)
+  const failed = results.filter(r => !r.ok)
+  console.log(`\nSmoke: ${results.length - failed.length} passed, ${failed.length} failed`)
   code = failed.length ? 1 : 0
 } catch (err) { console.error(`Smoke check stopped: ${err.message}`) }
 server?.kill()

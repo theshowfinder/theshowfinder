@@ -14,4 +14,6 @@ registerHooks({
     const hit = base && withExt(base)
     return hit ? { url: pathToFileURL(hit).href, shortCircuit: true } : next(specifier, context)
   },
+  // The app imports .json files without the attribute Node asks for.
+  load: (url, context, next) => next(url, url.startsWith('file:') && url.endsWith('.json') ? { ...context, importAttributes: { type: 'json' } } : context),
 })

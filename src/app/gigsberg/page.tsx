@@ -5,7 +5,8 @@ export const revalidate = 10800
 
 import Link from 'next/link'
 import type { Metadata } from 'next'
-import { createPublicClient } from '@/lib/supabase/public'
+import { cache } from 'react'
+import { criticalRead } from '@/lib/criticalRead'
 import EventCard from '@/components/EventCard'
 import { fetchGigsbergAvailableEvents, GIGSBERG_PAGE_MIN_INDEXABLE } from '@/lib/gigsbergEvents'
 import { jsonLdScript, buildBreadcrumbSchema, buildItemListSchema } from '@/lib/jsonld'
@@ -14,8 +15,11 @@ const CANONICAL = 'https://www.theshowfinder.com/gigsberg'
 const TITLE = 'Shows With Tickets Available on Gigsberg'
 const DESCRIPTION = 'UK shows where Gigsberg has tickets available right now, with dates, venues and links to each event page. Inventory is checked regularly and can sell out.'
 
+// The number of shows decides whether the page is indexed: a failed lookup throws, it is never "none available".
+const gigsbergShows = cache(() => criticalRead('gigsberg shows', db => fetchGigsbergAvailableEvents(db)))
+
 export async function generateMetadata(): Promise<Metadata> {
-  const events = await fetchGigsbergAvailableEvents(createPublicClient())
+  const events = await gigsbergShows()
   const indexable = events.length >= GIGSBERG_PAGE_MIN_INDEXABLE
   return {
     title: TITLE,
@@ -27,7 +31,7 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function GigsbergPage() {
-  const events = await fetchGigsbergAvailableEvents(createPublicClient())
+  const events = await gigsbergShows()
 
   const breadcrumb = buildBreadcrumbSchema([
     { name: 'Home', url: 'https://www.theshowfinder.com' },

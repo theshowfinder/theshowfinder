@@ -5,7 +5,8 @@ export const revalidate = 3600
 
 import Link from 'next/link'
 import type { Metadata } from 'next'
-import { createPublicClient } from '@/lib/supabase/public'
+import { cache } from 'react'
+import { criticalRead } from '@/lib/criticalRead'
 import { ResaleCard } from '@/components/home/HomeCards'
 import { fetchHighDemandEvents, HOT_TICKETS_MIN_INDEXABLE } from '@/lib/highDemand'
 import { demandLabel } from '@/lib/highDemandScore'
@@ -15,8 +16,11 @@ const CANONICAL = 'https://www.theshowfinder.com/hot-tickets'
 const TITLE = 'Hot Tickets: Sold Out and In-Demand UK Shows With Tickets Still Available'
 const DESCRIPTION = 'Sold out and high-demand UK concerts, comedy and sport where fans are still selling tickets. Dates, venues and where tickets are listed right now.'
 
+// The number of shows decides whether the page is indexed: a failed lookup throws, it is never "no hot tickets".
+const hotTickets = cache(() => criticalRead('hot tickets', db => fetchHighDemandEvents(db)))
+
 export async function generateMetadata(): Promise<Metadata> {
-  const events = await fetchHighDemandEvents(createPublicClient())
+  const events = await hotTickets()
   return {
     title: TITLE,
     description: DESCRIPTION,
@@ -27,7 +31,7 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function HotTicketsPage() {
-  const events = await fetchHighDemandEvents(createPublicClient())
+  const events = await hotTickets()
   const soldOut = events.filter(e => e.status === 'sold_out')
   const inDemand = events.filter(e => e.status !== 'sold_out')
   const breadcrumb = buildBreadcrumbSchema([

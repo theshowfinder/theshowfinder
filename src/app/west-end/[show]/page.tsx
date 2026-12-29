@@ -37,6 +37,7 @@ const londonDay = (iso: string) => new Date(iso).toLocaleDateString('en-CA', { t
 const fmtMonth = (iso: string) =>
   new Date(iso).toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'Europe/London' })
 
+// getWestEndShows throws when it has no list to go on, so "not in the list" really means not on.
 async function findShow(slug: string) {
   const shows = await getWestEndShows()
   return { shows, show: shows.find(s => s.slug === slug) }

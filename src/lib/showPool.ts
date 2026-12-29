@@ -10,6 +10,7 @@ import { cache } from 'react'
 import { unstable_cache } from 'next/cache'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createPublicClient } from '@/lib/supabase/public'
+import { DbUnavailableError } from './dbResult.ts'
 import { fetchAllPages, fetchAllPagesParallel } from './pagedFetch.ts'
 import { LIVE_EVENT_STATUSES } from './eventPools.ts'
 import { ATTRACTION_SEARCH_TERMS } from './eventMix.ts'
@@ -70,7 +71,7 @@ async function fetchEventRows(
     const r = await windowed(
       supabase.from('listed_events_with_venue').select('id', { count: 'exact', head: true }),
     ) as { count: number | null; error: DbError }
-    if (r.error) throw new Error(`count failed: ${r.error.message || 'request failed'}`)
+    if (r.error || r.count == null) throw new Error(`count failed: ${r.error?.message || 'request failed'}`)
     return r.count
   })
   const total = count ?? 0
@@ -105,7 +106,8 @@ async function fetchWestEndVenues(supabase: SupabaseClient): Promise<VenueRow[]>
   return venues.filter(v => isWestEndVenue(v.name, v.city))
 }
 
-async function loadWestEndShows(supabase: SupabaseClient, horizonDays: number): Promise<Show[]> {
+/** Throws when a lookup fails: for the sitemap and the pages, where an empty list would drop every show. */
+export async function loadWestEndShows(supabase: SupabaseClient, horizonDays = 365): Promise<Show[]> {
   const venues = await withRetry(() => fetchWestEndVenues(supabase))
   if (venues.length === 0) throw new Error('no London venues matched the West End venue list')
   const venueIds = venues.map(v => v.id)
@@ -162,7 +164,8 @@ export async function fetchAttractionShows(supabase: SupabaseClient, horizonDays
 //     /attractions all need these lists; before, each rendered its own heavy
 //     query). A failed fetch throws, so an error is never cached as "empty".
 //  2. If a fetch still fails, the last good list held in memory is served
-//     instead of an empty page.
+//     instead of an empty page. With none held it throws (29 Dec 2026): an empty list made every
+//     /west-end/<show> page a 404. The page then keeps its last good copy, or answers 500.
 const SHOW_CACHE_SECONDS = 10_800
 const lastGood: { westEnd: Show[] | null; attractions: Show[] | null } = { westEnd: null, attractions: null }
 
@@ -184,7 +187,8 @@ export const getWestEndShows = cache(async (): Promise<Show[]> => {
     return shows
   } catch (err) {
     console.error('[west-end] fetch failed', err)
-    return lastGood.westEnd ?? []
+    if (!lastGood.westEnd) throw new DbUnavailableError('west end shows', err instanceof Error ? err.message : String(err))
+    return lastGood.westEnd
   }
 })
 
@@ -195,6 +199,7 @@ export const getAttractionShows = cache(async (): Promise<Show[]> => {
     return shows
   } catch (err) {
     console.error('[attractions] fetch failed', err)
-    return lastGood.attractions ?? []
+    if (!lastGood.attractions) throw new DbUnavailableError('attractions', err instanceof Error ? err.message : String(err))
+    return lastGood.attractions
   }
 })

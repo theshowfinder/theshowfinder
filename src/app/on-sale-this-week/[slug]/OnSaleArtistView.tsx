@@ -1,4 +1,6 @@
+import { cache } from 'react'
 import { fetchAllArtists } from '@/lib/allArtists'
+import { criticalRead } from '@/lib/criticalRead'
 import { notFound, permanentRedirect } from 'next/navigation'
 import Link from 'next/link'
 import type { Metadata } from 'next'
@@ -15,8 +17,14 @@ import { isBareProviderHomepage } from '@/lib/intelligence'
 import type { EventWithVenue } from '@/lib/types/database'
 import { ticketmasterOutLink, outLink } from '@/lib/affiliate'
 
+// A failed lookup throws (criticalRead): read as "not on sale", it sent visitors away for good (308) or gave a 404.
+const onSalePools = cache(() => criticalRead('on sale pools', supabase => Promise.all([
+  fetchOnSaleThisWeekEvents(supabase, { fetchLimit: 1000, wholeWeek: true }),
+  fetchPresalesOpenNowEvents(supabase, { fetchLimit: 1000 }),
+  fetchAllArtists(supabase).then(data => ({ data })),
+])))
+
 export async function buildOnSaleMetadata(slug: string): Promise<Metadata> {
-  const supabase  = createPublicClient()
 
   // Resolves against the UNION of the same two pools that produce the
   // "On Sale This Week" and "Presales Open Now" cards elsewhere on the site
@@ -25,11 +33,7 @@ export async function buildOnSaleMetadata(slug: string): Promise<Metadata> {
   // that was correctly shown elsewhere (e.g. a presale opened 4-21 days ago,
   // which only "Presales Open Now" looks back that far for) could 404 here.
   // See src/lib/on-sale.ts for the window/merge helpers.
-  const [onSaleEvents, presaleEvents, arResult] = await Promise.all([
-    fetchOnSaleThisWeekEvents(supabase, { fetchLimit: 1000, wholeWeek: true }),
-    fetchPresalesOpenNowEvents(supabase, { fetchLimit: 1000 }),
-    fetchAllArtists(supabase).then(data => ({ data })),
-  ])
+  const [onSaleEvents, presaleEvents, arResult] = await onSalePools()
 
   const merged = mergeEventsById(onSaleEvents, presaleEvents)
   const group  = groupEventsByArtist(merged, arResult.data ?? []).find(g => g.slug === slug)
@@ -78,18 +82,14 @@ export async function OnSaleArtistView({ slug, city = null }: { slug: string; ci
   // card shown correctly elsewhere (e.g. a presale opened 4-21 days ago)
   // could 404 here. See src/lib/on-sale.ts for onSaleThisWeekWindow /
   // presaleOpenNowWindow / mergeEventsById.
-  const [onSaleEvents, presaleEvents, arResult] = await Promise.all([
-    fetchOnSaleThisWeekEvents(supabase, { fetchLimit: 1000, wholeWeek: true }),
-    fetchPresalesOpenNowEvents(supabase, { fetchLimit: 1000 }),
-    fetchAllArtists(supabase).then(data => ({ data })),
-  ])
+  const [onSaleEvents, presaleEvents, arResult] = await onSalePools()
 
   const groups = groupEventsByArtist(mergeEventsById(onSaleEvents, presaleEvents), arResult.data ?? [])
   const group  = groups.find(g => g.slug === slug)
   if (!group) {
     // The sale week is over. The artist's own page carries the same tour dates and tickets, so it is the exact
     // replacement (Search Console "Not found", Dec 2026); anything else (a one-off event name) stays a 404.
-    const { data: artistRow } = await supabase.from('artists').select('slug').eq('slug', slug).maybeSingle() as unknown as { data: { slug: string } | null }
+    const { data: artistRow } = await criticalRead(`on sale artist ${slug}`, db => db.from('artists').select('slug').eq('slug', slug).maybeSingle()) as unknown as { data: { slug: string } | null }
     if (artistRow) permanentRedirect(`/artists/${artistRow.slug}`)
     notFound()
   }

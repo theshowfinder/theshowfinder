@@ -3,7 +3,7 @@ import SetBrowseCity from '@/components/browse/SetBrowseCity'
 import { artistPageTitle, tourYearSpan } from '@/lib/artistTitle'
 import { cache } from 'react'
 import { CityFirstDates, CityNextShowButton } from '@/components/browse/CityFirstDates'
-import { notFound, redirect, permanentRedirect } from 'next/navigation'
+import { notFound, permanentRedirect } from 'next/navigation'
 import { after } from 'next/server'
 import Link from 'next/link'
 import type { Metadata } from 'next'
@@ -12,7 +12,7 @@ import type { Artist, Tour, TourDate } from '@/lib/types/database'
 import { ticketmasterOutLink, outLink } from '@/lib/affiliate'
 import { CopyLinkButton } from '@/components/CopyLinkButton'
 import { TrackedTicketLink } from '@/components/TrackedTicketLink'
-import { jsonLdScript, buildBreadcrumbSchema, fallbackEventDescription, earliestOnSale, SITE_IMAGE_URL } from '@/lib/jsonld'
+import { jsonLdScript, buildBreadcrumbSchema, buildEventSchema, SITE_IMAGE_URL } from '@/lib/jsonld'
 import { isBareProviderHomepage } from '@/lib/intelligence'
 import { getArtistSeoAlias } from '@/lib/seoAliases'
 import ArtistAlertCard from '@/components/ArtistAlertCard'
@@ -50,6 +50,7 @@ const getArtistUpcomingEvents = cache((artistId: string): Promise<ArtistEventRow
     .select('events!inner(id, slug, title, start_date, status, category, presale_start, public_onsale_start, onsale_date, price_from, resale_from, gigsberg_affiliate_url, gigsberg_inventory_status, venue:venues(name, city))')
     .eq('artist_id', artistId)
     .gte('events.start_date', new Date().toISOString())
+    .is('events.merged_into', null)   // a folded copy is not another date (the sitemap doesn't count it either)
     .in('events.status', LIVE_EVENT_STATUSES)
     .limit(200) as unknown as { data: ArtistEventLink[] | null }
   // Package / duplicate records are not separate tour dates.
@@ -114,7 +115,7 @@ export async function buildArtistMetadata(slug: string): Promise<Metadata> {
 
 export async function ArtistPageView({ slug, city }: { slug: string; city?: string }) {
   const seoAlias = getArtistSeoAlias(slug)
-  if (seoAlias) redirect(`/artists/${seoAlias}`)
+  if (seoAlias) permanentRedirect(`/artists/${seoAlias}`)
 
   const supabase = createPublicClient()
 
@@ -178,65 +179,21 @@ export async function ArtistPageView({ slug, city }: { slug: string; city?: stri
 
   // One MusicEvent per upcoming date, bundled under a single @graph — this is
   // what lets an artist page surface as a rich "tour dates" result in Google.
-  const tourEventsSchema = upcoming.map(d => ({
-    '@type':    'MusicEvent',
-    name:       `${artist.name} — ${d.venue_name}`,
-    url:        canonicalUrl,
-    startDate:  d.date,
-    eventStatus: d.status === 'cancelled' ? 'https://schema.org/EventCancelled' : 'https://schema.org/EventScheduled',
-    eventAttendanceMode: 'https://schema.org/OfflineEventAttendanceMode',
-    location: {
-      '@type':  'Place',
-      name:     d.venue_name,
-      address:  { '@type': 'PostalAddress', addressLocality: d.city, addressCountry: 'GB' },
-    },
-    // Same rationale as buildEventSchema in src/lib/jsonld.ts: the venue is
-    // the best available proxy for "organizer" (no promoter data in the DB),
-    // and offers is always present since every tour date has a ticket link
-    // to fall back to (the artist's own ticket URL, or the artist page
-    // itself) — only `price` stays omitted, since we don't have per-date
-    // pricing and won't fabricate a number.
-    organizer: { '@type': 'Organization', name: d.venue_name },
-    performer: { '@type': 'MusicGroup', name: artist.name },
-    // Google's Event guidance wants a description and image on every Event, so
-    // use the artist's own photo and a factual line built from real fields.
-    description: fallbackEventDescription({ name: artist.name, startDate: d.date, venueName: d.venue_name, city: d.city }),
-    image: [artistPhoto ? new URL(artistPhoto, SITE_IMAGE_URL).toString() : SITE_IMAGE_URL],
-    offers: {
-      '@type':       'Offer',
-      url:            canonicalUrl,
-      priceCurrency:  'GBP',
-      availability:   'https://schema.org/InStock',
-      ...(earliestOnSale(artist.onsale_date) ? { validFrom: earliestOnSale(artist.onsale_date) } : {}),
-    },
-  }))
-
-  // Same idea for events-table dates: one MusicEvent each, pointing at that
-  // event's own page. Only used when there are no curated tour dates, so the
-  // two never double-count. No price — we won't invent one.
-  const eventsSchema = dates.length > 0 ? [] : allRows.slice(0, 25).map(e => ({
-    '@type':    'MusicEvent',
-    name:       e.title,
-    url:        `https://www.theshowfinder.com/events/${e.slug}`,
-    startDate:  e.startDate,
-    eventStatus: 'https://schema.org/EventScheduled',
-    eventAttendanceMode: 'https://schema.org/OfflineEventAttendanceMode',
-    location: {
-      '@type':  'Place',
-      name:     e.venueName ?? 'United Kingdom',
-      address:  { '@type': 'PostalAddress', ...(e.venueCity ? { addressLocality: e.venueCity } : {}), addressCountry: 'GB' },
-    },
-    performer: { '@type': 'MusicGroup', name: artist.name },
-    description: fallbackEventDescription({ name: e.title, startDate: e.startDate, venueName: e.venueName, city: e.venueCity }),
-    image: [artistPhoto ? new URL(artistPhoto, SITE_IMAGE_URL).toString() : SITE_IMAGE_URL],
-    offers: {
-      '@type':       'Offer',
-      url:            `https://www.theshowfinder.com/events/${e.slug}`,
-      priceCurrency:  'GBP',
-      availability:   e.status === 'sold_out' ? 'https://schema.org/SoldOut' : 'https://schema.org/InStock',
-      ...(e.onSaleDate ? { validFrom: e.onSaleDate } : {}),
-    },
-  }))
+  // Built by the same function as an event page's own markup, so the same truths hold. No offers here: whether a date
+  // can still be bought is on that date's page, not known to this one.
+  const dateSchema = (d: { name: string; url: string; startDate: string; status: string; venueName: string | null; city: string | null; category: string | null }) => {
+    const schema = d.venueName ? buildEventSchema({
+      name: d.name, url: d.url, startDate: d.startDate, status: d.status, category: d.category, tickets: 'none',
+      venue: { name: d.venueName, address: '', city: d.city ?? '', postcode: '' },
+      image: artistPhoto, performers: [artist.name],
+    }) : null
+    if (!schema) return null
+    return { ...schema, '@context': undefined, offers: undefined }   // the @graph carries the context; undefined is left out of the JSON
+  }
+  const tourEventsSchema = upcoming.map(d => dateSchema({ name: `${artist.name} — ${d.venue_name}`, url: canonicalUrl, startDate: d.date, status: d.status, venueName: d.venue_name, city: d.city, category: 'concert' })).filter(d => d !== null)
+  // Events-table dates point at their own pages. Only used when there are no curated tour dates, so the two never
+  // double-count.
+  const eventsSchema = dates.length > 0 ? [] : allRows.slice(0, 25).map(e => dateSchema({ name: e.title, url: `https://www.theshowfinder.com/events/${e.slug}`, startDate: e.startDate, status: e.status, venueName: e.venueName, city: e.venueCity, category: e.category ?? 'concert' })).filter(d => d !== null)
 
   const breadcrumbSchema = buildBreadcrumbSchema([
     { name: 'Home',    url: 'https://www.theshowfinder.com' },

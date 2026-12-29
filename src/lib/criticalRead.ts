@@ -1,5 +1,6 @@
 import { createPublicClient } from '@/lib/supabase/public'
-import { createLookupGuard, DbUnavailableError, throwIfDbFailure } from '@/lib/dbResult'
+import { createAdminClient } from '@/lib/supabase/admin'
+import { createLookupGuard, DbUnavailableError, throwIfDbFailure, type LookupGuard } from '@/lib/dbResult'
 
 /**
  * Public reads whose answer decides whether a page exists, is indexed, or looks empty.
@@ -15,10 +16,19 @@ import { createLookupGuard, DbUnavailableError, throwIfDbFailure } from '@/lib/d
  *
  * Not for decoration (local partners, news strips): those may quietly be missing.
  */
-export async function criticalRead<T>(label: string, run: (db: ReturnType<typeof createPublicClient>) => PromiseLike<T>): Promise<T> {
+export function criticalRead<T>(label: string, run: (db: ReturnType<typeof createPublicClient>) => PromiseLike<T>): Promise<T> {
+  return watched(label, guard => run(createPublicClient(guard)))
+}
+
+/** The same with the server-only client, for tables visitors can't read (organisers). */
+export function criticalAdminRead<T>(label: string, run: (db: ReturnType<typeof createAdminClient>) => PromiseLike<T>): Promise<T> {
+  return watched(label, guard => run(createAdminClient(guard)))
+}
+
+async function watched<T>(label: string, run: (guard: LookupGuard) => PromiseLike<T>): Promise<T> {
   const guard = createLookupGuard()
   try {
-    const result = await run(createPublicClient(guard))
+    const result = await run(guard)
     if (!guard.failure()) {
       const error = (result as { error?: Parameters<typeof throwIfDbFailure>[0] } | null)?.error
       throwIfDbFailure(error, label)

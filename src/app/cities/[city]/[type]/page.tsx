@@ -5,7 +5,7 @@
 export const revalidate = 21600
 export const maxDuration = 60
 
-import { notFound, redirect } from 'next/navigation'
+import { notFound, permanentRedirect, redirect } from 'next/navigation'
 import Link from 'next/link'
 import type { Metadata } from 'next'
 import { criticalRead } from '@/lib/criticalRead'
@@ -163,7 +163,7 @@ export default async function CityTypePage({ params }: { params: Promise<{ city:
   if (month && monthState(month) === 'too-far') notFound()
   const m = month ?? undefined
   const slug = typeMatch ? typeMatch.slug : season ? season.slug : m!.slug
-  if (requested !== cityName || type !== slug) redirect(`/cities/${encodeURIComponent(cityName)}/${slug}`)
+  if (requested !== cityName || type !== slug) permanentRedirect(`/cities/${encodeURIComponent(cityName)}/${slug}`)
 
   const { rows, genreShows } = await loadRows(cityName, { t: typeMatch, s: season, m, g: genre })
   const genreLinks = CITY_GENRES.filter(x => (genreShows.get(x.slug) ?? 0) >= MIN_INDEXABLE || x.slug === genre?.slug)

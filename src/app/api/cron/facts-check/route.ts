@@ -546,6 +546,7 @@ async function handleGet(request: Request) {
     refreshPage('/events/[slug]', 'page')
     refreshPage('/cities/[city]', 'page')
     refreshPage('/')
+    refreshPage('/sitemap.xml')   // folded copies now redirect: they must leave the sitemap the same morning
   }
   // Checked, not assumed (Chris, 23 Dec 2026): count again after the fixes. Anything not at 0 is emailed now, and it
   // shows in Admin -> Health and the Monday report until it is.

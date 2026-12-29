@@ -5,7 +5,7 @@
 export const revalidate = 900
 export const maxDuration = 60
 
-import { notFound, redirect } from 'next/navigation'
+import { notFound, permanentRedirect } from 'next/navigation'
 import Link from 'next/link'
 import type { Metadata } from 'next'
 import { criticalRead } from '@/lib/criticalRead'
@@ -66,7 +66,7 @@ export default async function CityTonightPage({ params }: { params: Promise<{ ci
   const { requested, city: c } = resolveCity(city)
   if (!c) notFound()
   const cityName = c.name
-  if (requested !== cityName) redirect(`/cities/${encodeURIComponent(cityName)}/tonight`)
+  if (requested !== cityName) permanentRedirect(`/cities/${encodeURIComponent(cityName)}/tonight`)
 
   const tonight = await loadDay(cityName, new Date())
   const londonHour = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', hour: '2-digit', hourCycle: 'h23' }).format(new Date()))

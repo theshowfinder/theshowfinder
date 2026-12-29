@@ -16,27 +16,27 @@ export interface PerformanceRow {
   start_date: string
 }
 
+/** Same show = same title at the same venue, spelled exactly the same: the event page asks the database for equal titles. */
 export function repeatKey(title: string, venueId: string | null): string {
-  return `${title.trim().toLowerCase()}|${venueId ?? ''}`
+  return `${title}|${venueId ?? ''}`
 }
 
-/** Slugs of performances beyond the first `keep` of their show, soonest first. */
-export function repeatPerformanceSlugs(rows: PerformanceRow[], keep = REPEAT_KEEP): Set<string> {
+/** For each performance, how many of the same show come strictly before it (what the event page counts too). */
+export function earlierPerformanceCounts(rows: PerformanceRow[]): Map<string, number> {
   const groups = new Map<string, PerformanceRow[]>()
   for (const r of rows) {
     if (!r.venue_id) continue
     const k = repeatKey(r.title, r.venue_id)
-    const list = groups.get(k) ?? []
-    list.push(r)
-    groups.set(k, list)
+    const list = groups.get(k)
+    if (list) list.push(r); else groups.set(k, [r])
   }
-  const drop = new Set<string>()
+  const out = new Map<string, number>()
   for (const list of groups.values()) {
-    if (list.length <= keep) continue
     list.sort((a, b) => a.start_date.localeCompare(b.start_date))
-    for (const r of list.slice(keep)) drop.add(r.slug)
+    let before = 0
+    list.forEach((r, i) => { if (i > 0 && list[i - 1].start_date < r.start_date) before = i; out.set(r.slug, before) })
   }
-  return drop
+  return out
 }
 
 /** True when this many earlier performances of the same show are still to come. */

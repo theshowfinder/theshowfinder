@@ -28,119 +28,102 @@ describe('jsonLdScript', () => {
 })
 
 describe('buildEventSchema', () => {
-  const base = { name: 'Oasis', url: 'https://theshowfinder.com/events/oasis', startDate: '2026-06-01T19:00:00.000Z', status: 'upcoming' as const }
+  const hall = { name: 'Fixture Hall', address: '1 Arena St', city: 'Derby', postcode: 'DE1 1AA' }
+  const base = { name: 'Oasis', url: 'https://www.theshowfinder.com/events/oasis', startDate: '2027-06-01T19:00:00.000Z', status: 'upcoming', tickets: 'on-sale' as const, venue: hall }
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const build = (over: Partial<Parameters<typeof buildEventSchema>[0]> = {}) => buildEventSchema({ ...base, ...over }) as Record<string, any>
 
-  test('includes required Event fields', () => {
-    const schema = buildEventSchema(base)
-    assert.equal(schema['@type'], 'Event')
-    assert.equal(schema.name, 'Oasis')
-    assert.equal(schema.startDate, base.startDate)
+  test('a bookable show: scheduled, in stock, at its own page, with the real venue', () => {
+    const s = build({ priceFrom: 45, validFrom: '2026-05-22T09:00:00Z' })
+    assert.equal(s['@type'], 'Event')
+    assert.equal(s.startDate, base.startDate)
+    assert.equal(s.eventStatus, 'https://schema.org/EventScheduled')
+    assert.deepEqual(s.location, { '@type': 'Place', name: 'Fixture Hall', address: { '@type': 'PostalAddress', streetAddress: '1 Arena St', addressLocality: 'Derby', postalCode: 'DE1 1AA', addressCountry: 'GB' } })
+    assert.deepEqual(s.offers, { '@type': 'Offer', url: base.url, priceCurrency: 'GBP', availability: 'https://schema.org/InStock', price: 45, validFrom: '2026-05-22T09:00:00.000Z' })
   })
 
-  test('event subtype, doors time, support acts and position (21 Dec 2026)', () => {
-    const schema = buildEventSchema({ ...base, category: 'concert', doorTime: '2026-06-01T18:00:00.000Z', performers: ['Oasis'], supportActs: ['Cast'],
-      venue: { name: 'Heaton Park', address: 'Middleton Rd', city: 'Manchester', postcode: 'M25 2SW' }, geo: { lat: 53.53, lng: -2.25 } }) as Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
-    assert.equal(schema['@type'], 'MusicEvent')
-    assert.equal(schema.doorTime, '2026-06-01T18:00:00.000Z')
-    assert.deepEqual(schema.performer.map((p: { name: string }) => p.name), ['Oasis', 'Cast'])
-    assert.equal(schema.location.geo.latitude, 53.53)
-    assert.equal(buildEventSchema({ ...base, category: 'comedy' })['@type'], 'ComedyEvent')
-    assert.equal(buildEventSchema({ ...base, category: 'family' })['@type'], 'Event')
+  for (const [status, schemaStatus, words] of [['cancelled', 'EventCancelled', /has been cancelled/], ['postponed', 'EventPostponed', /has been postponed/]] as const)
+    test(`${status}: says so, and offers nothing to buy even if sellers still list it`, () => {
+      const s = build({ status, priceFrom: 45, validFrom: '2026-05-22T09:00:00Z' })
+      assert.equal(s.eventStatus, `https://schema.org/${schemaStatus}`)
+      assert.equal('offers' in s, false)
+      assert.match(s.description, words)
+      assert.doesNotMatch(s.description, /Find tickets/)
+    })
+
+  test('sold out: still scheduled, offer says SoldOut, whether or not a seller lists it', () => {
+    for (const tickets of ['on-sale', 'none'] as const) {
+      const s = build({ status: 'sold_out', tickets })
+      assert.equal(s.eventStatus, 'https://schema.org/EventScheduled')
+      assert.equal(s.offers.availability, 'https://schema.org/SoldOut')
+    }
   })
 
-  test('omits endDate when not provided', () => {
-    assert.equal('endDate' in buildEventSchema(base), false)
+  test('nobody sells it: no offer. Sale not open yet: the date it opens, not "in stock"', () => {
+    assert.equal('offers' in build({ tickets: 'none', priceFrom: 20 }), false)
+    const later = build({ tickets: 'not-yet', validFrom: '2027-02-01T10:00:00Z' }).offers
+    assert.equal(later.validFrom, '2027-02-01T10:00:00.000Z')
+    assert.equal('availability' in later, false)
   })
 
-  test('always carries a description and image, falling back to factual text and the site image', () => {
-    const schema = buildEventSchema({ ...base, venue: { name: 'Etihad Stadium', address: 'x', city: 'Manchester', postcode: 'M11' } })
-    assert.match(schema.description as string, /^Oasis live at Etihad Stadium, Manchester on /)
-    assert.match(schema.description as string, /Find tickets/)
-    assert.deepEqual(schema.image, ['https://www.theshowfinder.com/og-image.png'])
+  test('free entry with nothing to book: marked free, no offer; a free ticket keeps its price of 0', () => {
+    const s = build({ freeEntry: true, priceFrom: 0, tickets: 'none' })
+    assert.equal(s.isAccessibleForFree, true)
+    assert.equal('offers' in s, false)
+    assert.equal(build({ priceFrom: 0 }).offers.price, 0)
   })
 
-  test('a blank description is treated as missing', () => {
-    assert.match(buildEventSchema({ ...base, description: '   ' }).description as string, /^Oasis live in the UK/)
-  })
-
-  test('offers.validFrom is set from a real on-sale date and omitted when unknown', () => {
-    assert.equal(buildEventSchema({ ...base, validFrom: '2026-05-22T09:00:00Z' }).offers.validFrom, '2026-05-22T09:00:00.000Z')
-    assert.equal('validFrom' in buildEventSchema(base).offers, false)
-    assert.equal('validFrom' in buildEventSchema({ ...base, validFrom: 'not a date' }).offers, false)
-  })
-
-  test('earliestOnSale picks the earliest valid date and ignores blanks', () => {
+  test('price and sale date are never invented', () => {
+    assert.equal('price' in build().offers, false)
+    assert.equal('price' in build({ priceFrom: -5 }).offers, false)
+    assert.equal('validFrom' in build().offers, false)
+    assert.equal('validFrom' in build({ validFrom: 'not a date' }).offers, false)
     assert.equal(earliestOnSale(null, '2026-05-22T09:00:00Z', '2026-05-20T09:00:00Z', 'junk'), '2026-05-20T09:00:00.000Z')
     assert.equal(earliestOnSale(null, undefined), null)
   })
 
-  test('includes optional fields when provided', () => {
-    const schema = buildEventSchema({ ...base, endDate: '2026-06-01T22:00:00.000Z', description: 'A great show', image: 'https://x.com/img.jpg' })
-    assert.equal(schema.endDate, '2026-06-01T22:00:00.000Z')
-    assert.equal(schema.description, 'A great show')
-    assert.deepEqual(schema.image, ['https://x.com/img.jpg'])
+  test('the organiser is named only when known; the venue does not stand in', () => {
+    assert.equal('organizer' in build({ venue: { ...hall, website: 'https://hall.example' } }), false)
+    assert.equal('organizer' in build({ organizer: { name: '  ' } }), false)
+    assert.deepEqual(build({ organizer: { name: 'Live Nation' } }).organizer, { '@type': 'Organization', name: 'Live Nation' })
+    assert.equal(build({ organizer: { name: 'Us', url: 'https://us.example' } }).organizer.url, 'https://us.example')
   })
 
-  test('maps cancelled status to EventCancelled', () => {
-    assert.equal(buildEventSchema({ ...base, status: 'cancelled' }).eventStatus, 'https://schema.org/EventCancelled')
+  test('no venue or no real date: no markup at all, rather than a stand-in', () => {
+    assert.equal(buildEventSchema({ ...base, venue: null }), null)
+    assert.equal(buildEventSchema({ ...base, venue: { ...hall, name: ' ' } }), null)
+    assert.equal(buildEventSchema({ ...base, startDate: 'soon' }), null)
   })
 
-  test('sold out is still EventScheduled, not EventCancelled', () => {
-    assert.equal(buildEventSchema({ ...base, status: 'sold_out' }).eventStatus, 'https://schema.org/EventScheduled')
+  test('address: blank parts, and a venue name stored as the street, are left out', () => {
+    assert.deepEqual(build({ venue: { ...hall, address: 'Fixture Hall', postcode: '' } }).location.address, { '@type': 'PostalAddress', addressLocality: 'Derby', addressCountry: 'GB' })
+    assert.equal('streetAddress' in build({ venue: { ...hall, address: 'Fixture Hall, Ilkeston', city: 'Ilkeston' } }).location.address, false)
   })
 
-  test('sold out sets offer availability to SoldOut', () => {
-    assert.equal(buildEventSchema({ ...base, status: 'sold_out' }).offers.availability, 'https://schema.org/SoldOut')
+  test('times: unknown or package times give the date only, in UK time; doors and end must make sense', () => {
+    assert.equal(build({ startDate: '2027-06-01T23:00:00.000Z' }).startDate, '2027-06-02', 'midnight in London means no time is known')
+    assert.equal(build({ startDate: '2027-06-01T12:00:00.000Z', startTimeKnown: false }).startDate, '2027-06-01')
+    assert.equal(build({ doorTime: '2027-06-01T18:00:00.000Z' }).doorTime, '2027-06-01T18:00:00.000Z')
+    assert.equal('doorTime' in build({ doorTime: '2027-06-01T20:00:00.000Z' }), false)
+    assert.equal(build({ endDate: '2027-06-01T22:00:00.000Z' }).endDate, '2027-06-01T22:00:00.000Z')
+    assert.equal(build({ endDate: '2027-06-05T23:00:00.000Z' }).endDate, '2027-06-06')
+    for (const endDate of [undefined, '2027-05-01T00:00:00Z', 'junk']) assert.equal('endDate' in build({ endDate }), false)
   })
 
-  test('uses the real venue as location and organizer when provided', () => {
-    const schema = buildEventSchema({ ...base, venue: { name: 'O2 Arena', address: '1 Arena St', city: 'London', postcode: 'SE10' } })
-    assert.equal(schema.location.name, 'O2 Arena')
-    assert.equal(schema.organizer.name, 'O2 Arena')
+  test('event subtype, support acts and position', () => {
+    const s = build({ category: 'concert', performers: ['Oasis'], supportActs: ['Cast', 'Oasis'], geo: { lat: 53.53, lng: -2.25 } })
+    assert.equal(s['@type'], 'MusicEvent')
+    assert.deepEqual(s.performer, [{ '@type': 'PerformingGroup', name: 'Oasis' }, { '@type': 'PerformingGroup', name: 'Cast' }])
+    assert.equal(s.location.geo.latitude, 53.53)
+    assert.equal(build({ category: 'comedy' })['@type'], 'ComedyEvent')
   })
 
-  test('falls back to a UK placeholder location and TheShowFinder as organizer with no venue', () => {
-    const schema = buildEventSchema(base)
-    assert.equal(schema.location.name, 'United Kingdom')
-    assert.equal(schema.organizer.name, 'TheShowFinder')
-    assert.equal(schema.organizer.url, 'https://www.theshowfinder.com')
-  })
-
-  test('includes organizer.url when the venue has a real website on file', () => {
-    const schema = buildEventSchema({ ...base, venue: { name: 'O2 Arena', address: '1 Arena St', city: 'London', postcode: 'SE10', website: 'https://www.theo2.co.uk' } })
-    assert.equal(schema.organizer.url, 'https://www.theo2.co.uk')
-  })
-
-  test('omits organizer.url rather than inventing one when the venue has no website on file', () => {
-    const schema = buildEventSchema({ ...base, venue: { name: 'O2 Arena', address: '1 Arena St', city: 'London', postcode: 'SE10', website: null } })
-    assert.equal('url' in schema.organizer, false)
-  })
-
-  test('never fabricates a price when priceFrom is missing', () => {
-    assert.equal('price' in buildEventSchema(base).offers, false)
-  })
-
-  test('includes a price when priceFrom is provided', () => {
-    assert.equal(buildEventSchema({ ...base, priceFrom: 45 }).offers.price, 45)
-  })
-
-  test('includes a genuinely free event\'s price (0), rather than treating 0 as "no data"', () => {
-    const schema = buildEventSchema({ ...base, priceFrom: 0 })
-    assert.equal('price' in schema.offers, true)
-    assert.equal(schema.offers.price, 0)
-  })
-
-  test('never reports a negative price — that can only be bad data, not a real one', () => {
-    assert.equal('price' in buildEventSchema({ ...base, priceFrom: -5 }).offers, false)
-  })
-
-  test('offer URL falls back to the event URL when no offerUrl is given', () => {
-    assert.equal(buildEventSchema(base).offers.url, base.url)
-  })
-
-  test('performers become an array of PerformingGroup entries', () => {
-    const schema = buildEventSchema({ ...base, performers: ['Oasis', 'Cast'] })
-    assert.deepEqual(schema.performer, [{ '@type': 'PerformingGroup', name: 'Oasis' }, { '@type': 'PerformingGroup', name: 'Cast' }])
+  test('always a description and an image: factual text and the site image when there is none', () => {
+    const s = build({ description: '   ' })
+    assert.match(s.description, /^Oasis live at Fixture Hall, Derby on Tuesday, 1 June 2027\. Find tickets/)
+    assert.deepEqual(s.image, ['https://www.theshowfinder.com/og-image.png'])
+    assert.equal(build({ description: 'A great show' }).description, 'A great show')
+    assert.deepEqual(build({ image: 'https://x.com/img.jpg' }).image, ['https://x.com/img.jpg'])
   })
 })
 

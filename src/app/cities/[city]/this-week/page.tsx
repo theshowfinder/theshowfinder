@@ -15,7 +15,7 @@ export const revalidate = 10800
 // instead of holding a function open for 5 minutes (29 Oct 2026 outage: 26,000 renders stuck for 300s each).
 export const maxDuration = 60
 
-import { notFound, redirect } from 'next/navigation'
+import { notFound, permanentRedirect } from 'next/navigation'
 import Link from 'next/link'
 import type { Metadata } from 'next'
 import { criticalRead } from '@/lib/criticalRead'
@@ -74,7 +74,7 @@ export default async function CityThisWeekPage({
   const cityConfig = CITIES.find(c => c.name.toLowerCase() === requestedCityName.toLowerCase())
   if (!cityConfig) notFound()
   const cityName = cityConfig.name
-  if (requestedCityName !== cityName) redirect(cityThisWeekCanonicalUrl(cityName))
+  if (requestedCityName !== cityName) permanentRedirect(cityThisWeekCanonicalUrl(cityName))
 
   // A failed lookup throws: it must never be shown (and cached) as a week with nothing on.
   const eventsThisWeek = await criticalRead(`city this week ${cityName}`, db => fetchEventsThisWeek(db, { city: cityName, limit: 30 }))

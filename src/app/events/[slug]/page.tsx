@@ -13,17 +13,16 @@ export async function generateStaticParams() {
 }
 
 import { isTicketmasterDestination } from '@/lib/outboundGuard'
-import { eventWorthIndexing } from '@/lib/pageValue'
+import { eventPageIndexable, venueHasFacts } from '@/lib/pageValue'
 import { plausibleResaleFrom } from '@/lib/resalePrice'
 import { looksLikeFootballFixture } from '@/lib/stubhubDomain'
 import { cache } from 'react'
 import SetBrowseCity from '@/components/browse/SetBrowseCity'
-import { notFound, permanentRedirect, redirect } from 'next/navigation'
+import { notFound, permanentRedirect } from 'next/navigation'
 import Image from 'next/image'
 import Link from 'next/link'
 import type { Metadata } from 'next'
 import { createPublicClient } from '@/lib/supabase/public'
-import { isRepeatPerformance } from '@/lib/repeatPerformances'
 import { idTailPattern, slugIdTail } from '@/lib/renamedEvents'
 import type { EventCategory, EventStatus } from '@/lib/types/database'
 import { ticketmasterOutLink, isTicketmasterCommissionEligible, outLink, expediaHotelSearchUrl } from '@/lib/affiliate'
@@ -75,6 +74,7 @@ import { loadOrganiserGroup, loadOrganiserEvents } from '@/lib/organiserGroup'
 import { buildSiblingOffers, type SiblingEvent, type SiblingOffer } from '@/lib/eventOffers'
 import { withDbRetry, throwIfDbFailure } from '@/lib/dbResult'
 import { criticalRead } from '@/lib/criticalRead'
+import { hiddenTwinId, openListing, sameRunSlug, type ListingRow } from '@/lib/listingTarget'
 import { multiDayStem, multiDayLabel, datesConfirmed, sortDayOptions, isPass } from '@/lib/multiDay'
 import { stationsNearVenue } from '@/lib/venueStations'
 import { stationLabel } from '@/lib/nearestStations'
@@ -121,6 +121,8 @@ interface EventDetail {
   // Migration 100: Theatre Tickets Direct show page and its from-price (London theatre).
   ttd_url?: string | null
   ttd_price?: number | null
+  /** Cheapest StubHub price in pounds, set nightly from its catalogue. Counts as a price for indexing (pageValue.ts). */
+  stubhub_from?: number | null
   currency: string
   tickets_url: string | null
   own_ticket_url: string | null
@@ -148,7 +150,7 @@ interface EventDetail {
 const eventSelect = (withDetails: boolean) => `
       id, title, slug, description, category,
       start_date, end_date, onsale_date, presale_start, public_onsale_start, doors_time,${withDetails ? ' details, merged_into, info_links,' : ''}
-      image_url, price_from, price_to, currency, price_source, price_checked_at, resale_from, resale_source, ttd_url, ttd_price,
+      image_url, price_from, price_to, currency, price_source, price_checked_at, resale_from, resale_source, ttd_url, ttd_price, stubhub_from,
       tickets_url, own_ticket_url, source, viagogo_url, stubhub_url, gigsberg_url, gigsberg_affiliate_url, see_tickets_affiliate_url,
       gigsberg_highlighted, gigsberg_highlight_until, gigsberg_inventory_status, status, tags,
       venue:venues(id, name, slug, address, city, postcode, website, capacity, lat, lng${withDetails ? ', details' : ''}),
@@ -221,9 +223,9 @@ const getCanonicalInfo = cache((eventId: string, own: { tickets_url: string | nu
     throwIfDbFailure(error, `event grouping ${eventId}`)
     if (!m) return none
     if (!m.is_canonical) {
-      const { data: c, error: canonicalError } = await supabase.from('events').select('slug').eq('id', m.canonical_id).maybeSingle()
-      throwIfDbFailure(canonicalError, `event canonical ${eventId}`)
-      return { canonicalSlug: (c as { slug: string } | null)?.slug ?? null, offers: [] as SiblingOffer[] }
+      // The page that really opens: the grouped listing may itself have been merged or hidden since, sometimes into
+      // this very one, which is then its own page (listingTarget.ts).
+      return { canonicalSlug: (await openListing(m.canonical_id, readListing))?.slug ?? null, offers: [] as SiblingOffer[] }
     }
     const { data: members } = await supabase
       .from('event_canonical_map')
@@ -245,6 +247,20 @@ const getCanonicalInfo = cache((eventId: string, own: { tickets_url: string | nu
       .map(r => ({ ...r, is_package: pkg.get(r.id) ?? false }))
     return { canonicalSlug: null as string | null, offers: buildSiblingOffers(own, siblings) }
   }))
+
+/** One listing with everything that can send it elsewhere (listingTarget.ts). */
+const readListing = cache((id: string): Promise<ListingRow | null> => criticalRead(`listing ${id}`, async db => {
+  const [e, h] = await Promise.all([
+    db.from('events').select('id, slug, title, status, start_date, merged_into').eq('id', id).maybeSingle(),
+    db.from('listing_hides').select('event_id, reason').eq('event_id', id).maybeSingle(),
+  ])
+  throwIfDbFailure(e.error, `listing ${id}`)
+  throwIfDbFailure(h.error, `listing hide ${id}`)
+  const hide = h.data as { reason: string | null } | null
+  return e.data ? { ...(e.data as unknown as Omit<ListingRow, 'hidden' | 'twin'>), hidden: !!hide, twin: hiddenTwinId(hide?.reason) } : null
+}))
+
+type OurTicketType = { id: string; name: string; price_pence: number; max_per_order: number; active: boolean; sales_start: string | null; sales_end: string | null; capacity: number; sold: number }
 
 // ── Multi-day events ────────────────────────────────────────────────────────
 // The days and passes of one event (Royal Ascot Day 1-5, Country to Country Friday/Saturday/Sunday, Continental Cup
@@ -290,6 +306,7 @@ const getRelatedEvents = cache((event: EventDetail, headlinerId: string | null) 
           .select('events!inner(id, slug, title, start_date, status, venue:venues(name, city))')
           .eq('artist_id', headlinerId)
           .neq('events.id', event.id)
+          .is('events.merged_into', null)   // a folded copy is not another date (the sitemap doesn't count it either)
           .gte('events.start_date', nowISO)
           .in('events.status', LIVE_EVENT_STATUSES)
           .limit(40)
@@ -483,30 +500,32 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
 
   // Long runs list one event per performance. Only the soonest few are indexed;
   // later dates stay available to visitors but out of search (see repeatPerformances.ts).
-  let repeat = false
+  let earlierPerformances = 0
   if (venue?.id) {
     const venueId = venue.id
+    // The listed view: folded, grouped and hidden copies are not performances.
     const { count } = await criticalRead(`event repeat count ${slug}`, db => db
-      .from('events')
+      .from('listed_events_with_venue')
       .select('id', { count: 'exact', head: true })
       .eq('venue_id', venueId)
       .eq('title', event.title)
       .in('status', LIVE_EVENT_STATUSES)
       .gte('start_date', new Date().toISOString())
       .lt('start_date', event.start_date))
-    repeat = isRepeatPerformance(count ?? 0)
+    earlierPerformances = count ?? 0
   }
 
   return {
     title,
     description,
     alternates: { canonical },
-    // Pages that add nothing over the seller's own page stay on the site but out of Google's index (pageValue.ts).
-    ...(repeat || isDuplicate || isEventPast(event.start_date) || event.status === 'cancelled' || !eventWorthIndexing({
+    // Pages that add nothing over the seller's own page stay on the site but out of Google's index (pageValue.ts, the
+    // same rule the sitemap uses).
+    ...(!eventPageIndexable({
       ...event, support: event.details?.support ?? null, age: event.details?.age ?? null,
       otherDates: metaRelated.artistEvents.length,
-      venueFacts: !!venue?.postcode?.trim() && ((venue?.capacity ?? 0) > 0 || !!venue?.website?.trim() || stationsNearVenue(venue).length > 0),
-    }) ? { robots: { index: false, follow: true } } : {}),
+      venueFacts: venueHasFacts(venue, stationsNearVenue(venue).length > 0),
+    }, { duplicate: isDuplicate, earlierPerformances }) ? { robots: { index: false, follow: true } } : {}),
     openGraph: {
       title:       `${title} | TheShowFinder`,
       description,
@@ -533,7 +552,7 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
 export default async function EventPage({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params
   const seoAlias = getEventSeoAlias(slug)
-  if (seoAlias) redirect(`/events/${seoAlias}`)
+  if (seoAlias) permanentRedirect(`/events/${seoAlias}`)
 
   const event    = await getEvent(slug)
   if (!event) {
@@ -544,15 +563,16 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
       const hits = (found ?? []).filter(e => e.ticketmaster_id?.endsWith(tail) && e.slug !== slug)
       if (hits.length === 1) permanentRedirect(`/events/${hits[0].slug}`)
     }
-    // A listing we removed (Ticketmaster time-slot copies of one attraction, a relisted show): send visitors and
-    // Google to the next upcoming listing with the same name rather than a 404. About 980 of the 990 "not found"
-    // pages in Search Console (Nov 2026) were removed Twist Museum / Chimney Lift time slots.
+    // A removed time slot of an attraction or theatre run: send visitors and Google to its next performance rather than
+    // a 404. About 980 of the 990 "not found" pages in Search Console (Nov 2026) were removed Twist Museum / Chimney
+    // Lift time slots. Only within one run at one venue (sameRunSlug): an act's gig in another town is not the same show.
     const stem = slug.replace(/-[A-Za-z0-9_-]{8}$/, '')
     if (stem !== slug && stem.length >= 6) {
-      const { data: same } = await criticalRead(`removed event ${slug}`, db => db.from('events').select('slug')
-        .like('slug', `${stem.replace(/[%_\\]/g, '\\$&')}-%`).in('status', LIVE_EVENT_STATUSES).gte('start_date', new Date().toISOString())
-        .order('start_date', { ascending: true }).limit(1)) as unknown as { data: Array<{ slug: string }> | null }
-      if (same?.[0] && same[0].slug !== slug) permanentRedirect(`/events/${same[0].slug}`)
+      const { data: same } = await criticalRead(`removed event ${slug}`, db => db.from('events').select('slug, venue_id')
+        .like('slug', `${stem.replace(/[%_\\]/g, '\\$&')}-________`).in('status', LIVE_EVENT_STATUSES).gte('start_date', new Date().toISOString())
+        .order('start_date', { ascending: true }).limit(200)) as unknown as { data: Array<{ slug: string; venue_id: string | null }> | null }
+      const next = sameRunSlug(stem, same ?? [])
+      if (next && next !== slug) permanentRedirect(`/events/${next}`)
     }
     notFound()
   }
@@ -564,11 +584,9 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
     if (hiddenRow) {
       // A hidden duplicate whose reason names the listing it duplicates sends visitors and Google there (301) rather
       // than a 404 (full audit, 23 Dec 2026), while that listing is live.
-      const twinId = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i.exec(hiddenRow.reason ?? '')?.[0]
-      if (twinId && twinId !== event.id) {
-        const { data: twin } = await criticalRead(`event twin ${slug}`, db => db.from('events').select('slug, status, start_date').eq('id', twinId).maybeSingle()) as unknown as { data: { slug: string; status: string; start_date: string } | null }
-        if (twin && twin.slug !== slug && LIVE_EVENT_STATUSES.includes(twin.status) && !isEventPast(twin.start_date)) permanentRedirect(`/events/${twin.slug}`)
-      }
+      const twinId = hiddenTwinId(hiddenRow.reason)
+      const twin = twinId && twinId !== event.id ? await openListing(twinId, readListing) : null
+      if (twin && twin.slug !== slug) permanentRedirect(`/events/${twin.slug}`)
       notFound()
     }
   }
@@ -576,8 +594,8 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
   // Merged into another listing of the same show (src/lib/venueFamilyMerge.ts): send visitors and search engines
   // there, while that listing is still live. If it is not, this page stands on its own again.
   if (event.merged_into) {
-    const { data: kept } = await criticalRead(`event merged ${slug}`, db => db.from('events').select('slug, status, start_date').eq('id', event.merged_into!).maybeSingle()) as unknown as { data: { slug: string; status: string; start_date: string } | null }
-    if (kept && kept.slug !== slug && LIVE_EVENT_STATUSES.includes(kept.status) && !isEventPast(kept.start_date)) permanentRedirect(`/events/${kept.slug}`)
+    const kept = await openListing(event.merged_into, readListing)
+    if (kept && kept.slug !== slug) permanentRedirect(`/events/${kept.slug}`)
   }
 
   // A show that has already happened: say so plainly and point at what is still on,
@@ -690,15 +708,15 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
   const isLocalListing = isOrganiserListing || event.category === 'local' || /_council$/.test(event.source ?? '')
   // Who listed it: named as the schema.org organizer and linked to their promoter page (crawl path for /promoters/*).
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const organiserId = isOrganiserListing ? ((await (createPublicClient() as any).from('events').select('organiser_id').eq('id', event.id).maybeSingle())?.data?.organiser_id ?? null) as string | null : null
+  const organiserId = isOrganiserListing ? ((await criticalRead(`event organiser ${slug}`, db => (db as any).from('events').select('organiser_id').eq('id', event.id).maybeSingle() as PromiseLike<{ data: { organiser_id: string | null } | null }>)).data?.organiser_id ?? null) : null
   const organiserGroup = organiserId ? await loadOrganiserGroup({ id: organiserId }) : null
   const promoter = organiserGroup ? { name: organiserGroup.name, slug: organiserGroup.primary.slug, website: organiserGroup.primary.website } : null
   // "More from {organiser}": their other upcoming events anywhere (all venues, all towns, every account they list from).
-  const organiserEvents = organiserGroup ? await loadOrganiserEvents(organiserGroup, { excludeId: event.id, limit: 9 }) : []
+  const organiserEvents = organiserGroup ? await loadOrganiserEvents(organiserGroup, { excludeId: event.id, limit: 9 }).catch(() => []) : []
   // Tickets through TheShowFinder (free for now): the box on the page claims them; what's left is fetched live.
   const ourTicketTypes = isOrganiserListing
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    ? (((await (createPublicClient() as any).from('ticket_types').select('id, name, price_pence, max_per_order, sort, active, sales_end').eq('event_id', event.id).order('sort'))?.data ?? []) as { id: string; name: string; price_pence: number; max_per_order: number; active: boolean; sales_end: string | null }[])
+    ? ((await criticalRead(`event tickets ${slug}`, db => (db as any).from('ticket_types').select('id, name, price_pence, max_per_order, sort, active, sales_start, sales_end, capacity, sold').eq('event_id', event.id).order('sort') as PromiseLike<{ data: OurTicketType[] | null }>)).data ?? [])
     : []
   // Paid tickets wait until the organiser's Stripe account can take payments (then active).
   const onSaleTypes = ourTicketTypes.filter(t => t.active)
@@ -828,21 +846,33 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
   const shortWhen = (iso: string) => new Date(iso).toLocaleDateString('en-GB', { timeZone: 'Europe/London', weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }) + londonTimeSuffix(iso)
 
   const canonicalUrl = `https://www.theshowfinder.com/events/${event.slug}`
-  const eventSchema = buildEventSchema({
+  // Search engines are told only what a visitor could check on this page (jsonld.ts). Somewhere to buy means a seller
+  // that lists this show, or our own tickets with some left: a "Search resale" button is not a seller.
+  const nowISO = new Date().toISOString()
+  const ourTicketsLeft = onSaleTypes.some(t => t.sold < t.capacity && (!t.sales_start || t.sales_start <= nowISO) && (!t.sales_end || t.sales_end > nowISO))
+  const hasSeller = primary.length > 0 || sellerResale.length > 0 || !!ownTicketUrl || ourTicketsLeft || (isOrganiserListing && !!localListingUrl)
+  const saleOpens = saleDateUnreliable ? earliestOnSale(event.presale_start) : earliestOnSale(event.presale_start, event.public_onsale_start, event.onsale_date)
+  const saleNotOpen = !!saleOpens && saleOpens > nowISO && sellerResale.length === 0 && !ourTicketsLeft
+  // Taken off because it vanished from Ticketmaster: neither "cancelled" nor "going ahead" is known, so say neither.
+  const eventSchema = vanishedOnly ? null : buildEventSchema({
     name:          event.title,
     url:           canonicalUrl,
     startDate:     event.start_date,
+    startTimeKnown: pageTimeKind !== 'premium',   // a package's time is its arrival time, not the show's
     endDate:       event.end_date,
     description:   event.description,
     image:         imageUrl,
     status:        event.status,
     venue:         event.venue ? { ...event.venue, city: venueTownFor(event.venue, event.source) ?? event.venue.city } : event.venue,
+    tickets:       !hasSeller ? 'none' : saleNotOpen ? 'not-yet' : 'on-sale',
+    freeEntry,
     priceFrom:     event.price_from,
     priceCurrency: event.currency,
     offerUrl:      canonicalUrl,
-    validFrom:     saleDateUnreliable ? earliestOnSale(event.presale_start) : earliestOnSale(event.presale_start, event.public_onsale_start, event.onsale_date),
+    validFrom:     saleOpens,
     performers:    headliners.map(h => h.artist?.name).filter((n): n is string => !!n),
-    organizer:     promoter ? { name: promoter.name, url: promoter.website ?? `https://www.theshowfinder.com/promoters/${promoter.slug}` } : null,
+    organizer:     promoter ? { name: promoter.name, url: promoter.website ?? `https://www.theshowfinder.com/promoters/${promoter.slug}` }
+      : event.details?.promoter ? { name: event.details.promoter } : null,
     category:      event.category,
     doorTime:      event.doors_time,
     supportActs:   event.details?.support ?? null,
@@ -859,10 +889,7 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
     <>
       {isOrganiserListing && <OrganiserEventStats eventId={event.id} />}
       {event.venue && <VenueViewBeacon eventId={event.id} />}
-      <script
-        type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: jsonLdScript(eventSchema) }}
-      />
+      {eventSchema && <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdScript(eventSchema) }} />}
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: jsonLdScript(breadcrumbSchema) }}

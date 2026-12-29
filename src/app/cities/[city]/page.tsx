@@ -13,7 +13,7 @@ export const maxDuration = 60
 import { listedEventsCount } from '@/lib/listedEvents'
 import SetBrowseCity from '@/components/browse/SetBrowseCity'
 import { fetchAllArtists } from '@/lib/allArtists'
-import { notFound, permanentRedirect, redirect } from 'next/navigation'
+import { notFound, permanentRedirect } from 'next/navigation'
 import Link from 'next/link'
 import type { Metadata } from 'next'
 import { createPublicClient } from '@/lib/supabase/public'
@@ -135,7 +135,7 @@ export default async function CityPage({
   const cityConfig = CITIES.find(c => c.name.toLowerCase() === requestedCityName.toLowerCase())
   if (!cityConfig) notFound()
   const cityName = cityConfig.name
-  if (requestedCityName !== cityName) redirect(cityCanonicalUrl(cityName))
+  if (requestedCityName !== cityName) permanentRedirect(cityCanonicalUrl(cityName))
 
   // This route no longer paginates: the city page has its own focused pools
   // and the full event list lives at /events?city=. It deliberately does not

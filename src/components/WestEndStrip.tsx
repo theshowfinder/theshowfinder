@@ -7,7 +7,7 @@ import { getWestEndShows } from '@/lib/showPool'
 // longest-running shows, one card each, linking into /west-end. Renders
 // nothing if there are no shows (e.g. while the data is being refreshed).
 export default async function WestEndStrip({ limit = 12, inline = false }: { limit?: number; inline?: boolean }) {
-  const shows = (await getWestEndShows()).slice(0, limit)
+  const shows = (await getWestEndShows().catch(() => [])).slice(0, limit)   // a strip on other pages: may be missing
   if (shows.length === 0) return null
 
   const body = (

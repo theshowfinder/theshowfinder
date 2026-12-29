@@ -16,15 +16,24 @@ interface EventSchemaInput {
   endDate?: string | null
   description?: string | null
   image?: string | null
-  status: 'upcoming' | 'on_sale' | 'sold_out' | 'cancelled' | string
+  status: 'upcoming' | 'on_sale' | 'sold_out' | 'cancelled' | 'postponed' | string
   venue?: { name: string; address: string; city: string; postcode: string; website?: string | null } | null
   priceFrom?: number | null
   priceCurrency?: string
   offerUrl?: string | null
+  /**
+   * Whether tickets can be bought from the page: 'on-sale' (a seller lists the show), 'not-yet' (a seller has it but the
+   * sale opens later, see validFrom) or 'none'. Required, so no page can claim tickets by leaving it out.
+   */
+  tickets: 'on-sale' | 'not-yet' | 'none'
+  /** Free, nothing to book: just turn up. */
+  freeEntry?: boolean
+  /** False when the listed time is not the show's own (premium packages): only the date is given then. */
+  startTimeKnown?: boolean
   performers?: string[]
   /** When tickets went (or go) on sale: the ISO start of the earliest public sale we know. Omitted when unknown. */
   validFrom?: string | null
-  /** Who put the event on, when we know it (events listed by their organiser). Otherwise the venue stands in. */
+  /** Who put the event on, when we know it (the organiser who listed it, or the promoter the seller names). */
   organizer?: { name: string; url?: string | null } | null
   /** Our category: picks the schema.org Event subtype (MusicEvent, ComedyEvent, TheaterEvent, SportsEvent...). */
   category?: string | null
@@ -72,11 +81,11 @@ function longUkDate(iso: string): string {
  * Event markup always carries one. Only uses facts we hold (title, venue,
  * city, date); no marketing claims and no prices.
  */
-export function fallbackEventDescription(input: { name: string; startDate: string; venueName?: string | null; city?: string | null }): string {
+export function fallbackEventDescription(input: { name: string; startDate: string; venueName?: string | null; city?: string | null; status?: string }): string {
   const when = longUkDate(input.startDate)
   const where = [input.venueName, input.city].filter((v, i, a): v is string => !!v && a.indexOf(v) === i).join(', ')
   const parts = [`${input.name}${where ? ` live at ${where}` : ' live in the UK'}${when ? ` on ${when}` : ''}.`]
-  parts.push('Find tickets from official sellers on TheShowFinder.')
+  parts.push(input.status === 'cancelled' ? 'This event has been cancelled.' : input.status === 'postponed' ? 'This event has been postponed.' : 'Find tickets from official sellers on TheShowFinder.')
   return parts.join(' ')
 }
 
@@ -95,6 +104,7 @@ export function earliestOnSale(...dates: (string | null | undefined)[]): string 
 
 const EVENT_STATUS_MAP: Record<string, string> = {
   cancelled: 'https://schema.org/EventCancelled',
+  postponed: 'https://schema.org/EventPostponed',
   sold_out:  'https://schema.org/EventScheduled', // sold out ≠ cancelled — event is still happening
 }
 
@@ -105,84 +115,80 @@ export function schemaStartDate(iso: string): string {
   if (Number.isNaN(d.getTime())) return iso
   const hm = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', hour: '2-digit', minute: '2-digit', hour12: false }).format(d)
   if (hm !== '00:00' && hm !== '24:00') return iso
+  return londonDate(d)
+}
+
+function londonDate(d: Date): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/London', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d)
 }
 
+const text = (v: string | null | undefined): string | null => v?.trim() || null
+
+/** The venue as a schema.org Place, with only the address parts we really hold. */
+function buildPlace(venue: NonNullable<EventSchemaInput['venue']>, geo: EventSchemaInput['geo']) {
+  const street = text(venue.address), name = venue.name.trim()
+  // Some venues are stored with their own name (and town) where the street should be: that is not an address.
+  const isStreet = street && street.toLowerCase() !== name.toLowerCase() && !street.toLowerCase().startsWith(`${name.toLowerCase()}, `)
+  return {
+    '@type': 'Place',
+    name,
+    address: {
+      '@type': 'PostalAddress',
+      ...(isStreet ? { streetAddress: street } : {}),
+      ...(text(venue.city) ? { addressLocality: text(venue.city) } : {}),
+      ...(text(venue.postcode) ? { postalCode: text(venue.postcode) } : {}),
+      addressCountry: 'GB',
+    },
+    ...(geo?.lat != null && geo?.lng != null ? { geo: { '@type': 'GeoCoordinates', latitude: geo.lat, longitude: geo.lng } } : {}),
+  }
+}
+
+/**
+ * Event markup, holding only facts we have (reworked 29 Dec 2026). Null when the show has no venue or no real date: Google
+ * needs both, and a stand-in ("United Kingdom") would be untrue.
+ *  - A cancelled or postponed show says so, and carries no offer.
+ *  - An offer appears only when tickets can be bought, are sold out, or go on sale on a known date (then without
+ *    "in stock"). Never a price or a sale date we don't hold.
+ *  - The organiser is left out when unknown. The venue used to stand in for it, which we don't know to be true.
+ */
 export function buildEventSchema(input: EventSchemaInput) {
+  const start = new Date(input.startDate)
+  if (!input.venue?.name?.trim() || Number.isNaN(start.getTime())) return null
+  const startDate = input.startTimeKnown === false ? londonDate(start) : schemaStartDate(input.startDate)
+  const end = isoOrNull(input.endDate), doors = isoOrNull(input.doorTime)
+  const off = input.status === 'cancelled' || input.status === 'postponed'
+  const soldOut = input.status === 'sold_out'
+  const performers = [...new Set([...(input.performers ?? []), ...(input.supportActs ?? [])].map(n => n.trim()).filter(Boolean))]
+  const organizer = text(input.organizer?.name)
   return {
     '@context':    'https://schema.org',
     '@type':       eventSchemaType(input.category),
     name:          input.name,
-    ...(isoOrNull(input.doorTime) ? { doorTime: isoOrNull(input.doorTime) } : {}),
+    ...(doors && Date.parse(doors) < start.getTime() ? { doorTime: doors } : {}),
     url:           input.url,
-    startDate:     schemaStartDate(input.startDate),
-    ...(input.endDate ? { endDate: input.endDate } : {}),
+    startDate,
+    ...(end && Date.parse(end) > start.getTime() ? { endDate: schemaStartDate(input.endDate!) } : {}),
     description:   input.description?.trim()
       ? input.description.trim()
-      : fallbackEventDescription({ name: input.name, startDate: input.startDate, venueName: input.venue?.name, city: input.venue?.city }),
+      : fallbackEventDescription({ name: input.name, startDate: input.startDate, venueName: input.venue.name, city: input.venue.city, status: input.status }),
     image:         [absoluteImage(input.image)],
     eventStatus:   EVENT_STATUS_MAP[input.status] ?? 'https://schema.org/EventScheduled',
     eventAttendanceMode: 'https://schema.org/OfflineEventAttendanceMode',
-    location: input.venue
-      ? {
-          '@type': 'Place',
-          name:    input.venue.name,
-          address: {
-            '@type':          'PostalAddress',
-            streetAddress:    input.venue.address,
-            addressLocality:  input.venue.city,
-            postalCode:       input.venue.postcode,
-            addressCountry:   'GB',
-          },
-          ...(input.geo?.lat != null && input.geo?.lng != null ? { geo: { '@type': 'GeoCoordinates', latitude: input.geo.lat, longitude: input.geo.lng } } : {}),
-        }
-      : {
-          '@type': 'Place',
-          name:    'United Kingdom',
-          address: { '@type': 'PostalAddress', addressCountry: 'GB' },
-        },
-    // The venue is the best available proxy for "organizer" — Ticketmaster's
-    // feed doesn't supply a promoter/production-company name, and the venue
-    // is genuinely the party that booked and is hosting the show. Falls back
-    // to TheShowFinder itself only on the rare event with no venue at all.
-    // `url` is only added when the venues table actually has a website for
-    // that venue (a real, looked-up fact) — never invented or filled with a
-    // placeholder when it's missing, which is still the common case today.
-    organizer: input.organizer
-      ? { '@type': 'Organization', name: input.organizer.name, ...(input.organizer.url ? { url: input.organizer.url } : {}) }
-      : input.venue
-      ? {
-          '@type': 'Organization',
-          name:    input.venue.name,
-          ...(input.venue.website ? { url: input.venue.website } : {}),
-        }
-      : { '@type': 'Organization', name: 'TheShowFinder', url: BASE_URL },
-    ...((input.performers?.length || input.supportActs?.length)
-      ? { performer: [...new Set([...(input.performers ?? []), ...(input.supportActs ?? [])])].map(name => ({ '@type': 'PerformingGroup', name })) }
-      : {}),
-    // offers is always present — every event page has a ticket URL to point
-    // to (the real tickets_url, or the event page itself as a fallback) and
-    // this site is UK-only so priceCurrency is always correctly 'GBP'. Only
-    // `price` is conditional: Ticketmaster's UK feed supplies almost no
-    // price_from data (and when it does, it's the real lowest listed price
-    // — exactly what Google's Event guidance wants for this field), and a
-    // missing number is honest where a guessed one would not be — never
-    // fabricate a price. Checked against `null`/`undefined` rather than
-    // truthiness so a genuinely free event (priceFrom === 0) still reports
-    // its real price instead of being silently treated as "unknown" and
-    // dropped. Also guards out a negative value, which would only ever be
-    // bad data, never a real price.
-    offers: {
-      '@type':      'Offer',
-      url:           input.offerUrl ?? input.url,
-      priceCurrency: input.priceCurrency ?? 'GBP',
-      availability:  input.status === 'sold_out'
-        ? 'https://schema.org/SoldOut'
-        : 'https://schema.org/InStock',
-      ...(input.priceFrom != null && input.priceFrom >= 0 ? { price: input.priceFrom } : {}),
-      // validFrom is when tickets go on sale. Only ever a date we hold; never invented.
-      ...(isoOrNull(input.validFrom) ? { validFrom: isoOrNull(input.validFrom) } : {}),
-    },
+    location:      buildPlace(input.venue, input.geo),
+    ...(organizer ? { organizer: { '@type': 'Organization', name: organizer, ...(input.organizer?.url ? { url: input.organizer.url } : {}) } } : {}),
+    ...(performers.length ? { performer: performers.map(name => ({ '@type': 'PerformingGroup', name })) } : {}),
+    ...(input.freeEntry && !off ? { isAccessibleForFree: true } : {}),
+    ...(!off && !input.freeEntry && (soldOut || input.tickets !== 'none') ? {
+      offers: {
+        '@type':       'Offer',
+        url:           input.offerUrl ?? input.url,
+        priceCurrency: input.priceCurrency || 'GBP',
+        ...(soldOut ? { availability: 'https://schema.org/SoldOut' } : input.tickets === 'on-sale' ? { availability: 'https://schema.org/InStock' } : {}),
+        // 0 is a real price (a free ticket); a missing one is left out; a negative one can only be bad data.
+        ...(input.priceFrom != null && input.priceFrom >= 0 ? { price: input.priceFrom } : {}),
+        ...(isoOrNull(input.validFrom) ? { validFrom: isoOrNull(input.validFrom) } : {}),
+      },
+    } : {}),
   }
 }
 

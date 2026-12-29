@@ -23,6 +23,10 @@ Decorative strips may stay lenient. Scheduled jobs refresh pages with `refreshPa
 old page up until the new one is built. The smoke test breaks each table in
 turn (`OUTAGES` in `smoke.mjs`), expects a 5xx, restores it and expects the right page. Add new page types there.
 
+## Sitemap
+The smoke test opens every address in the fixture sitemap and expects 200, indexable, own canonical. A new page type goes in
+the sitemap only through the same rule its robots tag uses.
+
 ## What stops a release
 1. **Active as soon as this branch reaches `main`:** `vercel.json` runs `release:gate` before the build. If it fails, the
    build fails, Vercel never points the domain at it, and the previous version stays live.
@@ -37,8 +41,8 @@ A held release can still be forced from the deployment's page in Vercel (Force P
 
 ## Known failures
 `knownFailure('BL-..', ...)` marks a fault that exists today, written as the behaviour we want. It is listed on every run.
-If the fault is fixed the run goes red until the call is changed to `test` (or `check` in the smoke test), so the fix is
-then protected. Never add one to get a release through: a new failure is a reason not to release.
+If the fault is fixed the run goes red until the call is changed to `test`, so the fix is then protected. The smoke test has
+none left. Never add one to get a release through: a new failure is a reason not to release.
 
 ## Limits
 - The stand-in database does not run SQL. The rules in `supabase/*.sql` (duplicate grouping, ticket reservation, page

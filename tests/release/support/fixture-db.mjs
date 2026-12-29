@@ -172,6 +172,7 @@ export async function startFixtureDb({ tables, views = {}, rpc = {}, port = 0 })
         if (db.fail.has(`${name}:multiple`)) shaped.push(...shaped)   // every row twice
         const offset = Number(url.searchParams.get('offset') ?? 0), limit = Math.min(Number(url.searchParams.get('limit') ?? 1000), 1000)
         const page = shaped.slice(offset, offset + limit)
+        if (db.fail.has(`${name}:short`)) page.splice(Math.ceil(page.length / 2))   // rows silently missing
         const total = /count=/.test(prefer) ? shaped.length : '*'
         if (offset > total) return send(416, { code: 'PGRST103', details: `An offset of ${offset} was requested, but there are only ${total} rows.`, hint: null, message: 'Requested range not satisfiable' }, { 'content-range': `*/${total}` })
         return reply(page, 200, { 'content-range': page.length ? `${offset}-${offset + page.length - 1}/${total}` : `*/${total}` })

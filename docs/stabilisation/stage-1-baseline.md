@@ -81,12 +81,11 @@ count them as faults, because those pages lead with resale searches.
 | BL-03 | Cancelled shows come back: (a) StubHub, See Tickets and Gigsberg imports only compare with live shows; (b) a council refresh writes `upcoming` over a cancellation | Both reproduced. 11 council listings live today where every matching Ticketmaster show that day is cancelled |
 | BL-04 | The "site changed, remove nothing" stop only starts at the 10th page, so up to 9 shows are cancelled first | Reproduced. Matches 7 Brighton cancellations on 29 Dec |
 | BL-10 | Jobs report `ok` when work inside them fails: `festival-lineups` gets "401" from its AI service, `import-feed-events` hits the same duplicate See Tickets row (44353204944) daily | Runtime errors since 11 Dec and 24 Dec |
-| BL-07 | Add-ons (car parks, merch) are in the sitemap but their pages are 404 | Reproduced; 18 live this morning |
 | BL-09 | No automated test of the SQL rules, and Preview is not isolated | See "Not known" |
 | BL-06 | A copy that is grouped but not merged loses its StubHub or Theatre Tickets Direct link | Reproduced; 1 live case |
 | BL-05 | If only a feed sells a matinee and an evening, the second is skipped as a duplicate | Reproduced; 0 live See Tickets cases today |
 
-BL-03 to BL-07 have fixtures in `tests/release`. BL-08 to BL-10 do not.
+BL-03 to BL-06 have fixtures in `tests/release`. BL-08 to BL-10 do not.
 
 ### Fixed on `fix/false-404-noindex` (29 Dec 2026)
 | Id | Fault | Now |
@@ -100,5 +99,19 @@ second and later list pages still wait for their weekly refresh.
 
 Both are permanent tests in `tests/release`, for event, artist, venue, city, city category and news pages.
 
-Same pattern, found in the audit and NOT changed: `partners/[id]`, `promoters/[slug]`, `on-sale-this-week/[slug]`,
-`west-end/[show]`, and the conditional noindex on `hot-tickets` and `gigsberg`.
+### Fixed on `fix/sitemap-canonical-schema` (Stage 2B, 29 Dec 2026)
+| Fault | Now |
+|---|---|
+| BL-07: the sitemap listed 18 add-on pages (404) and 77 noindex pages (56 of them only because the event page forgot the StubHub price) | One rule, `eventPageIndexable` in `pageValue.ts`, for the page's robots tag and the sitemap |
+| A failed or short lookup silently changed the sitemap (duplicates in; West End, organisers or artists out) | Any failure throws and the last good sitemap stays; events, venues and artists are checked against the database's own count |
+| News was read with one request (1,000 rows at most; 898 stories so far) | Headline stories only, read to the end |
+| Copies pointing at each other: neither page could be indexed | `listingTarget.ts` follows merges, hides and groups to the page that opens, for redirects, canonical and sitemap |
+| A removed gig's address went to any show with the same name, in any town | Only to its own run at one venue; otherwise 404 |
+| Event markup: InStock on cancelled shows, postponed shown as going ahead, the venue named as organiser | Only facts we hold (`jsonld.ts`); no offer unless there is somewhere to buy |
+| `partners`, `promoters`, `on-sale-this-week/[slug]`, `west-end/[show]`, `hot-tickets`, `gigsberg`: a failure read as "gone" or "empty" | `criticalRead`, with outage tests |
+
+New in the backlog:
+| Id | Fault | Evidence |
+|---|---|---|
+| BL-11 | `refresh_event_canonical` can pick a merged or hidden listing as the main one of a group, so the live copy is missing from every list on the site (its page and the sitemap are now right) | 25 live unmerged copies on 29 Dec |
+| BL-12 | A few merges join different shows | Candlelight "Queen" (9 Jan) into "Adele" (12 Feb), St Machar's Cathedral, Aberdeen |
