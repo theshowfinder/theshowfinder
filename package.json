@@ -8,6 +8,11 @@
     "start": "next start",
     "lint": "eslint",
     "test": "node --test src/lib/*.test.ts",
+    "typecheck": "tsc --noEmit -p .",
+    "test:release": "node --import ./tests/release/support/app-imports.mjs --test tests/release/*.test.ts",
+    "test:smoke": "node tests/release/smoke.mjs",
+    "release:gate": "node scripts/release/check.mjs --no-smoke",
+    "release:check": "node scripts/release/check.mjs",
     "prebuild": "node scripts/check-seo-files.mjs"
   },
   "dependencies": {

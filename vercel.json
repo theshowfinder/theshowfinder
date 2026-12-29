@@ -1,4 +1,5 @@
 {
+  "buildCommand": "npm run release:gate && npm run build",
   "regions": [
     "lhr1"
   ],
