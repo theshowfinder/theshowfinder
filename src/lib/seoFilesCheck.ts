@@ -94,6 +94,21 @@ export function samplePages(xml: string, type: string, turn: number): string[] {
   return [...new Set([at(turn), at(turn + 1_000_003)])]
 }
 
+/** Something that went wrong once and was fine on the second try. Kept in the job's history, not alerted on its own. */
+export type Passing = { path: string; problem: string }
+export const isChallenge = (problem: string) => problem.startsWith('security challenge')
+
+/** One security challenge is noise; this many runs with one, out of a day's eight, is a firewall problem. */
+export const CHALLENGED_RUNS_ALERT = 3
+
+type RunSummary = { challenges?: number; challengeEmailed?: boolean } | null
+/** Is it time to email about challenges that keep passing on the second try? `lastDay` = earlier runs, 24 hours. */
+export function repeatedChallenges(challengesNow: number, lastDay: RunSummary[]): number | null {
+  if (!challengesNow || lastDay.some(r => r?.challengeEmailed)) return null   // at most one such email a day
+  const runs = 1 + lastDay.filter(r => (r?.challenges ?? 0) > 0).length
+  return runs >= CHALLENGED_RUNS_ALERT ? runs : null
+}
+
 /** What is wrong with a public page that should be in search, or null when it is fine. */
 export function pageProblem(r: FetchResult): string | null {
   if (r.error) return `fetch failed (${r.error})`

@@ -1,4 +1,4 @@
-import { revalidatePath } from 'next/cache'
+import { refreshPage } from '@/lib/refreshPage'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { CITIES } from '@/lib/cities'
 import { LIVE_EVENT_STATUSES } from '@/lib/eventPools'
@@ -111,7 +111,7 @@ async function publishCandidate(db: Db, id: string, item: DraftNewsItem): Promis
     .eq('id', id)
   if (updateError) return false
   for (const t of targets) {
-    revalidatePath(t.city_slug === NEWS_HUB_SLUG ? '/news' : `/cities/${encodeURIComponent(t.city_name)}`)
+    refreshPage(t.city_slug === NEWS_HUB_SLUG ? '/news' : `/cities/${encodeURIComponent(t.city_name)}`)
   }
   return true
 }

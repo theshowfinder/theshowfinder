@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { revalidatePath } from 'next/cache'
+import { refreshPage } from '@/lib/refreshPage'
 import { importFeedEvents } from '@/lib/feedEventImport'
 import { requireAdmin } from '@/lib/admin-auth'
 import { withJobRun } from '@/lib/jobRuns'
@@ -13,7 +13,7 @@ async function runOnce() {
     if (result.mode === 'live' && (result.gigsberg.imported > 0 || result.see_tickets.imported > 0 || result.stubhub.imported > 0)) {
       // New shows have no cached page yet; existing pages whose links changed are rebuilt by refresh-listings
       // (src/lib/changedPages.ts). Only the city lists need refreshing now.
-      revalidatePath('/cities', 'layout')
+      refreshPage('/cities', 'layout')
     }
     return NextResponse.json({ success: result.gigsberg.errors + result.see_tickets.errors + result.stubhub.errors === 0 || result.gigsberg.imported + result.see_tickets.imported + result.stubhub.imported > 0 || result.mode !== 'live', ...result })
   } catch (error) {

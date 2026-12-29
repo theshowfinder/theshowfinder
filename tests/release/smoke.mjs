@@ -16,7 +16,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const DB_PORT = 54399, PORT = 3199
 const BASE = `http://127.0.0.1:${PORT}`, LIVE = 'https://www.theshowfinder.com'
 const MARK = path.join(ROOT, '.next/release-fixture-build')
-const WEBHOOK_SECRET = 'whsec_fixture'
+const WEBHOOK_SECRET = 'whsec_fixture', CRON_SECRET = 'cron_fixture'
 
 const fx = await startFixtureDb({ ...site, port: DB_PORT })
 // Only what the site needs, all placeholders. Real keys in the caller's shell or .env.local are overridden or blanked.
@@ -25,7 +25,7 @@ const blank = Object.fromEntries([...Object.keys(process.env), ...(existsSync(pa
 const env = {
   ...process.env, ...blank, NEXT_TELEMETRY_DISABLED: '1',
   NEXT_PUBLIC_SUPABASE_URL: fx.url, NEXT_PUBLIC_SUPABASE_ANON_KEY: 'fixture', SUPABASE_SERVICE_ROLE_KEY: 'fixture',
-  RESEND_API_KEY: 're_fixture', STRIPE_TICKETS_SECRET_KEY: 'sk_test_fixture', STRIPE_TICKETS_WEBHOOK_SECRET: WEBHOOK_SECRET,
+  RESEND_API_KEY: 're_fixture', STRIPE_TICKETS_SECRET_KEY: 'sk_test_fixture', STRIPE_TICKETS_WEBHOOK_SECRET: WEBHOOK_SECRET, CRON_SECRET,
   RELEASE_FIXTURE_URL: fx.url, NODE_OPTIONS: `--import=${pathToFileURL(path.join(ROOT, 'tests/release/support/no-outside-network.mjs')).href}`,
 }
 const next = path.join(ROOT, 'node_modules/next/dist/bin/next')
@@ -193,20 +193,22 @@ async function rulesStillApply() {
   console.log('\nPages that should stay out of search')
   for (const [name, p] of [['venue with nothing on', '/venues/quiet-hall-derby'], ['artist with no dates', '/artists/the-resting-band'], ['city category with too few shows', '/cities/Derby/family']])
     await check(`${name} opens and is noindex ${p}`, async () => { const r = await open(p); expect(r.status === 200 && r.noindex, `status ${r.status}, noindex ${r.noindex}`) })
+  await check('a venue list page past the last one is an empty page, not an error', async () => { const r = await open('/venues/fixture-hall-derby?page=9'); expect(r.status === 200, `status ${r.status}`) })
 }
 
 // Each page is opened for the first time while one table fails, then again with the database back. `tables` are the
 // lookups that decide whether it exists, is indexed or looks empty.
 const OUTAGES = [
-  ['event page (BL-01)', eventPath(EVENTS.tourDate), ['events', 'events:head', 'event_artists', 'event_canonical_map', 'listing_hides', 'listed_events_with_venue'], 'Fixture Hall'],
+  ['event page (BL-01)', eventPath(EVENTS.tourDate), ['events', 'events:head', 'events:multiple', 'events:schema', 'event_artists', 'event_canonical_map', 'event_canonical_map:multiple', 'listing_hides', 'listed_events_with_venue'], 'Fixture Hall'],
   ['event page priced from the catalogue', eventPath(EVENTS.cataloguePrice), ['see_tickets_catalogue_events'], 'Fixture Priced Gig'],
-  ['artist page', '/artists/the-outage-band', ['artists', 'event_artists', 'tours', 'event_canonical_map'], 'Outage Hall'],
-  ['venue page', '/venues/outage-hall-leeds', ['venues', 'listed_events_with_venue'], 'Outage Comedy Night 1'],
+  ['artist page', '/artists/the-outage-band', ['artists', 'artists:multiple', 'artists:schema', 'event_artists', 'tours', 'event_canonical_map'], 'Outage Hall'],
+  ['venue page', '/venues/outage-hall-leeds', ['venues', 'venues:multiple', 'venues:schema', 'listed_events_with_venue', 'listed_events_with_venue:range'], 'Outage Comedy Night 1'],
   ['city page', '/cities/Leeds', ['venues', 'events', 'listed_events_with_venue'], 'Outage Comedy Night'],
   ['city this week', '/cities/Leeds/this-week', ['listed_events_with_venue'], 'Outage Comedy Night 1'],
+  ['city this weekend', '/cities/Leeds/this-weekend', ['listed_events_with_venue', 'listed_events_with_venue:reset'], 'Outage Weekend Gig'],
   ['city tonight', '/cities/Leeds/tonight', ['listed_events_with_venue'], 'Leeds'],
   ['city category page', '/cities/Leeds/comedy', ['listed_events_with_venue', 'event_canonical_map', 'listing_hides'], 'Outage Comedy Night 10'],
-  ['news story (BL-02)', '/news/fixture-outage-story', ['news_stories', 'events:head', 'listed_events_with_venue'], 'Fixture Hall'],
+  ['news story (BL-02)', '/news/fixture-outage-story', ['news_stories', 'news_stories:multiple', 'news_stories:schema', 'events:head', 'listed_events_with_venue'], 'Fixture Hall'],
 ]
 
 async function databaseTrouble() {
@@ -221,11 +223,6 @@ async function databaseTrouble() {
     if (up.status !== 200 || up.noindex || !up.html.includes(text)) bad.push(`database back: ${up.status}${up.noindex ? ' noindex' : ''}${up.html.includes(text) ? '' : `, "${text}" missing`}`)
     expect(!bad.length, bad.join('; '))
   })
-  await check('dropped connections are treated the same way', async () => {
-    const p = `/cities/Leeds/this-weekend`
-    await setFailing(['listed_events_with_venue:reset']); const down = await open(p); await setFailing([]); const up = await open(p)
-    expect(down.status >= 500 && up.status === 200, `during: ${down.status}, after: ${up.status}`)
-  })
   await check('a page that does not exist is a 5xx during an outage and a 404 after it', async () => {
     const paths = ['/events/never-was-a-show-AbCd1234', '/venues/never-was-a-venue', '/artists/never-was-an-artist', '/news/never-was-a-story']
     await setFailing(['*']); const down = []; for (const p of paths) down.push((await open(p)).status)
@@ -236,6 +233,20 @@ async function databaseTrouble() {
   console.log('\nLast good copy: cached pages while the database is down')
   const cached = [['/events/the-fixture-players-derby', 'Fixture Hall'], ['/venues/fixture-hall-derby', 'Fixture Musical'], ['/artists/the-fixture-players', 'Fixture Hall'], ['/cities/Derby', 'Fixture']]
   const look = async () => { const bad = []; for (const [p, text] of cached) { const r = await open(p); if (r.status !== 200 || r.noindex || !r.html.includes(text)) bad.push(`${p}: ${r.status}${r.noindex ? ' noindex' : ''}`) } return bad }
+  // The scheduled jobs mark changed pages for a refresh; the database then fails before anyone has visited them.
+  await check('a job refreshes cached pages, then the database fails: the old pages stay up, then show the new data', async () => {
+    const job = async p => { const r = await open(p, { headers: { authorization: `Bearer ${CRON_SECRET}` } }); expect(r.status === 200, `${p}: ${r.status} ${r.html.slice(0, 200)}`) }
+    const pages = [...cached, ['/cities/Derby/this-weekend', 'Derby']], NEW = 'Fixture Encore Night'
+    const at = async want => { const bad = []; for (const [p, text] of pages) { const r = await open(p); const isNew = r.html.includes(NEW); if (r.status !== 200 || r.noindex || !r.html.includes(text) || (want !== undefined && isNew !== want)) bad.push(`${p}: ${r.status}${r.noindex ? ' noindex' : ''}${want !== undefined && isNew !== want ? (isNew ? ' new data already' : ' still the old data') : ''}`) } return bad }
+    const before = await at(false); expect(!before.length, `before: ${before.join('; ')}`)
+    site.addEncore(fx.db, NEW)
+    await job('/api/cron/refresh-listings')
+    await setFailing(['*']); await job('/api/cron/refresh-city-pages')
+    const first = await at(false); await new Promise(r => setTimeout(r, 4000)); const second = await at(false)
+    await setFailing([]); await at(); let after = []
+    for (let i = 0; i < 20; i++) { await new Promise(r => setTimeout(r, 2000)); after = await at(true); if (!after.length) break }
+    expect(!first.length && !second.length && !after.length, `outage: ${first.join('; ')} / ${second.join('; ')}; back: ${after.join('; ')}`)
+  })
   await check('weekly refresh due during an outage: the old page stays up, then refreshes', async () => {
     const before = await look(); expect(!before.length, `before: ${before}`)
     await setFailing(['*']); server.kill('SIGUSR2')

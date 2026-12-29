@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { cookies } from 'next/headers'
-import { revalidatePath } from 'next/cache'
+import { refreshPage } from '@/lib/refreshPage'
 import { runGigsbergSweep, verifyStaleGigsbergEvents } from '@/lib/gigsbergSweep'
 import { withJobRun } from '@/lib/jobRuns'
 
@@ -23,7 +23,7 @@ async function runSweepOnce(force: boolean) {
   try {
     const sweep = await runGigsbergSweep({ deadlineMs: started + 200_000, force })
     const verify = await verifyStaleGigsbergEvents({ deadlineMs: started + 275_000 })
-    if (sweep.mode === 'live' && (sweep.stats.inserted > 0 || verify.removed > 0)) revalidatePath('/gigsberg')
+    if (sweep.mode === 'live' && (sweep.stats.inserted > 0 || verify.removed > 0)) refreshPage('/gigsberg')
     return NextResponse.json({ success: sweep.stats.failedCities < 40, started: new Date(started).toISOString(), sweep, verify })
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)

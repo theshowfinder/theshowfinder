@@ -18,7 +18,9 @@ It writes to `.next`, so stop `npm run dev` first and run `npm run build` before
 
 ## Database failures on public pages
 A lookup that decides whether a page exists, is indexed or looks empty must use `criticalRead` (or `withDbRetry`), so a
-failure is an error and never "nothing found". Decorative strips may stay lenient. The smoke test breaks each table in
+failure is an error and never "nothing found". Only a confirmed "0 rows", or a list read past its last row, counts as nothing found (`dbResult.ts`).
+Decorative strips may stay lenient. Scheduled jobs refresh pages with `refreshPage`, never `revalidatePath`: it keeps the
+old page up until the new one is built. The smoke test breaks each table in
 turn (`OUTAGES` in `smoke.mjs`), expects a 5xx, restores it and expects the right page. Add new page types there.
 
 ## What stops a release

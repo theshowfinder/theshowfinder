@@ -161,7 +161,7 @@ const eventSelect = (withDetails: boolean) => `
 const getEvent = cache(async (slug: string): Promise<EventDetail | null> => {
   const supabase = createPublicClient()
   // Retried, and a database failure throws rather than returning "no such event": a Supabase blip must not turn a
-  // real show into a 404 (src/lib/dbResult.ts, 21 Dec 2026). Only "no rows" (PGRST116) means the event is gone.
+  // real show into a 404 (src/lib/dbResult.ts, 21 Dec 2026). Only "0 rows" means the event is gone.
   const { data, error } = await withDbRetry(() => supabase.from('events').select(eventSelect(true)).eq('slug', slug).single(), `event ${slug}`)
   throwIfDbFailure(error, `event ${slug}`)
   if (!data) return null
@@ -213,14 +213,16 @@ const getEvent = cache(async (slug: string): Promise<EventDetail | null> => {
 const getCanonicalInfo = cache((eventId: string, own: { tickets_url: string | null; see_tickets_affiliate_url: string | null; gigsberg_affiliate_url: string | null }) =>
   criticalRead(`event grouping ${eventId}`, async supabase => {
     const none = { canonicalSlug: null as string | null, offers: [] as SiblingOffer[] }
-    const { data: m } = await supabase
+    const { data: m, error } = await supabase
       .from('event_canonical_map')
       .select('canonical_id, is_canonical')
       .eq('id', eventId)
-      .maybeSingle() as unknown as { data: { canonical_id: string; is_canonical: boolean } | null }
+      .maybeSingle() as unknown as { data: { canonical_id: string; is_canonical: boolean } | null; error: Parameters<typeof throwIfDbFailure>[0] }
+    throwIfDbFailure(error, `event grouping ${eventId}`)
     if (!m) return none
     if (!m.is_canonical) {
-      const { data: c } = await supabase.from('events').select('slug').eq('id', m.canonical_id).maybeSingle()
+      const { data: c, error: canonicalError } = await supabase.from('events').select('slug').eq('id', m.canonical_id).maybeSingle()
+      throwIfDbFailure(canonicalError, `event canonical ${eventId}`)
       return { canonicalSlug: (c as { slug: string } | null)?.slug ?? null, offers: [] as SiblingOffer[] }
     }
     const { data: members } = await supabase

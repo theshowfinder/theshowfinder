@@ -17,7 +17,7 @@ const starts = startsInADay(schedule)
 
 const realFetch = globalThis.fetch
 let fx: any, GET: (r: Request) => Promise<Response>
-let asked: string[] = [], emails: any[] = [], site: Record<string, { status?: number; body?: string; headers?: Record<string, string> }> = {}
+let asked: string[] = [], emails: any[] = [], site: Record<string, { status?: number; body?: string; headers?: Record<string, string>; times?: number }> = {}
 const loc = (p: string) => `<url><loc>https://www.theshowfinder.com${p}</loc></url>`
 const sitemap = (events = 6000) => `<?xml version="1.0"?><urlset>${loc('')}${Array.from({ length: events }, (_, i) => loc(`/events/show-${i}`)).join('')}${Array.from({ length: 1500 }, (_, i) => loc(`/venues/hall-${i}`) + loc(`/artists/act-${i}`)).join('')}${loc('/news/a')}${loc('/news/b')}</urlset>`
 const count = (total: number, events: number) => ({ job: 'seo-files-check', status: 'ok', started_at: '2027-01-05T12:17:44Z', summary: { sitemapCounts: { total, events, venues: 1500, artists: 1500, cities: 0, news: 2 } } })
@@ -32,7 +32,8 @@ before(async () => {
     assert.equal(u.hostname, 'www.theshowfinder.com')
     asked.push(u.pathname)
     const kind = u.pathname.split('/')[1]
-    const page = site[u.pathname] ?? site[`/${kind}/*`]
+    let page: (typeof site)[string] | undefined = site[u.pathname] ?? site[`/${kind}/*`]
+    if (page?.times !== undefined && page.times-- <= 0) page = undefined   // only the first `times` requests are bad
     const body = page?.body ?? (u.pathname === '/robots.txt' ? readFileSync('public/robots.txt', 'utf8') : u.pathname === '/sitemap.xml' ? sitemap() : '<html><h1>ok</h1></html>')
     const type = u.pathname === '/robots.txt' ? 'text/plain' : u.pathname === '/sitemap.xml' ? 'application/xml' : 'text/html'
     return new Response(body, { status: page?.status ?? 200, headers: { 'content-type': type, ...page?.headers } })
@@ -85,6 +86,35 @@ test('a sharp fall in sitemap addresses is reported; the bad run does not become
   fx.db.tables.job_runs = [count(9003, 6000), count(9010, 6007), count(8990, 5987)]
   site['/sitemap.xml'] = { body: sitemap(2500) }
   for (let i = 0; i < 4; i++) assert.match((await run()).error, /addresses fell 39% \(9003 to 5503\)/)
+})
+const once = () => ({ status: 403, headers: { 'x-vercel-mitigated': 'challenge' }, times: 1 })
+test('a challenge that passes on the second try is recorded, and one alone sends no email', async () => {
+  site['/west-end'] = once(); site['/venues/*'] = once()
+  const r = await run()
+  assert.equal(r.success, true)
+  const saved = fx.db.tables.job_runs[0]
+  assert.equal(saved.status, 'ok')
+  assert.equal(saved.summary.challenges, 2)
+  assert.deepEqual(saved.summary.passing.map((p: any) => p.problem), Array(2).fill('security challenge (HTTP 403)'))
+  assert.ok(saved.summary.passing.some((p: any) => p.path === '/west-end') && saved.summary.passing.some((p: any) => p.path.startsWith('/venues/')))
+  assert.equal(emails.length, 0)
+})
+test('a challenge on every run for a day: one email, from the third run', async () => {
+  const sent: number[] = []
+  for (const at of starts) {
+    site['/events'] = once(); emails = []
+    await run(at)
+    Object.assign(fx.db.tables.job_runs.at(-1), { started_at: at.toISOString() })
+    sent.push(emails.length)
+  }
+  assert.deepEqual(sent, [0, 0, 1, 0, 0, 0, 0, 0])
+  assert.ok(fx.db.tables.job_runs.every((r: any) => r.summary.challenges === 1))
+})
+test('another fault that passes on the second try is recorded too, but is not a challenge', async () => {
+  site['/events'] = { status: 500, times: 1 }
+  await run()
+  const { passing, challenges } = fx.db.tables.job_runs[0].summary
+  assert.deepEqual(passing, [{ path: '/events', problem: 'HTTP 500' }]); assert.equal(challenges, 0)
 })
 test('without the job secret nothing is fetched', async () => {
   assert.equal((await GET(new Request(`https://x${JOB}`))).status, 401)

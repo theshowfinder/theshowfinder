@@ -222,11 +222,31 @@ describe('a temporary database error is never "this page does not exist"', () =>
     })
     test('"no such row" and "past the last page" are answers; a slow first try is retried', async () => {
       const guard = dbResult.createLookupGuard(3, 1)
-      const statuses = [500, 406, 416]
-      const f = guard.wrap(async () => new Response('{}', { status: statuses.shift() }))
-      assert.equal((await f('http://x')).status, 406)
-      assert.equal((await f('http://x')).status, 416)
+      let first = true
+      const f = guard.wrap(async (input: any, init: any) => { if (first) { first = false; return new Response('{}', { status: 500 }) } return fetch(input, init) })
+      assert.equal((await f(`${fx.url}/rest/v1/venues?select=id&slug=eq.none`, { headers: { accept: 'application/vnd.pgrst.object+json' } })).status, 406)
+      assert.equal((await f(`${fx.url}/rest/v1/venues?select=id&offset=24&limit=24`, { headers: { prefer: 'count=exact' } })).status, 416)
       assert.equal(guard.failure(), null)
+    })
+    // The real client library against the four kinds of 406 / 416 reply.
+    const one = (how: string) => critical.criticalRead('one', (db: any) => db.from('venues').select('id').eq('slug', how === 'none' ? 'none' : hall.slug)[how === 'maybe' ? 'maybeSingle' : 'single']())
+    const listFrom = (from: number) => critical.criticalRead('list', (db: any) => db.from('venues').select('id', { count: 'exact' }).range(from, from + 23))
+    test('zero rows is an answer; several rows is a failure, also when only the client library notices', async () => {
+      assert.equal((await one('none')).data, null)
+      assert.equal((await one('single')).data.id, hall.id)
+      fx.db.fail.add('venues:multiple')
+      await assert.rejects(one('single'), { name: 'DbUnavailableError', message: /contains 2 rows/ })
+      await assert.rejects(one('maybe'), { name: 'DbUnavailableError', message: /multiple/ })
+      await assert.rejects(dbResult.withDbRetry(() => publicDb.from('venues').select('id').eq('slug', hall.slug).maybeSingle(), 'x', 1), { name: 'DbUnavailableError' })
+    })
+    test('406 for a schema error is a failure', async () => {
+      fx.db.fail.add('venues:schema')
+      await assert.rejects(one('none'), { name: 'DbUnavailableError', message: /Invalid schema/ })
+    })
+    test('416 past the last page is an answer; 416 for an invalid range is a failure', async () => {
+      assert.equal((await listFrom(24)).data, null)
+      fx.db.fail.add('venues:range')
+      await assert.rejects(listFrom(24), { name: 'DbUnavailableError', message: /Limit should be/ })
     })
     test('after one lookup fails for good, the rest are not sent', async () => {
       let sent = 0

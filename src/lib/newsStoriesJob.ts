@@ -1,4 +1,4 @@
-import { revalidatePath } from 'next/cache'
+import { refreshPage } from '@/lib/refreshPage'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { LIVE_EVENT_STATUSES } from '@/lib/eventPools'
 import {
@@ -210,9 +210,9 @@ export async function generateNewsStories(now = new Date(), opts: { dryRun?: boo
 
   if (!opts.dryRun && touched.length) {
     try {
-      revalidatePath('/')
-      revalidatePath('/news')
-      for (const slug of touched) revalidatePath(`/news/${slug}`)
+      refreshPage('/')
+      refreshPage('/news')
+      for (const slug of touched) refreshPage(`/news/${slug}`)
     } catch {
       // Outside a Next.js request (scripts): nothing to revalidate.
     }

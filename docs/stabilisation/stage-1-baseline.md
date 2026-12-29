@@ -94,6 +94,10 @@ BL-03 to BL-07 have fixtures in `tests/release`. BL-08 to BL-10 do not.
 | BL-01 | A failed secondary lookup made a good event, artist, venue or city page noindex or empty, and that copy was cached for up to 7 days | The lookups go through `src/lib/criticalRead.ts`: a failure is a 5xx (or the last good copy), never cached |
 | BL-02 | A news story answered 404 during a database error | 5xx while it lasts |
 
+Also found and fixed: pages refreshed by a scheduled job answered 500 if the database then failed; and venue pages were
+never refreshed by `refresh-listings` at all (the address was given with `'layout'`, which matches nothing). A venue's
+second and later list pages still wait for their weekly refresh.
+
 Both are permanent tests in `tests/release`, for event, artist, venue, city, city category and news pages.
 
 Same pattern, found in the audit and NOT changed: `partners/[id]`, `promoters/[slug]`, `on-sale-this-week/[slug]`,

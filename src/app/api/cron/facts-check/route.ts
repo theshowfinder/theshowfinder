@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { revalidatePath } from 'next/cache'
+import { refreshPage } from '@/lib/refreshPage'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { withJobRun } from '@/lib/jobRuns'
 import { pickKeeper, type DupRow } from '@/lib/factsCheck'
@@ -543,9 +543,9 @@ async function handleGet(request: Request) {
   }
 
   if (!dry && (out.pairsFolded || out.councilCancelledBySeller || out.merged || out.statusFixed || out.headlinesDropped || out.daysFolded || out.factsAdded || out.timesFixed || out.timesResolved || out.kickoffsSet || out.fixturesFolded || out.actFolded || out.descriptionsDropped || out.bookingTimesSet || out.datesFollowed || out.linksUnmatched || out.venuesFixed)) {
-    revalidatePath('/events/[slug]', 'page')
-    revalidatePath('/cities/[city]', 'page')
-    revalidatePath('/')
+    refreshPage('/events/[slug]', 'page')
+    refreshPage('/cities/[city]', 'page')
+    refreshPage('/')
   }
   // Checked, not assumed (Chris, 23 Dec 2026): count again after the fixes. Anything not at 0 is emailed now, and it
   // shows in Admin -> Health and the Monday report until it is.

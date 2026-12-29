@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { revalidatePath } from 'next/cache'
+import { refreshPage } from '@/lib/refreshPage'
 import { checkGigsbergInventoryBatch } from '@/lib/gigsbergInventory'
 import { withJobRun } from '@/lib/jobRuns'
 
@@ -16,8 +16,8 @@ async function handleGet(request: Request) {
     const limitParam = Number(new URL(request.url).searchParams.get('limit'))
     const limit = Number.isFinite(limitParam) && limitParam > 0 ? Math.min(limitParam, 400) : 150
     const result = await checkGigsbergInventoryBatch({ limit })
-    revalidatePath('/gigsberg')
-    revalidatePath('/')
+    refreshPage('/gigsberg')
+    refreshPage('/')
     return NextResponse.json({ success: true, ...result })
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)

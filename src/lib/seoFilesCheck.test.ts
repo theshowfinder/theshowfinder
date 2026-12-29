@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { pageProblem, robotsProblem, samplePages, sitemapCounts, sitemapDrops, sitemapProblem, type FetchResult } from './seoFilesCheck.ts'
+import { pageProblem, repeatedChallenges, robotsProblem, samplePages, sitemapCounts, sitemapDrops, sitemapProblem, type FetchResult } from './seoFilesCheck.ts'
 import { readFileSync } from 'node:fs'
 
 const ok = (body: string, over: Partial<FetchResult> = {}): FetchResult => ({ status: 200, contentType: 'text/plain; charset=utf-8', location: null, challenged: false, body, ms: 50, ...over })
@@ -59,4 +59,12 @@ test('sample pages: two different pages of the type, others each run', () => {
   assert.notDeepEqual(a, b)
   assert.deepEqual(samplePages(xml, 'venues', 1), ['/venues/x-0'])
   assert.deepEqual(samplePages(xml, 'artists', 1), [])
+})
+
+test('challenges that pass on the second try: emailed on the third run in a day, then not again that day', () => {
+  const hit = { challenges: 1 }, clean = { challenges: 0 }
+  assert.equal(repeatedChallenges(1, [clean, clean, hit]), null)
+  assert.equal(repeatedChallenges(2, [hit, clean, hit, null]), 3)
+  assert.equal(repeatedChallenges(1, [hit, hit, { challenges: 1, challengeEmailed: true }]), null)
+  assert.equal(repeatedChallenges(0, [hit, hit, hit]), null, 'nothing wrong this time')
 })

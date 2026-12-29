@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { revalidatePath } from 'next/cache'
+import { refreshPage } from '@/lib/refreshPage'
 import { withJobRun } from '@/lib/jobRuns'
 
 export const dynamic = 'force-dynamic'
@@ -12,12 +12,12 @@ async function handleGet(request: Request) {
   if (!cronSecret || request.headers.get('authorization') !== `Bearer ${cronSecret}`) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
-  revalidatePath('/cities/[city]', 'page')
-  revalidatePath('/cities/[city]/this-week', 'page')
-  revalidatePath('/cities/[city]/this-weekend', 'page')
-  revalidatePath('/')
-  revalidatePath('/this-week')
-  revalidatePath('/events')
+  refreshPage('/cities/[city]', 'page')
+  refreshPage('/cities/[city]/this-week', 'page')
+  refreshPage('/cities/[city]/this-weekend', 'page')
+  refreshPage('/')
+  refreshPage('/this-week')
+  refreshPage('/events')
   return NextResponse.json({ success: true })
 }
 

@@ -1,4 +1,5 @@
 import { revalidatePath } from 'next/cache'
+import { refreshPage } from '@/lib/refreshPage'
 
 type Loose = any // eslint-disable-line @typescript-eslint/no-explicit-any
 type Changed = { slug: string | null; venue_slug: string | null; artist_slugs: string[] | null; list_changed?: boolean | null }
@@ -21,9 +22,9 @@ export async function revalidateChangedShowPages(admin: Loose): Promise<{ events
     if (r.venue_slug) venues.add(r.venue_slug)
     for (const a of r.artist_slugs ?? []) artists.add(a)
   }
-  for (const s of events) revalidatePath(`/events/${s}`)
-  for (const s of artists) revalidatePath(`/artists/${s}`)
-  for (const s of venues) revalidatePath(`/venues/${s}`, 'layout')   // includes its /p/<n> pages
+  for (const s of events) refreshPage(`/events/${s}`)
+  for (const s of artists) refreshPage(`/artists/${s}`)
+  for (const s of venues) refreshPage(`/venues/${s}`)   // its /p/<n> pages keep their weekly refresh
   return { events: events.size, artists: artists.size, venues: venues.size }
 }
 

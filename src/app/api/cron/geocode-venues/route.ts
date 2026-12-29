@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { revalidatePath } from 'next/cache'
+import { refreshPage } from '@/lib/refreshPage'
 import { withJobRun } from '@/lib/jobRuns'
 import { geocodeVenues } from '@/lib/venueGeocode'
 
@@ -18,7 +18,7 @@ async function handleGet(request: Request) {
     const result = await geocodeVenues({ deadlineMs: Date.now() + 270_000, dryRun })
     const placed = result.fromPostcode + result.fromAddressPostcode + result.fromSameVenue + result.fromSearch
     // Venue pages show nearby partners and distances: rebuild them when positions changed.
-    if (!dryRun && placed > 0) revalidatePath('/venues/[slug]', 'page')
+    if (!dryRun && placed > 0) refreshPage('/venues/[slug]', 'page')
     return NextResponse.json({ success: true, dryRun, placed, ...result })
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)

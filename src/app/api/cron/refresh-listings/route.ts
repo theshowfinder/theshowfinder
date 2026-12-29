@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { revalidatePath } from 'next/cache'
+import { refreshPage } from '@/lib/refreshPage'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { CITIES } from '@/lib/cities'
 import { withJobRun } from '@/lib/jobRuns'
@@ -53,13 +53,13 @@ async function handleGet(request: Request) {
     'error' in changedPages ||
     changedPages.events + changedPages.artists + changedPages.venues > 0
   if (somethingChanged) {
-    revalidatePath('/cities/[city]', 'page')
-    revalidatePath('/cities/[city]/this-week', 'page')
-    revalidatePath('/cities/[city]/this-weekend', 'page')
-    revalidatePath('/events')
-    revalidatePath('/')
-    revalidatePath('/on-sale-this-week')
-    revalidatePath('/sitemap.xml')
+    refreshPage('/cities/[city]', 'page')
+    refreshPage('/cities/[city]/this-week', 'page')
+    refreshPage('/cities/[city]/this-weekend', 'page')
+    refreshPage('/events')
+    refreshPage('/')
+    refreshPage('/on-sale-this-week')
+    refreshPage('/sitemap.xml')
   }
 
   return NextResponse.json({

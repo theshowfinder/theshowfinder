@@ -12,6 +12,9 @@ const outageAct = { ...act, id: uuid(11), name: 'The Outage Band', slug: 'the-ou
 const restingAct = { ...act, id: uuid(12), name: 'The Resting Band', slug: 'the-resting-band', image_url: null }   // no dates: noindex is right
 const organiser = { id: uuid(20), email: 'organiser@example.com', name: 'Fixture Promotions', slug: 'fixture-promotions', website: null, bio: null, logo_url: null, instagram: null, facebook: null, plan: 'free', plan_status: null, created_at: LONG_AGO, stripe_account_id: 'acct_fixture', stripe_charges_enabled: true, stripe_payouts_enabled: true, stripe_details_submitted: true, paid_tickets_approved: true, stripe_fees_collector: 'application' }
 const base = { venue_id: hall.id }
+// A time inside "this weekend" whatever day the check runs: the coming Saturday evening, or late today on a weekend.
+const weekday = new Date().getUTCDay()
+const thisWeekend = weekday === 0 || weekday === 6 ? ukTime(0, '23:30') : ukTime(6 - weekday, '19:30')
 
 export const EVENTS = {
   // Four sellers side by side: the page every ticket button matters on.
@@ -31,7 +34,15 @@ export const EVENTS = {
   cataloguePrice: event({ ...base, id: uuid(112), title: 'Fixture Priced Gig', slug: 'fixture-priced-gig', start_date: ukTime(64, '19:30'), doors_time: ukTime(64, '18:30'), see_tickets_affiliate_url: 'https://www.seetickets.com/event/fixture/8' }),
   // Leeds, for the outage checks: ten comedy nights (just enough for an indexed comedy page), one within the week.
   ...Object.fromEntries([3, 70, 75, 80, 85, 90, 95, 100, 105, 110].map((days, i) => [`leeds${i}`, event({ venue_id: uuid(2), id: uuid(120 + i), title: `Outage Comedy Night ${i + 1}`, slug: `outage-comedy-night-${i + 1}`, category: 'comedy', start_date: ukTime(days, '19:30'), tickets_url: `https://www.ticketmaster.co.uk/event/TMLEEDS${i}`, see_tickets_affiliate_url: `https://www.seetickets.com/event/leeds/${i}` })])),
+  leedsWeekend: event({ venue_id: uuid(2), id: uuid(140), title: 'Outage Weekend Gig', slug: 'outage-weekend-gig', start_date: thisWeekend, tickets_url: 'https://www.ticketmaster.co.uk/event/TMLEEDSW', see_tickets_affiliate_url: 'https://www.seetickets.com/event/leeds/w' }),
   outage: event({ ...base, id: uuid(111), title: 'Fixture Outage Gig', slug: 'fixture-outage-gig', start_date: ukTime(63, '19:30'), tickets_url: 'https://www.ticketmaster.co.uk/event/TMFIXTUREA', see_tickets_affiliate_url: 'https://www.seetickets.com/event/fixture/6' }),
+}
+/** A show announced while the checks run: The Fixture Players, this weekend at Fixture Hall. */
+export function addEncore(db, title) {
+  const e = event({ ...base, id: uuid(150), title, slug: 'fixture-encore-night', start_date: thisWeekend, tickets_url: 'https://www.ticketmaster.co.uk/event/TMENCORE', see_tickets_affiliate_url: 'https://www.seetickets.com/event/fixture/9', price_from: 20 })
+  db.tables.events.push(e)
+  db.tables.event_artists.push({ event_id: e.id, artist_id: act.id, is_headliner: true, order: 0, source: null, created_at: LONG_AGO })
+  db.tables.event_canonical_map.push({ id: e.id, canonical_id: e.id, is_package: false, is_canonical: true, refreshed_at: LONG_AGO })
 }
 export const TICKET = { id: uuid(30), event_id: EVENTS.own.id, name: 'Standard', price_pence: 1500, capacity: 100, sold: 0, max_per_order: 6, sales_start: null, sales_end: null, sort: 0, created_at: LONG_AGO, active: true }
 export const ORDER_ID = uuid(40)

@@ -134,6 +134,9 @@ export async function startFixtureDb({ tables, views = {}, rpc = {}, port = 0 })
       if (db.fail.has(`${name}:reset`)) return req.socket.destroy()   // connection dropped
       if (db.fail.has(`${name}:hang`)) return                          // never answers: the caller times out
       if (db.fail.has(`${name}:head`) && req.method === 'HEAD') return send(500)   // only count lookups fail
+      // Replies copied from the live database (29 Dec 2026).
+      if (db.fail.has(`${name}:schema`)) return send(406, { code: 'PGRST106', details: null, hint: 'Only the following schemas are exposed: public, graphql_public', message: 'Invalid schema: nope' })
+      if (db.fail.has(`${name}:range`)) return send(416, { code: 'PGRST103', details: 'Limit should be greater than or equal to zero.', hint: null, message: 'Requested range not satisfiable' })
       if (db.fail.has(name) || db.fail.has('*')) return send(500, { code: '57014', message: 'canceling statement due to statement timeout (fixture failure)' })
       if (m[1]) {
         const args = raw ? JSON.parse(raw) : Object.fromEntries(url.searchParams)
@@ -156,7 +159,7 @@ export async function startFixtureDb({ tables, views = {}, rpc = {}, port = 0 })
       const single = /vnd\.pgrst\.object/.test(req.headers.accept ?? '')
       const reply = (rows, status, headers) => {
         if (!single) return send(status, rows, headers)
-        return rows.length === 1 ? send(status, rows[0], headers) : send(406, { code: 'PGRST116', message: 'JSON object requested, multiple (or no) rows returned', details: `The result contains ${rows.length} rows` })
+        return rows.length === 1 ? send(status, rows[0], headers) : send(406, { code: 'PGRST116', details: `The result contains ${rows.length} rows`, hint: null, message: 'Cannot coerce the result to a single JSON object' })
       }
 
       if (req.method === 'GET' || req.method === 'HEAD') {
@@ -166,9 +169,11 @@ export async function startFixtureDb({ tables, views = {}, rpc = {}, port = 0 })
           source.sort((a, b) => a[col] == null || b[col] == null ? ((a[col] == null) === (b[col] == null) ? 0 : (a[col] == null) === nullsFirst ? -1 : 1) : (desc ? -1 : 1) * compare(a[col], b[col]))
         }
         const shaped = source.map(r => shape(name, r, select, relFilters)).filter(Boolean)
+        if (db.fail.has(`${name}:multiple`)) shaped.push(...shaped)   // every row twice
         const offset = Number(url.searchParams.get('offset') ?? 0), limit = Math.min(Number(url.searchParams.get('limit') ?? 1000), 1000)
         const page = shaped.slice(offset, offset + limit)
         const total = /count=/.test(prefer) ? shaped.length : '*'
+        if (offset > total) return send(416, { code: 'PGRST103', details: `An offset of ${offset} was requested, but there are only ${total} rows.`, hint: null, message: 'Requested range not satisfiable' }, { 'content-range': `*/${total}` })
         return reply(page, 200, { 'content-range': page.length ? `${offset}-${offset + page.length - 1}/${total}` : `*/${total}` })
       }
 
