@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { pickForPage, safeWebsite, type Placement } from './localPlacements.ts'
 
-const biz = (id: string): Placement => ({ id, city: 'Derby', name: id, category: 'restaurant', description: null, website_url: null, logo_url: null, address: null, postcode: null, package: 'featured' })
+const biz = (id: string): Placement => ({ id, city: 'Derby', name: id, category: 'restaurant', description: null, website_url: null, logo_url: null, address: null, postcode: null, package: 'featured', offer_text: null, booking_url: null, lat: null, lng: null })
 
 test('shows every featured business when there are no more than the slots', () => {
   assert.deepEqual(pickForPage([biz('b'), biz('a')], 'event-1').map(b => b.id), ['a', 'b'])

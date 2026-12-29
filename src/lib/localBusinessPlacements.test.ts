@@ -15,6 +15,18 @@ function business(id: string, is_sponsored: boolean): LocalBusiness {
     is_lusso_client: false,
     display_order: Number(id),
     created_at: '2026-01-01T00:00:00.000Z',
+    package: is_sponsored ? 'featured' : 'standard',
+    status: 'active',
+    logo_url: null,
+    photo_urls: [],
+    address: null,
+    postcode: null,
+    active_until: null,
+    updated_at: '2026-01-01T00:00:00.000Z',
+    offer_text: null,
+    booking_url: null,
+    lat: null,
+    lng: null,
   }
 }
 
