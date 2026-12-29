@@ -1,0 +1,237 @@
+// Builds the site against invented data, starts it on this machine and checks the main public pages, crawler files,
+// ticket buttons and the paid-ticket journey. No production database, payments, emails or affiliate clicks: see
+// support/fixture-db.mjs and support/no-outside-network.mjs.
+//   node tests/release/smoke.mjs            build, start, check
+//   node tests/release/smoke.mjs --no-build reuse the last fixture build
+import { spawn } from 'node:child_process'
+import { createHmac } from 'node:crypto'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { startFixtureDb } from './support/fixture-db.mjs'
+import * as site from './support/site-fixtures.mjs'
+
+const { EVENTS, TICKET, ORDER_ID, ORDER_TOKEN } = site
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
+const DB_PORT = 54399, PORT = 3199
+const BASE = `http://127.0.0.1:${PORT}`, LIVE = 'https://www.theshowfinder.com'
+const MARK = path.join(ROOT, '.next/release-fixture-build')
+const WEBHOOK_SECRET = 'whsec_fixture'
+
+const fx = await startFixtureDb({ ...site, port: DB_PORT })
+// Only what the site needs, all placeholders. Real keys in the caller's shell or .env.local are overridden or blanked.
+const blank = Object.fromEntries([...Object.keys(process.env), ...(existsSync(path.join(ROOT, '.env.local')) ? [...readFileSync(path.join(ROOT, '.env.local'), 'utf8').matchAll(/^\s*(?:export\s+)?([A-Z][A-Z0-9_]*)\s*=/gm)].map(m => m[1]) : [])]
+  .filter(k => /KEY|SECRET|TOKEN|PASS|SUPABASE|STRIPE|RESEND|ZOHO|SMTP|GIGSBERG|IMPACT|TICKETMASTER|FEED_URL|MAILBOX|OUTREACH/.test(k)).map(k => [k, '']))
+const env = {
+  ...process.env, ...blank, NEXT_TELEMETRY_DISABLED: '1',
+  NEXT_PUBLIC_SUPABASE_URL: fx.url, NEXT_PUBLIC_SUPABASE_ANON_KEY: 'fixture', SUPABASE_SERVICE_ROLE_KEY: 'fixture',
+  RESEND_API_KEY: 're_fixture', STRIPE_TICKETS_SECRET_KEY: 'sk_test_fixture', STRIPE_TICKETS_WEBHOOK_SECRET: WEBHOOK_SECRET,
+  RELEASE_FIXTURE_URL: fx.url, NODE_OPTIONS: `--import=${pathToFileURL(path.join(ROOT, 'tests/release/support/no-outside-network.mjs')).href}`,
+}
+const next = path.join(ROOT, 'node_modules/next/dist/bin/next')
+const results = []
+let server, serverLog = ''
+
+async function check(name, fn) {
+  try { await fn(); results.push({ name, ok: true }); console.log(`  ok    ${name}`) }
+  catch (err) { results.push({ name, ok: false, detail: err.message }); console.log(`  FAIL  ${name}\n        ${err.message}`) }
+}
+class Expected extends Error {}
+/** A fault that exists today, written as it should behave. Green only while exactly this expectation fails. */
+async function knownFailure(id, name, fn) {
+  try { await fn() } catch (err) {
+    if (!(err instanceof Expected)) { results.push({ name, ok: false, detail: err.message }); console.log(`  FAIL  ${id} ${name}: unexpected ${err.message}`); return }
+    results.push({ name, ok: true, known: id }); console.log(`  KNOWN ${id} ${name}\n        ${err.message}`); return
+  }
+  results.push({ name, ok: false, detail: `${id} is fixed` }); console.log(`  FAIL  ${id} now passes: change knownFailure to check so the fix is protected (${name})`)
+}
+const expect = (cond, msg) => { if (!cond) throw new Expected(msg) }
+
+const browser = { 'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36', 'accept-language': 'en-GB', 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document' }
+async function open(p, init = {}) {
+  const res = await fetch(BASE + p, { redirect: 'manual', headers: browser, signal: AbortSignal.timeout(60_000), ...init })
+  const html = await res.text()
+  const tag = re => re.exec(html)?.[1]?.replaceAll('&amp;', '&') ?? null
+  return { status: res.status, html, location: res.headers.get('location'), type: res.headers.get('content-type') ?? '', canonical: tag(/<link rel="canonical" href="([^"]*)"/), noindex: /noindex/.test(`${tag(/<meta name="robots" content="([^"]*)"/) ?? ''}${res.headers.get('x-robots-tag') ?? ''}`), title: tag(/<title>([^<]*)<\/title>/) }
+}
+const setFailing = tables => fetch(`${fx.url}/__fail`, { method: 'POST', body: JSON.stringify(tables) })
+const eventPath = e => `/events/${e.slug}`
+
+async function pages() {
+  console.log('\nPublic pages: open, indexable, own canonical address, a heading')
+  for (const [name, p, text] of [
+    ['homepage', '/'], ['events list', '/events', 'Fixture Musical'], ['this week', '/this-week'], ['on sale this week', '/on-sale-this-week'], ['west end', '/west-end'], ['news list', '/news', 'The Fixture Players announce'], ['artists list', '/artists'], ['advertise', '/advertise'], ['sell tickets', '/sell-tickets'],
+    ['city page', '/cities/Derby', 'Fixture'], ['city this week', '/cities/Derby/this-week'], ['venue page', '/venues/fixture-hall-derby', 'Fixture Musical'], ['artist page', '/artists/the-fixture-players', 'Fixture Hall'],
+    ['event page', eventPath(EVENTS.compared), 'Fixture Hall'], ['organiser event page', eventPath(EVENTS.own), 'Fixture Hall'], ['news story', '/news/fixture-players-announce-tour', 'Fixture Hall'],
+  ]) await check(`${name} ${p}`, async () => {
+    const r = await open(p)
+    expect(r.status === 200, `status ${r.status}`)
+    expect(!r.noindex, 'page is marked noindex')
+    expect((r.canonical ?? '').replace(/\/$/, '') === (LIVE + p).replace(/\/$/, ''), `canonical is ${r.canonical}`)
+    expect(/<h1[\s>]/.test(r.html), 'no <h1>')
+    expect(!text || r.html.includes(text), `"${text}" is not on the page`)
+    expect(!/>\s*(undefined|NaN|Invalid Date|\[object Object\])\s*</.test(r.html), 'undefined / NaN / Invalid Date shown')
+  })
+
+  console.log('\nEvent identity')
+  await check('matinee and evening are two pages with their own times', async () => {
+    const [m, e] = [await open(eventPath(EVENTS.matinee)), await open(eventPath(EVENTS.evening))]
+    expect(m.status === 200 && e.status === 200, `status ${m.status} / ${e.status}`)
+    expect(m.canonical === LIVE + eventPath(EVENTS.matinee) && e.canonical === LIVE + eventPath(EVENTS.evening), 'one points at the other')
+    expect(m.html.includes('14:30') && e.html.includes('19:30'), 'start time missing')
+  })
+  await check('event page has Event structured data that matches the show', async () => {
+    const r = await open(eventPath(EVENTS.compared))
+    const ld = [...r.html.matchAll(/<script type="application\/ld\+json"[^>]*>(.*?)<\/script>/gs)].flatMap(m => JSON.parse(m[1]))
+    const e = ld.flatMap(x => x['@graph'] ?? [x]).find(x => /Event/.test(x['@type']))
+    expect(e, 'no Event in the structured data')
+    expect(Date.parse(e.startDate) === Date.parse(EVENTS.compared.start_date), `startDate ${e.startDate}`)
+    expect(e.location?.name === 'Fixture Hall', `venue ${e.location?.name}`)
+  })
+  await check('package duplicate stays out of search and points at the main show', async () => {
+    const r = await open(eventPath(EVENTS.duplicate))
+    expect(r.status === 200 && r.noindex && r.canonical === LIVE + eventPath(EVENTS.compared), `status ${r.status}, noindex ${r.noindex}, canonical ${r.canonical}`)
+  })
+  await check('merged copy redirects permanently to the kept show', async () => {
+    const r = await open(eventPath(EVENTS.merged))
+    expect(r.status === 308 && r.location?.endsWith(eventPath(EVENTS.compared)), `status ${r.status} to ${r.location}`)
+  })
+  for (const k of ['cancelled', 'past']) await check(`${k} show opens, is noindex and has no ticket button`, async () => {
+    const r = await open(eventPath(EVENTS[k]))
+    expect(r.status === 200 && r.noindex, `status ${r.status}, noindex ${r.noindex}`)
+    expect(!/href="\/out\/(tm|st|gb|sh|vg|vs)\?/.test(r.html), 'a ticket button is still shown')
+  })
+
+  console.log('\nGenuine 404s')
+  for (const p of ['/events/no-such-fixture-event', '/venues/no-such-fixture-venue', '/artists/no-such-fixture-artist', '/cities/NoSuchCity', '/news/no-such-fixture-story', '/no-such-page', eventPath(EVENTS.parking)])
+    await check(`404 ${p}`, async () => { const r = await open(p); expect(r.status === 404, `status ${r.status}`) })
+}
+
+async function crawlerFiles() {
+  console.log('\nrobots.txt and sitemap')
+  await check('robots.txt allows search engines and names the sitemap', async () => {
+    const r = await open('/robots.txt')
+    expect(r.status === 200 && r.type.startsWith('text/plain'), `status ${r.status} ${r.type}`)
+    expect(/User-Agent: \*\nAllow: \/\n/.test(r.html) && r.html.includes(`Sitemap: ${LIVE}/sitemap.xml`), 'open rule or sitemap line missing')
+    expect(r.html.includes('Disallow: /out/') && r.html.includes('Disallow: /admin'), '/out/ or /admin not blocked')
+  })
+  const xml = (await open('/sitemap.xml')).html
+  const urls = [...xml.matchAll(/<loc>(.*?)<\/loc>/g)].map(m => m[1])
+  await check('sitemap lists the live pages, once each, on the live domain', async () => {
+    for (const p of ['', '/events', '/cities/Derby', '/venues/fixture-hall-derby', '/artists/the-fixture-players', '/news/fixture-players-announce-tour', eventPath(EVENTS.compared), eventPath(EVENTS.matinee), eventPath(EVENTS.evening), eventPath(EVENTS.own)]) expect(urls.includes(LIVE + p), `missing ${p || '/'}`)
+    expect(new Set(urls).size === urls.length, 'duplicate addresses')
+    expect(urls.every(u => u.startsWith(LIVE)), 'an address on another domain')
+  })
+  await check('sitemap leaves out cancelled, past, merged and duplicate shows', async () => {
+    for (const k of ['cancelled', 'past', 'merged', 'duplicate']) expect(!urls.includes(LIVE + eventPath(EVENTS[k])), `${k} show is listed`)
+  })
+  await knownFailure('BL-07', 'sitemap leaves out add-ons (car park, merch) whose pages answer 404', async () => {
+    expect(!urls.includes(LIVE + eventPath(EVENTS.parking)), 'the car park add-on is listed but its page is a 404')
+  })
+}
+
+async function sellerLinks() {
+  console.log('\nSeller links (redirects are read, never followed)')
+  const { html } = await open(eventPath(EVENTS.compared))
+  const links = [...html.matchAll(/href="(\/out\/(\w+)\?[^"]*)"/g)].map(m => ({ provider: m[2], href: m[1].replaceAll('&amp;', '&') }))
+  await check('every seller of the show has a button', async () => { for (const p of ['tm', 'st', 'gb', 'sh']) expect(links.some(l => l.provider === p), `no ${p} button`) })
+  await check('no affiliate tracking address is in the page', async () => expect(!/evyy\.net|awin1\.com|prf\.hn|sjv\.io/.test(html), 'a tracking address is in the HTML'))
+  const expectHost = { tm: 'ticketmaster.co.uk', st: 'seetickets.com', gb: 'gigsberg.com', sh: 'stubhub.co.uk' }
+  for (const [p, host] of Object.entries(expectHost)) await check(`${p}: a crawler is sent to the plain ${host} page`, async () => {
+    const r = await open(links.find(l => l.provider === p).href, { headers: { 'user-agent': 'Googlebot/2.1' } })
+    expect(r.status === 302 && new URL(r.location).hostname.endsWith(host), `status ${r.status} to ${r.location}`)
+  })
+  for (const [p, re] of [['tm', /evyy\.net/], ['st', /awin1\.com/]]) await check(`${p}: a marked visitor click is sent through our affiliate link`, async () => {
+    const r = await open(`${links.find(l => l.provider === p).href}&h=1`)
+    expect(r.status === 302 && re.test(r.location), `status ${r.status} to ${r.location}`)
+  })
+  await check('the hop refuses an address that is not the seller', async () => {
+    const r = await open(`/out/tm?u=${encodeURIComponent('https://evil.example/')}`)
+    expect(r.status === 400 && !r.location, `status ${r.status} to ${r.location}`)
+  })
+}
+
+async function booking() {
+  console.log('\nBooking journey (Stripe and Resend are stand-ins)')
+  const post = (p, body, headers = {}) => open(p, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: typeof body === 'string' ? body : JSON.stringify(body) })
+  await check('the event page shows the ticket form and the full price', async () => {
+    const r = await open(eventPath(EVENTS.own)); const text = r.html.replaceAll('<!-- -->', '')
+    expect(text.includes('id="tickets"') && text.includes('£15') && text.includes('£1.39 booking fee'), 'form, price or booking fee missing')
+  })
+  await check('availability is read live', async () => { const r = await open(`/api/tickets/availability?types=${TICKET.id}`); expect(JSON.parse(r.html).left?.[TICKET.id] === 100, r.html.slice(0, 200)) })
+  await check('a bad email or too many tickets is refused before any payment', async () => {
+    const a = await post('/api/tickets/checkout', { ticketTypeId: TICKET.id, name: 'Test Buyer', email: 'nope', quantity: 1 }), b = await post('/api/tickets/checkout', { ticketTypeId: TICKET.id, name: 'Test Buyer', email: 'buyer@example.com', quantity: 7 })
+    expect(a.status === 400 && b.status === 409 && fx.db.stripe.length === 0, `status ${a.status} / ${b.status}, payment pages opened: ${fx.db.stripe.length}`)
+  })
+  await check('checkout holds 2 tickets and opens Stripe for the right amount on the organiser account', async () => {
+    const r = await post('/api/tickets/checkout', { ticketTypeId: TICKET.id, name: 'Test Buyer', email: 'buyer@example.com', quantity: 2 })
+    expect(r.status === 200 && JSON.parse(r.html).url?.startsWith('https://checkout.stripe.com/'), `status ${r.status} ${r.html.slice(0, 200)}`)
+    const s = fx.db.stripe[0], p = s.params
+    expect(s.account === 'acct_fixture' && s.idempotencyKey === `tsf-order-${ORDER_ID}`, `account ${s.account}, key ${s.idempotencyKey}`)
+    expect(p['line_items[0][price_data][unit_amount]'] === '1500' && p['line_items[1][price_data][unit_amount]'] === '139' && p['line_items[0][quantity]'] === '2' && p['payment_intent_data[application_fee_amount]'] === '278', JSON.stringify(p))
+    expect(TICKET.sold === 2 && fx.db.tables.tickets.length === 0, 'tickets issued before payment, or not held')
+  })
+  const paid = JSON.stringify({ type: 'checkout.session.completed', account: 'acct_fixture', data: { object: { id: 'cs_test_fixture', payment_status: 'paid', payment_intent: 'pi_fixture', client_reference_id: ORDER_ID, metadata: { kind: 'ticket_order', order_id: ORDER_ID } } } })
+  const sign = secret => { const t = Math.floor(Date.now() / 1000); return `t=${t},v1=${createHmac('sha256', secret).update(`${t}.${paid}`).digest('hex')}` }
+  await check('a payment message with a wrong signature issues nothing', async () => {
+    const r = await post('/api/stripe/tickets-webhook', paid, { 'stripe-signature': sign('wrong') })
+    expect(r.status === 400 && fx.db.tables.tickets.length === 0, `status ${r.status}, tickets ${fx.db.tables.tickets.length}`)
+  })
+  await check('payment issues 2 tickets and one buyer email, even when Stripe says it twice', async () => {
+    for (let i = 0; i < 2; i++) { const r = await post('/api/stripe/tickets-webhook', paid, { 'stripe-signature': sign(WEBHOOK_SECRET) }); expect(r.status === 200, `status ${r.status} ${r.html}`) }
+    const toBuyer = fx.db.emails.filter(m => [].concat(m.to).includes('buyer@example.com'))
+    expect(fx.db.tables.tickets.length === 2 && toBuyer.length === 1, `tickets ${fx.db.tables.tickets.length}, buyer emails ${toBuyer.length}`)
+  })
+  await check('the buyer’s ticket page needs the private token', async () => {
+    const good = await open(`/tickets/${ORDER_ID}?t=${ORDER_TOKEN}`), bad = await open(`/tickets/${ORDER_ID}?t=${'b'.repeat(32)}`)
+    expect(good.html.includes('Fixture Night at the Hall') && good.html.includes('<svg') && good.noindex, 'tickets not shown')
+    expect(bad.html.includes('Tickets not found') && !bad.html.includes('buyer@example.com'), 'shown without the token')
+  })
+}
+
+async function databaseTrouble() {
+  console.log('\nTemporary database errors')
+  await check('event page: an outage is a 5xx, not a 404, and the page is back afterwards', async () => {
+    await setFailing(['events']); const down = await open(eventPath(EVENTS.outage)); await setFailing([]); const up = await open(eventPath(EVENTS.outage))
+    expect(down.status >= 500, `during the outage: status ${down.status}`)
+    expect(up.status === 200 && !up.noindex, `afterwards: status ${up.status}, noindex ${up.noindex}`)
+  })
+  await knownFailure('BL-02', 'news story: an outage is a 5xx, not a 404 that stays', async () => {
+    await setFailing(['news_stories']); const down = await open('/news/fixture-outage-story'); await setFailing([]); const up = await open('/news/fixture-outage-story')
+    expect(down.status >= 500 && up.status === 200, `during the outage: ${down.status}; after the database is back: ${up.status}`)
+  })
+  await knownFailure('BL-01', 'event page: a failed "other dates" lookup does not leave the page noindex', async () => {
+    await setFailing(['event_artists']); const down = await open(eventPath(EVENTS.tourDate)); await setFailing([]); const up = await open(eventPath(EVENTS.tourDate))
+    const control = await open(eventPath(EVENTS.tourDate2))
+    if (control.status !== 200 || control.noindex) throw new Error(`control page is ${control.status}, noindex ${control.noindex}`)
+    expect(!down.noindex && !up.noindex, `during: ${down.status} noindex ${down.noindex}; after the database is back: ${up.status} noindex ${up.noindex} (cached up to 7 days)`)
+  })
+}
+
+const run = (args, opts = {}) => new Promise(resolve => { const p = spawn(process.execPath, [next, ...args], { cwd: ROOT, env, stdio: 'inherit', ...opts }); p.on('close', resolve) })
+let code = 1
+try {
+  if (!process.argv.includes('--no-build') || !existsSync(MARK)) {
+    console.log('Building against fixture data...')
+    if (await run(['build']) !== 0) throw new Error('the build failed')
+    writeFileSync(MARK, 'Built against fixture data by tests/release/smoke.mjs. Never deploy this folder.\n')
+  }
+  server = spawn(process.execPath, [next, 'start', '-p', String(PORT), '-H', '127.0.0.1'], { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] })
+  for (const s of [server.stdout, server.stderr]) s.on('data', d => { serverLog += d })
+  for (let i = 0; ; i++) {
+    if (await fetch(`${BASE}/robots.txt`).then(r => r.ok, () => false)) break
+    if (i > 60 || server.exitCode !== null) throw new Error(`the site did not start\n${serverLog.slice(-2000)}`)
+    await new Promise(r => setTimeout(r, 500))
+  }
+  await pages(); await crawlerFiles(); await sellerLinks(); await booking(); await databaseTrouble()
+  console.log('\nThe checks themselves')
+  await check('the stand-in database understood every query', async () => expect(fx.db.unsupported.length === 0, [...new Set(fx.db.unsupported)].slice(0, 8).join('\n        ')))
+  await check('nothing tried to reach an outside service', async () => expect(fx.db.blocked.length === 0, [...new Set(fx.db.blocked)].join(', ')))
+  const failed = results.filter(r => !r.ok), known = results.filter(r => r.known)
+  console.log(`\nSmoke: ${results.length - failed.length - known.length} passed, ${known.length} known failures (${known.map(k => k.known).join(', ')}), ${failed.length} failed`)
+  code = failed.length ? 1 : 0
+} catch (err) { console.error(`Smoke check stopped: ${err.message}`) }
+server?.kill()
+if (code && serverLog) writeFileSync(path.join(ROOT, '.next/release-smoke-server.log'), serverLog)
+await fx.close()
+process.exit(code)
