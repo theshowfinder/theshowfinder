@@ -12,11 +12,15 @@ const STEPS = [
   ['Known-issue fixtures', ['npm', 'run', '-s', 'test:release']],
   ...(process.argv.includes('--no-smoke') ? [] : [['Build and smoke (isolated)', ['npm', 'run', '-s', 'test:smoke']]]),
 ]
+// The checks get only what tools need to run, never the project's own settings: a live Vercel build has the real ones
+// (keys, limits), which changed a test's answer on 29 Dec 2026 and must not be within reach of test code anyway.
+const TOOL_ENV = /^(PATH|HOME|USER|LOGNAME|SHELL|PWD|LANG|LC_\w+|TERM|TMPDIR|TEMP|TMP|CI|SYSTEMROOT|NODE_OPTIONS|NODE_EXTRA_CA_CERTS|SSL_CERT_\w+|npm_\w+|(HTTPS?|NO|ALL)_PROXY)$/i
+const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => TOOL_ENV.test(k))), FORCE_COLOR: '0' }
 const rows = [], known = new Set()
 for (const [name, [cmd, ...args]] of STEPS) {
   const t = Date.now(); let out = ''
   const code = await new Promise(resolve => {
-    const p = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, FORCE_COLOR: '0' } })
+    const p = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'], env })
     for (const s of [p.stdout, p.stderr]) s.on('data', d => { out += d })
     p.on('error', err => { out += err.message; resolve(1) }); p.on('close', resolve)
   })

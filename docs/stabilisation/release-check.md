@@ -12,6 +12,8 @@ The smoke test builds the real site against an invented one (`tests/release/supp
 are stand-ins on the same machine, and any other outside request is refused and fails the run. `/out/` redirects are
 read, never followed. Real keys in `.env.local` are blanked for the run.
 
+The checks never see the project's own settings (keys, limits), so a live build and GitHub give the same answer.
+
 It writes to `.next`, so stop `npm run dev` first and run `npm run build` before using `npm start` again.
 
 ## What stops a release
