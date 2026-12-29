@@ -1,0 +1,242 @@
+{
+  "at": "2026-12-29T14:27:50.704Z",
+  "base": "https://www.theshowfinder.com",
+  "perType": 8,
+  "crawlerFiles": {
+    "/robots.txt": [
+      {
+        "status": 200,
+        "ms": 256
+      },
+      {
+        "status": 200,
+        "ms": 37
+      },
+      {
+        "status": 200,
+        "ms": 56
+      }
+    ],
+    "/sitemap.xml": [
+      {
+        "status": 200,
+        "ms": 110
+      },
+      {
+        "status": 200,
+        "ms": 80
+      },
+      {
+        "status": 200,
+        "ms": 93
+      }
+    ]
+  },
+  "sitemap": {
+    "total": 18780,
+    "unique": 18780,
+    "byType": {
+      "home": 1,
+      "static": 16,
+      "sell-tickets": 7,
+      "guides": 2,
+      "news": 217,
+      "promoters": 14,
+      "city": 40,
+      "city-sub": 707,
+      "west-end": 126,
+      "events": 11416,
+      "venues": 2943,
+      "artists": 3291
+    }
+  },
+  "byType": {
+    "home": {
+      "checked": 1,
+      "ok200": 1,
+      "noindex": 0,
+      "canonicalSelf": 1,
+      "h1": 1,
+      "cache": {
+        "HIT": 1
+      },
+      "msMedian": 66,
+      "msMax": 66
+    },
+    "static": {
+      "checked": 8,
+      "ok200": 8,
+      "noindex": 0,
+      "canonicalSelf": 8,
+      "h1": 8,
+      "cache": {
+        "MISS": 2,
+        "PRERENDER": 2,
+        "HIT": 4
+      },
+      "msMedian": 280,
+      "msMax": 2040
+    },
+    "sell-tickets": {
+      "checked": 7,
+      "ok200": 7,
+      "noindex": 0,
+      "canonicalSelf": 7,
+      "h1": 7,
+      "cache": {
+        "PRERENDER": 6,
+        "HIT": 1
+      },
+      "msMedian": 224,
+      "msMax": 276
+    },
+    "guides": {
+      "checked": 2,
+      "ok200": 2,
+      "noindex": 0,
+      "canonicalSelf": 2,
+      "h1": 2,
+      "cache": {
+        "HIT": 2
+      },
+      "msMedian": 231,
+      "msMax": 231
+    },
+    "news": {
+      "checked": 8,
+      "ok200": 8,
+      "noindex": 0,
+      "canonicalSelf": 8,
+      "h1": 8,
+      "cache": {
+        "MISS": 8
+      },
+      "msMedian": 362,
+      "msMax": 503
+    },
+    "promoters": {
+      "checked": 8,
+      "ok200": 8,
+      "noindex": 0,
+      "canonicalSelf": 8,
+      "h1": 8,
+      "cache": {
+        "MISS": 8
+      },
+      "msMedian": 418,
+      "msMax": 645
+    },
+    "city": {
+      "checked": 8,
+      "ok200": 8,
+      "noindex": 0,
+      "canonicalSelf": 8,
+      "h1": 8,
+      "cache": {
+        "HIT": 8
+      },
+      "msMedian": 276,
+      "msMax": 426
+    },
+    "city-sub": {
+      "checked": 8,
+      "ok200": 8,
+      "noindex": 0,
+      "canonicalSelf": 8,
+      "h1": 8,
+      "cache": {
+        "MISS": 7,
+        "HIT": 1
+      },
+      "msMedian": 723,
+      "msMax": 4059
+    },
+    "west-end": {
+      "checked": 8,
+      "ok200": 8,
+      "noindex": 0,
+      "canonicalSelf": 8,
+      "h1": 8,
+      "cache": {
+        "MISS": 5,
+        "STALE": 2,
+        "HIT": 1
+      },
+      "msMedian": 477,
+      "msMax": 727
+    },
+    "events": {
+      "checked": 8,
+      "ok200": 8,
+      "noindex": 0,
+      "canonicalSelf": 8,
+      "h1": 8,
+      "cache": {
+        "MISS": 7,
+        "STALE": 1
+      },
+      "msMedian": 991,
+      "msMax": 1136
+    },
+    "venues": {
+      "checked": 8,
+      "ok200": 8,
+      "noindex": 0,
+      "canonicalSelf": 8,
+      "h1": 8,
+      "cache": {
+        "STALE": 4,
+        "MISS": 3,
+        "HIT": 1
+      },
+      "msMedian": 247,
+      "msMax": 645
+    },
+    "artists": {
+      "checked": 8,
+      "ok200": 8,
+      "noindex": 0,
+      "canonicalSelf": 8,
+      "h1": 8,
+      "cache": {
+        "MISS": 7,
+        "STALE": 1
+      },
+      "msMedian": 674,
+      "msMax": 795
+    }
+  },
+  "notFound": [
+    {
+      "path": "/events/release-check-no-such-event",
+      "status": 404,
+      "noindex": true
+    },
+    {
+      "path": "/venues/release-check-no-such-venue",
+      "status": 404,
+      "noindex": true
+    },
+    {
+      "path": "/artists/release-check-no-such-artist",
+      "status": 404,
+      "noindex": true
+    },
+    {
+      "path": "/cities/NoSuchCity",
+      "status": 404,
+      "noindex": true
+    },
+    {
+      "path": "/news/release-check-no-such-story",
+      "status": 404,
+      "noindex": true
+    },
+    {
+      "path": "/release-check-no-such-page",
+      "status": 404,
+      "noindex": true
+    }
+  ],
+  "problems": []
+}
