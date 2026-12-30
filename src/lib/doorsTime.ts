@@ -30,3 +30,11 @@ export function parseDoorsTime(text: string | null | undefined, startIso: string
   const startMs = Date.parse(startIso)
   return new Date(startMs - (start.minutes - doors) * 60_000).toISOString()
 }
+
+/**
+ * An event's doors time: its own field, else what the listing text says. The event page and the sitemap must both use
+ * this, because a doors time counts towards whether the page is indexed (pageValue.ts).
+ */
+export function doorsTimeOf(e: { doors_time?: string | null; description?: string | null; details?: unknown; start_date: string }): string | null {
+  return e.doors_time ?? parseDoorsTime(`${e.description ?? ''} ${e.details ? JSON.stringify(e.details) : ''}`, e.start_date)
+}

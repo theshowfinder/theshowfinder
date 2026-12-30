@@ -184,6 +184,7 @@ export async function ArtistPageView({ slug, city }: { slug: string; city?: stri
   const dateSchema = (d: { name: string; url: string; startDate: string; status: string; venueName: string | null; city: string | null; category: string | null }) => {
     const schema = d.venueName ? buildEventSchema({
       name: d.name, url: d.url, startDate: d.startDate, status: d.status, category: d.category, tickets: 'none',
+      startTimeKnown: false,   // these rows don't say whether the time is the start or the doors; the event's own page does
       venue: { name: d.venueName, address: '', city: d.city ?? '', postcode: '' },
       image: artistPhoto, performers: [artist.name],
     }) : null

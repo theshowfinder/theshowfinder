@@ -2,6 +2,7 @@ import { GUIDES } from '@/lib/guides'
 import { eventPageIndexable, storyWorthIndexing, venueHasFacts, venueWorthIndexing, type EventValueInput } from '@/lib/pageValue'
 import { withDbRetry, DbUnavailableError } from '@/lib/dbResult'
 import { fetchAllPages } from '@/lib/pagedFetch'
+import { doorsTimeOf } from '@/lib/doorsTime'
 import { hiddenTwinId, openListing, type ListingRow } from '@/lib/listingTarget'
 import { isListingAddon } from '@/lib/listingAddons'
 import { artistPhotoUrl } from '@/lib/eventImages'
@@ -83,6 +84,8 @@ export function assertComplete(label: string, expected: number, actual: number):
   if (expected - actual > Math.max(20, expected * 0.01)) throw new DbUnavailableError(`sitemap ${label}`, `read ${actual} of ${expected} rows`)
 }
 
+const EVENT_COLUMNS = 'id, slug, title, status, created_at, page_changed_at, venue_id, start_date, category, source, tickets_url, see_tickets_affiliate_url, gigsberg_affiliate_url, stubhub_url, ttd_url, own_ticket_url, price_from, resale_from, stubhub_from, doors_time, support:details->support, age:details->>age, event_artists(artist_id, is_headliner, order, artists(genre))'
+
 async function fetchEventsBetween(supabase: DbClient, fromISO: string, toISO: string | null, label: string): Promise<SlugUpdatedRow[]> {
   const rows: SlugUpdatedRow[] = []
   let lastId: string | null = null
@@ -91,7 +94,7 @@ async function fetchEventsBetween(supabase: DbClient, fromISO: string, toISO: st
     const { data } = await withDbRetry(() => {
       let q = supabase
         .from('events')
-        .select('id, slug, title, status, created_at, page_changed_at, venue_id, start_date, category, source, tickets_url, see_tickets_affiliate_url, gigsberg_affiliate_url, stubhub_url, ttd_url, own_ticket_url, price_from, resale_from, stubhub_from, doors_time, support:details->support, age:details->>age, event_artists(artist_id, is_headliner, order, artists(genre))')
+        .select(EVENT_COLUMNS)
         .gte('start_date', fromISO)
         // A listing folded into another (duplicate, multi-day) redirects there: not sitemap material.
         .is('merged_into', null)
@@ -155,6 +158,26 @@ async function fetchFolding(supabase: DbClient, nowISO: string): Promise<Folding
     hides,
     merged: merged.map(m => ({ ...m, hidden: hides.has(m.id), twin: hiddenTwinId(hides.get(m.id)) })),
   }
+}
+
+// Doors times given only in the listing text, by event id. The page reads them there (doorsTime.ts) and they count
+// towards whether it is indexed; without them the sitemap left out pages the site asks Google to index (30 Dec 2026).
+// Only the few hundred rows that mention doors, not the text of all 47,000.
+async function fetchDoorsFromText(supabase: DbClient, nowISO: string): Promise<Map<string, string>> {
+  const rows = await everyRow<{ id: string; start_date: string; description: string | null; details: unknown }>('doors times', (from, to) => supabase.from('events').select('id, start_date, description, details')
+    .is('doors_time', null).gte('start_date', nowISO).in('status', LIVE_EVENT_STATUSES)
+    .or('description.ilike.*door*,details->>accessibility.ilike.*door*,details->>ticketLimit.ilike.*door*').order('id').range(from, to))
+  return new Map(rows.flatMap(r => { const t = doorsTimeOf(r); return t ? [[r.id, t] as const] : [] }))
+}
+
+/** Rows by id, a hundred at a time. */
+async function fetchByIds<T>(ids: string[], label: string, run: (ids: string[]) => PromiseLike<unknown>): Promise<T[]> {
+  const out: T[] = []
+  for (let i = 0; i < ids.length; i += 100) {
+    const { data } = await withDbRetry(() => run(ids.slice(i, i + 100)) as PromiseLike<{ data: T[] | null; error: { message: string } | null }>, `sitemap ${label}`)
+    out.push(...(data ?? []))
+  }
+  return out
 }
 
 async function fetchAllVenues(supabase: DbClient): Promise<VenueRow[]> {
@@ -225,9 +248,10 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const supabase = createPublicClient()
   const now      = new Date().toISOString()
 
-  const [allEventRows, folding, venueRows, artistRows, westEndShows, touring, promoterRows, newsRows, hotTickets] = await Promise.all([
+  const [allEventRows, folding, doorsFromText, venueRows, artistRows, westEndShows, touring, promoterRows, newsRows, hotTickets] = await Promise.all([
     fetchAllEvents(supabase, now),
     fetchFolding(supabase, now),
+    fetchDoorsFromText(supabase, now),
     fetchAllVenues(supabase),
     fetchAllArtists(supabase),
     loadWestEndShows(supabase),
@@ -301,6 +325,11 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     ...allEventRows.map(e => [e.id, { id: e.id, slug: e.slug, title: e.title, status: e.status, start_date: e.start_date, merged_into: null, hidden: folding.hides.has(e.id), twin: hiddenTwinId(folding.hides.get(e.id)) }] as const),
     ...folding.merged.map(m => [m.id, m] as const),
   ])
+  // Listings that others point at but that are not in the lists above: cancelled, or started within the last few hours
+  // (whose pages still open). Read as they are, or the trail would end somewhere the page's own does not.
+  const missing = new Set([...folding.canonicalOf.values(), ...[...listing.values()].flatMap(l => [l.merged_into, l.twin])].filter((id): id is string => !!id && !listing.has(id)))
+  for (const m of await fetchByIds<Omit<ListingRow, 'hidden' | 'twin'>>([...missing], 'listings pointed at', ids => supabase.from('events').select('id, slug, title, status, start_date, merged_into').in('id', ids)))
+    listing.set(m.id, { ...m, hidden: folding.hides.has(m.id), twin: hiddenTwinId(folding.hides.get(m.id)) })
   const standsForItself = new Set<string>()
   for (const [id, canonicalId] of folding.canonicalOf) {
     const own = listing.get(id)
@@ -308,7 +337,16 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     const opens = await openListing(canonicalId, x => listing.get(x) ?? null)
     if (!opens || opens.id === id) standsForItself.add(id)
   }
-  const eventPageRows = allEventRows.filter(e => (!folding.unlisted.has(e.id) || standsForItself.has(e.id)) && !isListingAddon(e.title))
+  // Likewise a copy merged into a listing that has since been cancelled (Ticketmaster relisting a show, say): its page
+  // no longer redirects, so it is judged like any other.
+  const aloneIds: string[] = []
+  for (const m of folding.merged) {
+    if ((await openListing(m.id, x => listing.get(x) ?? null))?.id !== m.id) continue
+    const main = folding.canonicalOf.get(m.id), opens = main ? await openListing(main, x => listing.get(x) ?? null) : null
+    if (!opens || opens.id === m.id) { aloneIds.push(m.id); standsForItself.add(m.id) }
+  }
+  const aloneRows = await fetchByIds<SlugUpdatedRow>(aloneIds, 'copies standing alone', ids => supabase.from('events').select(EVENT_COLUMNS).in('id', ids))
+  const eventPageRows = [...allEventRows, ...aloneRows].filter(e => (!folding.unlisted.has(e.id) || standsForItself.has(e.id)) && !isListingAddon(e.title))
 
   // Council / tourism-board listings (workshops, markets, village events) stay on the site and city pages but are
   // left out of the sitemap, so Google's attention goes to shows people buy tickets for (3 Nov 2026).
@@ -317,7 +355,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const isLocalListing = (e: SlugUpdatedRow) => e.source !== 'organiser' && (e.category === 'local' || /_council$/.test(e.source ?? ''))
   const earlier = earlierPerformanceCounts(eventRows)
   for (const e of eventPageRows) if (standsForItself.has(e.id)) earlier.set(e.slug, eventRows.filter(o => o.title === e.title && o.venue_id === e.venue_id && o.start_date < e.start_date).length)
-  const artistDates = countByArtist(eventRows)
+  const artistDates = countByArtist(eventRows), countedIds = new Set(eventRows.map(e => e.id))
   // lastModified = when what the page shows last changed (migration 107), not when a sync last touched the row.
   // Only event pages that add something over the seller's own page (pageValue.ts, 18 Dec 2026).
   // Same inputs the event page uses for its robots tag: the headline act's other dates and the venue's facts.
@@ -330,14 +368,14 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   }
   const otherDatesFor = (e: SlugUpdatedRow): number => {
     const head = (e.event_artists ?? []).filter(a => a.is_headliner).sort((a, b) => (a.order ?? 0) - (b.order ?? 0))[0]
-    return head ? Math.max(0, (artistDates.get(head.artist_id) ?? 0) - (folding.unlisted.has(e.id) ? 0 : 1)) : 0
+    return head ? Math.max(0, (artistDates.get(head.artist_id) ?? 0) - (countedIds.has(e.id) ? 1 : 0)) : 0
   }
   const venueFactsFor = (e: SlugUpdatedRow): boolean => {
     const v = e.venue_id ? venueById.get(e.venue_id) : undefined
     return venueHasFacts(v, venueHasStation(v))
   }
   const eventPages: MetadataRoute.Sitemap = eventPageRows.filter(e => !isLocalListing(e)
-    && eventPageIndexable({ ...e, otherDates: otherDatesFor(e), venueFacts: venueFactsFor(e) }, { duplicate: false, earlierPerformances: earlier.get(e.slug) ?? 0 })).map(e => ({
+    && eventPageIndexable({ ...e, doors_time: e.doors_time ?? doorsFromText.get(e.id) ?? null, otherDates: otherDatesFor(e), venueFacts: venueFactsFor(e) }, { duplicate: false, earlierPerformances: earlier.get(e.slug) ?? 0 })).map(e => ({
     url:             `${BASE}/events/${e.slug}`,
     lastModified:    new Date(e.page_changed_at ?? e.created_at),
     changeFrequency: 'weekly' as const,
@@ -449,7 +487,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     .map(g => ({ url: `${BASE}/cities/${encodeURIComponent(city.name)}/${g.slug}`, changeFrequency: 'daily' as const, priority: 0.7 })))
 
   // A headline story older than 90 days stays while any show it covers is still to come (pageValue.ts).
-  const upcomingEventIds = new Set(listing.keys())
+  const upcomingEventIds = new Set([...listing.values()].filter(l => LIVE_EVENT_STATUSES.includes(l.status) && l.start_date >= now).map(l => l.id))
   const newsPages: MetadataRoute.Sitemap = newsRows.filter(n => storyWorthIndexing(n, Date.now(), (n.event_ids ?? []).some(id => upcomingEventIds.has(id)))).map(n => ({
     url: `${BASE}/news/${n.slug}`,
     ...(n.published_at ? { lastModified: new Date(n.published_at) } : {}),
@@ -464,6 +502,6 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   }))
 
   const pages = { static: staticPages, news: newsPages, promoters: promoterPages, cities: cityPages, cityTypes: cityTypePages, citySeasons: citySeasonPages, cityMonths: cityMonthPages, cityGenres: cityGenrePages, thisWeek: cityThisWeekPages, thisWeekend: cityThisWeekendPages, tonight: cityTonightPages, westEnd: westEndShowPages, events: eventPages, venues: venuePages, artists: artistPages }
-  console.info('[sitemap]', JSON.stringify({ read: { events: allEventRows.length, venues: venueRows.length, artists: artistRows.length, unlisted: folding.unlisted.size, merged: folding.merged.length }, listed: Object.fromEntries(Object.entries(pages).map(([k, v]) => [k, v.length])) }))
+  console.info('[sitemap]', JSON.stringify({ read: { events: allEventRows.length, venues: venueRows.length, artists: artistRows.length, unlisted: folding.unlisted.size, merged: folding.merged.length, standAlone: standsForItself.size, doorsFromText: doorsFromText.size }, listed: Object.fromEntries(Object.entries(pages).map(([k, v]) => [k, v.length])) }))
   return Object.values(pages).flat()
 }

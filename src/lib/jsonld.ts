@@ -22,14 +22,15 @@ interface EventSchemaInput {
   priceCurrency?: string
   offerUrl?: string | null
   /**
-   * Whether tickets can be bought from the page: 'on-sale' (a seller lists the show), 'not-yet' (a seller has it but the
-   * sale opens later, see validFrom) or 'none'. Required, so no page can claim tickets by leaving it out.
+   * Where tickets can be had: 'in-stock' (we know some are left: our own tickets, counted), 'listed' (a seller has a page
+   * for the show, which doesn't say whether any are left) or 'none'. Required, so no page can claim tickets by leaving it out.
    */
-  tickets: 'on-sale' | 'not-yet' | 'none'
+  tickets: 'in-stock' | 'listed' | 'none'
   /** Free, nothing to book: just turn up. */
   freeEntry?: boolean
-  /** False when the listed time is not the show's own (premium packages): only the date is given then. */
-  startTimeKnown?: boolean
+  /** Whether startDate's time is known to be the show's start (timeTruth.ts 'start'). If not, only the date is given: a
+   *  seller's single time is often when doors open. Required, for the same reason. */
+  startTimeKnown: boolean
   performers?: string[]
   /** When tickets went (or go) on sale: the ISO start of the earliest public sale we know. Omitted when unknown. */
   validFrom?: string | null
@@ -147,14 +148,15 @@ function buildPlace(venue: NonNullable<EventSchemaInput['venue']>, geo: EventSch
  * Event markup, holding only facts we have (reworked 29 Dec 2026). Null when the show has no venue or no real date: Google
  * needs both, and a stand-in ("United Kingdom") would be untrue.
  *  - A cancelled or postponed show says so, and carries no offer.
- *  - An offer appears only when tickets can be bought, are sold out, or go on sale on a known date (then without
- *    "in stock"). Never a price or a sale date we don't hold.
+ *  - An offer appears only when there is somewhere to buy, sold out or not. It says "in stock" only when we know that,
+ *    "sold out" when the show is, and otherwise nothing. Never a price or a sale date we don't hold.
+ *  - A time is given only when it is known to be the start; otherwise the date alone, as Google asks.
  *  - The organiser is left out when unknown. The venue used to stand in for it, which we don't know to be true.
  */
 export function buildEventSchema(input: EventSchemaInput) {
   const start = new Date(input.startDate)
   if (!input.venue?.name?.trim() || Number.isNaN(start.getTime())) return null
-  const startDate = input.startTimeKnown === false ? londonDate(start) : schemaStartDate(input.startDate)
+  const startDate = input.startTimeKnown ? schemaStartDate(input.startDate) : londonDate(start)
   const end = isoOrNull(input.endDate), doors = isoOrNull(input.doorTime)
   const off = input.status === 'cancelled' || input.status === 'postponed'
   const soldOut = input.status === 'sold_out'
@@ -164,10 +166,10 @@ export function buildEventSchema(input: EventSchemaInput) {
     '@context':    'https://schema.org',
     '@type':       eventSchemaType(input.category),
     name:          input.name,
-    ...(doors && Date.parse(doors) < start.getTime() ? { doorTime: doors } : {}),
+    ...(doors && (Date.parse(doors) < start.getTime() || (!input.startTimeKnown && Date.parse(doors) === start.getTime())) ? { doorTime: doors } : {}),
     url:           input.url,
     startDate,
-    ...(end && Date.parse(end) > start.getTime() ? { endDate: schemaStartDate(input.endDate!) } : {}),
+    ...(end && Date.parse(end) > start.getTime() ? { endDate: input.startTimeKnown ? schemaStartDate(input.endDate!) : londonDate(new Date(end)) } : {}),
     description:   input.description?.trim()
       ? input.description.trim()
       : fallbackEventDescription({ name: input.name, startDate: input.startDate, venueName: input.venue.name, city: input.venue.city, status: input.status }),
@@ -178,12 +180,12 @@ export function buildEventSchema(input: EventSchemaInput) {
     ...(organizer ? { organizer: { '@type': 'Organization', name: organizer, ...(input.organizer?.url ? { url: input.organizer.url } : {}) } } : {}),
     ...(performers.length ? { performer: performers.map(name => ({ '@type': 'PerformingGroup', name })) } : {}),
     ...(input.freeEntry && !off ? { isAccessibleForFree: true } : {}),
-    ...(!off && !input.freeEntry && (soldOut || input.tickets !== 'none') ? {
+    ...(!off && !input.freeEntry && input.tickets !== 'none' ? {
       offers: {
         '@type':       'Offer',
         url:           input.offerUrl ?? input.url,
         priceCurrency: input.priceCurrency || 'GBP',
-        ...(soldOut ? { availability: 'https://schema.org/SoldOut' } : input.tickets === 'on-sale' ? { availability: 'https://schema.org/InStock' } : {}),
+        ...(soldOut ? { availability: 'https://schema.org/SoldOut' } : input.tickets === 'in-stock' ? { availability: 'https://schema.org/InStock' } : {}),
         // 0 is a real price (a free ticket); a missing one is left out; a negative one can only be bad data.
         ...(input.priceFrom != null && input.priceFrom >= 0 ? { price: input.priceFrom } : {}),
         ...(isoOrNull(input.validFrom) ? { validFrom: isoOrNull(input.validFrom) } : {}),

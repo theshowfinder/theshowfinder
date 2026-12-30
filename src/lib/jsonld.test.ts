@@ -29,7 +29,7 @@ describe('jsonLdScript', () => {
 
 describe('buildEventSchema', () => {
   const hall = { name: 'Fixture Hall', address: '1 Arena St', city: 'Derby', postcode: 'DE1 1AA' }
-  const base = { name: 'Oasis', url: 'https://www.theshowfinder.com/events/oasis', startDate: '2027-06-01T19:00:00.000Z', status: 'upcoming', tickets: 'on-sale' as const, venue: hall }
+  const base = { name: 'Oasis', url: 'https://www.theshowfinder.com/events/oasis', startDate: '2027-06-01T19:00:00.000Z', status: 'upcoming', tickets: 'in-stock' as const, startTimeKnown: true, venue: hall }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const build = (over: Partial<Parameters<typeof buildEventSchema>[0]> = {}) => buildEventSchema({ ...base, ...over }) as Record<string, any>
 
@@ -51,17 +51,20 @@ describe('buildEventSchema', () => {
       assert.doesNotMatch(s.description, /Find tickets/)
     })
 
-  test('sold out: still scheduled, offer says SoldOut, whether or not a seller lists it', () => {
-    for (const tickets of ['on-sale', 'none'] as const) {
-      const s = build({ status: 'sold_out', tickets })
-      assert.equal(s.eventStatus, 'https://schema.org/EventScheduled')
-      assert.equal(s.offers.availability, 'https://schema.org/SoldOut')
-    }
+  test('sold out: still scheduled; the offer says SoldOut where a seller lists it, and there is none where nobody does', () => {
+    const listed = build({ status: 'sold_out', tickets: 'listed' }), nobody = build({ status: 'sold_out', tickets: 'none', priceFrom: 20 })
+    for (const s of [listed, nobody]) assert.equal(s.eventStatus, 'https://schema.org/EventScheduled')
+    assert.equal(listed.offers.availability, 'https://schema.org/SoldOut')
+    assert.equal('offers' in nobody, false)
+  })
+
+  test('a seller lists it but nothing says tickets are left: an offer that makes no claim about availability', () => {
+    assert.deepEqual(build({ tickets: 'listed', priceFrom: 45 }).offers, { '@type': 'Offer', url: base.url, priceCurrency: 'GBP', price: 45 })
   })
 
   test('nobody sells it: no offer. Sale not open yet: the date it opens, not "in stock"', () => {
     assert.equal('offers' in build({ tickets: 'none', priceFrom: 20 }), false)
-    const later = build({ tickets: 'not-yet', validFrom: '2027-02-01T10:00:00Z' }).offers
+    const later = build({ tickets: 'listed', validFrom: '2027-02-01T10:00:00Z' }).offers
     assert.equal(later.validFrom, '2027-02-01T10:00:00.000Z')
     assert.equal('availability' in later, false)
   })
@@ -103,6 +106,13 @@ describe('buildEventSchema', () => {
   test('times: unknown or package times give the date only, in UK time; doors and end must make sense', () => {
     assert.equal(build({ startDate: '2027-06-01T23:00:00.000Z' }).startDate, '2027-06-02', 'midnight in London means no time is known')
     assert.equal(build({ startDate: '2027-06-01T12:00:00.000Z', startTimeKnown: false }).startDate, '2027-06-01')
+    // Two Door Cinema Club, AO Arena, 27 Jan 2027: the listed 18:00 is when the doors open.
+    const six = '2027-01-27T18:00:00.000Z'
+    const listed = build({ startDate: six, startTimeKnown: false, endDate: '2027-01-27T23:00:00.000Z' })
+    assert.equal(listed.startDate, '2027-01-27'); assert.equal(listed.endDate, '2027-01-27'); assert.equal('doorTime' in listed, false)
+    const doors = build({ startDate: six, startTimeKnown: false, doorTime: six })
+    assert.equal(doors.startDate, '2027-01-27'); assert.equal(doors.doorTime, six)
+    assert.equal(build({ startDate: '2027-06-01T23:30:00.000Z', startTimeKnown: false }).startDate, '2027-06-02', 'the UK day')
     assert.equal(build({ doorTime: '2027-06-01T18:00:00.000Z' }).doorTime, '2027-06-01T18:00:00.000Z')
     assert.equal('doorTime' in build({ doorTime: '2027-06-01T20:00:00.000Z' }), false)
     assert.equal(build({ endDate: '2027-06-01T22:00:00.000Z' }).endDate, '2027-06-01T22:00:00.000Z')

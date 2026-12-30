@@ -106,12 +106,21 @@ Both are permanent tests in `tests/release`, for event, artist, venue, city, cit
 | A failed or short lookup silently changed the sitemap (duplicates in; West End, organisers or artists out) | Any failure throws and the last good sitemap stays; events, venues and artists are checked against the database's own count |
 | News was read with one request (1,000 rows at most; 898 stories so far) | Headline stories only, read to the end |
 | Copies pointing at each other: neither page could be indexed | `listingTarget.ts` follows merges, hides and groups to the page that opens, for redirects, canonical and sitemap |
-| A removed gig's address went to any show with the same name, in any town | Only to its own run at one venue; otherwise 404 |
+| A removed gig's address went to any show with the same name, in any town | Only timed entry to a place that the address itself names (Twist Museum, The Chimney Lift) goes to the next slot; anything else is a 404 |
 | Event markup: InStock on cancelled shows, postponed shown as going ahead, the venue named as organiser | Only facts we hold (`jsonld.ts`); no offer unless there is somewhere to buy |
+| Event markup: a seller's single time given as the start (Two Door Cinema Club, AO Arena: 18:00 is doors) and any seller link given as InStock | The time only when `timeTruth.ts` says it is the start, else the date; InStock only for our own counted tickets; SoldOut only where a seller lists the show |
+| The sitemap and the page read different facts: doors times in the text, copies left standing alone when the listing they were merged into was cancelled | Same helpers and same trail for both; tested in both directions |
+
+Where the sitemap and the pages differ on purpose:
+- Season and month pages (`/cities/Hull/december-2026`) are listed only if they will still have enough shows tomorrow, because the sitemap is a day old before it is replaced.
+- Shows that have already begun leave the sitemap at once; their pages stay as they are for six hours.
+- A postponed show's page may stay in Google, but it is not put forward.
+- Artist pages are put forward from two dates (or when featured), though a page with one date and a photo may be indexed.
+- Council and tourism listings are in neither.
 | `partners`, `promoters`, `on-sale-this-week/[slug]`, `west-end/[show]`, `hot-tickets`, `gigsberg`: a failure read as "gone" or "empty" | `criticalRead`, with outage tests |
 
 New in the backlog:
 | Id | Fault | Evidence |
 |---|---|---|
-| BL-11 | `refresh_event_canonical` can pick a merged or hidden listing as the main one of a group, so the live copy is missing from every list on the site (its page and the sitemap are now right) | 25 live unmerged copies on 29 Dec |
-| BL-12 | A few merges join different shows | Candlelight "Queen" (9 Jan) into "Adele" (12 Feb), St Machar's Cathedral, Aberdeen |
+| BL-11 | `refresh_event_canonical` can pick a merged or hidden listing as the main one of a group, so the live copy is missing from every list on the site (its page and the sitemap are now right) | 25 live unmerged copies on 29 Dec. For Stage 3 |
+| BL-12 | A few merges join different shows | Candlelight "Queen" (9 Jan) into "Adele" (12 Feb), St Machar's Cathedral, Aberdeen; Candlelight "Fleetwood Mac" (6 Feb) into "Michael Jackson" (4 Dec), Southampton; "Portsmouth100: Albert Road Panorama" into "Portsmouth v Stoke City". For Stage 3 |

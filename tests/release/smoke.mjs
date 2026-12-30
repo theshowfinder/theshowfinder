@@ -10,6 +10,7 @@ import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { startFixtureDb } from './support/fixture-db.mjs'
 import * as site from './support/site-fixtures.mjs'
+import { ukDay } from './support/rows.mjs'
 
 const { EVENTS, TICKET, ORDER_ID, ORDER_TOKEN } = site
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
@@ -57,10 +58,10 @@ async function structuredData() {
   console.log('\nStructured data says what the page says')
   const of = async k => eventMarkup((await open(eventPath(EVENTS[k]))).html)
   const S = 'https://schema.org/'
-  await check('bookable show: scheduled, in stock, real venue, the promoter the seller names', async () => {
+  await check('show with sellers: scheduled, an offer that claims no stock, real venue, the promoter the seller names', async () => {
     const m = await of('compared')
-    expect(m?.eventStatus === S + 'EventScheduled' && m.offers?.availability === S + 'InStock' && Number(m.offers.price) === 25 && m.offers.url === LIVE + eventPath(EVENTS.compared), JSON.stringify(m?.offers))
-    expect(m.location.name === 'Fixture Hall' && m.location.address.postalCode === 'DE1 1AA' && m.startDate === EVENTS.compared.start_date.replace(/\.000Z$/, '.000Z') && m.organizer?.name === 'Fixture Live Ltd', JSON.stringify(m))
+    expect(m?.eventStatus === S + 'EventScheduled' && m.offers && !m.offers.availability && Number(m.offers.price) === 25 && m.offers.url === LIVE + eventPath(EVENTS.compared), JSON.stringify(m?.offers))
+    expect(m.location.name === 'Fixture Hall' && m.location.address.postalCode === 'DE1 1AA' && m.startDate === ukDay(EVENTS.compared.start_date) && m.organizer?.name === 'Fixture Live Ltd', JSON.stringify(m))
   })
   for (const [k, status] of [['cancelled', 'EventCancelled'], ['postponed', 'EventPostponed']]) await check(`${k} show: ${status}, nothing to buy, no invented organiser`, async () => {
     const m = await of(k); expect(m?.eventStatus === S + status && !m.offers && !m.organizer, JSON.stringify(m))
@@ -69,6 +70,25 @@ async function structuredData() {
   await check('sold out: SoldOut. Sale not open: its date, not "in stock"', async () => {
     const a = await of('soldOut0'), b = await of('notOnSale')
     expect(a?.offers?.availability === S + 'SoldOut' && b?.offers && !b.offers.availability && b.offers.validFrom === EVENTS.notOnSale.onsale_date, JSON.stringify([a?.offers, b?.offers]))
+  })
+  await check('sold out with nobody selling it, and an empty resale page: no offer', async () => {
+    const a = await of('soldOutNoSeller'), b = await of('emptyResale')
+    expect(a?.eventStatus === S + 'EventScheduled' && !a.offers && b && !b.offers, JSON.stringify([a, b]))
+  })
+  await check('Two Door Cinema Club: 18:00 is not called the start, in the markup or on the page', async () => {
+    const r = await open(eventPath(EVENTS.twoDoor)), m = eventMarkup(r.html), text = r.html.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<[^>]+>/g, ' ')
+    expect(m?.startDate === ukDay(EVENTS.twoDoor.start_date) && !m.doorTime && m.offers && !m.offers.availability, JSON.stringify(m))
+    expect(/Listed time/.test(text) && text.includes('18:00') && !/start(s| time)?:?\s*(at )?(18:00|6pm)/i.test(`${r.title} ${text}`), 'the page calls 18:00 the start')
+  })
+  await check('doors and a later start in the text: both given', async () => {
+    const m = await of('doorsInText'); expect(m?.startDate === EVENTS.doorsInText.start_date && Date.parse(m.doorTime) === Date.parse(m.startDate) - 3_600_000, JSON.stringify(m))
+  })
+  await check('artist page dates carry no start time, because its rows do not say what the time is', async () => {
+    const { html } = await open('/artists/the-fixture-players'); const dates = [...html.matchAll(/"startDate":"([^"]*)"/g)].map(m => m[1])
+    expect(dates.length > 2 && dates.every(d => /^\d{4}-\d\d-\d\d$/.test(d)), dates.join(' '))
+  })
+  await check('merged into a cancelled listing: sold as normal if sellers list it; no claim either way if nobody does', async () => {
+    const a = await of('relisted'), b = await of('offCopy'); expect(a?.eventStatus === S + 'EventScheduled' && a.offers && b === null, JSON.stringify([a, b]))
   })
   await check('organiser event: their name, and tickets while some are left', async () => {
     const m = await of('own'); expect(m?.organizer?.name === 'Fixture Promotions' && m.offers?.availability === S + 'InStock', JSON.stringify(m))
@@ -103,7 +123,7 @@ async function pages() {
     const ld = [...r.html.matchAll(/<script type="application\/ld\+json"[^>]*>(.*?)<\/script>/gs)].flatMap(m => JSON.parse(m[1]))
     const e = ld.flatMap(x => x['@graph'] ?? [x]).find(x => /Event/.test(x['@type']))
     expect(e, 'no Event in the structured data')
-    expect(Date.parse(e.startDate) === Date.parse(EVENTS.compared.start_date), `startDate ${e.startDate}`)
+    expect(e.startDate === ukDay(EVENTS.compared.start_date), `startDate ${e.startDate}`)
     expect(e.location?.name === 'Fixture Hall', `venue ${e.location?.name}`)
   })
   await check('package duplicate stays out of search and points at the main show', async () => {
@@ -114,7 +134,7 @@ async function pages() {
     const r = await open(eventPath(EVENTS.merged))
     expect(r.status === 308 && r.location?.endsWith(eventPath(EVENTS.compared)), `status ${r.status} to ${r.location}`)
   })
-  for (const [k, to] of [['chainOld', 'compared'], ['hiddenTwin', 'compared'], ['copyMain', 'copyKept']]) await check(`${k}: one permanent redirect, straight to the page that opens`, async () => {
+  for (const [k, to] of [['chainOld', 'compared'], ['hiddenTwin', 'compared'], ['copyMain', 'copyKept'], ['ringB', 'ringA']]) await check(`${k}: one permanent redirect, straight to the page that opens`, async () => {
     const r = await open(eventPath(EVENTS[k])), end = await open(eventPath(EVENTS[to]))
     expect(r.status === 308 && r.location?.endsWith(eventPath(EVENTS[to])) && end.status === 200, `status ${r.status} to ${r.location}, then ${end.status}`)
   })
@@ -125,9 +145,9 @@ async function pages() {
   await check('a duplicate names the main listing as canonical and is noindex', async () => {
     const r = await open(eventPath(EVENTS.duplicate)); expect(r.status === 200 && r.noindex && r.canonical === LIVE + eventPath(EVENTS.compared), `status ${r.status}, noindex ${r.noindex}, canonical ${r.canonical}`)
   })
-  await check('a removed time slot goes to its own run at that venue; a removed gig never goes to another town', async () => {
-    const slot = await open('/events/fixture-museum-ZZZZZZZZ'), gig = await open('/events/fixture-tourers-ZZZZZZZZ')
-    expect(slot.status === 308 && slot.location?.endsWith('/events/fixture-museum-AAAAAAAA') && gig.status === 404, `slot ${slot.status} to ${slot.location}; gig ${gig.status}`)
+  await check('a removed time slot goes to the place it names; a removed gig is a 404, whether two towns or two nights at one hall are left', async () => {
+    const slot = await open('/events/twist-museum-peak-ZZZZZZZZ'), gig = await open('/events/fixture-tourers-ZZZZZZZZ'), night = await open('/events/fixture-residents-ZZZZZZZZ')
+    expect(slot.status === 308 && slot.location?.endsWith('/events/twist-museum-peak-AAAAAAAA') && gig.status === 404 && night.status === 404, `slot ${slot.status} to ${slot.location}; gig ${gig.status}; night ${night.status}`)
   })
   await check('other spellings of a city address redirect permanently', async () => {
     for (const [from, to] of [['/cities/derby', '/cities/Derby'], ['/cities/derby/this-week', '/cities/Derby/this-week'], ['/cities/leeds/comedy', '/cities/Leeds/comedy']]) { const r = await open(from); expect(r.status === 308 && r.location?.endsWith(to), `${from}: ${r.status} to ${r.location}`) }
@@ -167,6 +187,16 @@ async function crawlerFiles() {
   await check('sitemap keeps the shows a wrong rule would drop', async () => {
     for (const k of ['copyKept', 'stubhubPriced', 'notOnSale', 'tourDate', 'westEnd0', 'soldOut0', 'runA']) if (k !== 'runA') expect(urls.includes(LIVE + eventPath(EVENTS[k])), `${k} is missing`)
     for (const p of ['/west-end/fixture-phantom-savoy-theatre', '/hot-tickets', '/promoters/fixture-promotions', '/cities/Leeds/comedy']) expect(urls.some(u => u.startsWith(LIVE + p)), `${p} is missing: ${urls.filter(u => u.includes(p.split('/')[1])).join(' ')}`)
+  })
+  await check('the other way round: every event page that asks to be indexed is in the sitemap', async () => {
+    const missing = []
+    for (const e of Object.values(EVENTS)) {
+      if (OUTAGE_ONLY.test(e.slug)) continue
+      const r = await open(eventPath(e)), eligible = r.status === 200 && !r.noindex && r.canonical === LIVE + eventPath(e)
+      if (e === EVENTS.postponed) { expect(eligible && !urls.includes(LIVE + eventPath(e)), 'a postponed show: its page may stay in the index, but it is not put forward (deliberate)'); continue }
+      if (eligible !== urls.includes(LIVE + eventPath(e))) missing.push(`${e.slug} (${eligible ? 'not listed' : `listed, ${r.status}`})`)
+    }
+    expect(!missing.length, missing.join('; '))
   })
   await check('EVERY sitemap address opens, is indexable and is its own canonical', async () => {
     const bad = []

@@ -22,8 +22,8 @@ const T = (name: string) => fx.db.tables[name] as any[]
 
 test('each kind of event is in or out for its own reason', async () => {
   const p = await paths()
-  const inside = ['compared', 'matinee', 'evening', 'own', 'tourDate', 'stubhubPriced', 'copyKept', 'notOnSale', 'westEnd0', 'soldOut0']
-  const outside = { duplicate: 'grouped copy', merged: 'redirects', chainOld: 'redirects', copyMain: 'redirects', hiddenTwin: 'redirects', hiddenAlone: '404', cancelled: 'cancelled', vanished: 'cancelled', postponed: 'postponed', past: 'over', parking: 'add-on, 404', runA: 'one seller, nothing added: noindex' }
+  const inside = ['compared', 'matinee', 'evening', 'own', 'tourDate', 'stubhubPriced', 'copyKept', 'notOnSale', 'westEnd0', 'soldOut0', 'doorsInText', 'relisted', 'ringA']
+  const outside = { duplicate: 'grouped copy', merged: 'redirects', chainOld: 'redirects', copyMain: 'redirects', hiddenTwin: 'redirects', hiddenAlone: '404', cancelled: 'cancelled', vanished: 'cancelled', postponed: 'postponed', past: 'over', parking: 'add-on, 404', runA: 'one seller, nothing added: noindex', outdoorsInText: 'the text gives no doors time: noindex', ringB: 'redirects to its twin', relistedOld: 'cancelled', offCopy: 'council listing' }
   for (const k of inside) assert.ok(p.includes(`/events/${E[k].slug}`), `${k} is missing`)
   for (const [k, why] of Object.entries(outside)) assert.ok(!p.includes(`/events/${E[k].slug}`), `${k} is listed (${why})`)
   assert.equal(new Set(p).size, p.length)
@@ -38,6 +38,12 @@ test('merged artists and venues are left out; an artist page with nothing on is 
   const p = await paths()
   for (const x of ['/artists/merged-away', '/artists/packages-only', '/venues/old-hall', '/artists/the-resting-band', '/venues/quiet-hall-derby']) assert.ok(!p.includes(x), x)
   assert.ok(p.includes('/artists/the-fixture-players') && p.includes('/venues/fixture-hall-derby'))
+})
+
+test('a copy merged into a show that began in the last few hours still redirects there, so it is not listed', async () => {
+  const began = event({ id: uuid(330), slug: 'began', title: 'Began', venue_id: uuid(1), start_date: new Date(Date.now() - 3_600_000).toISOString() })
+  T('events').push(began, event({ id: uuid(331), slug: 'began-copy', title: 'Began', venue_id: uuid(1), merged_into: began.id, start_date: new Date(Date.now() + 3_600_000).toISOString(), tickets_url: 'https://a', see_tickets_affiliate_url: 'https://b' }))
+  assert.ok(!(await paths()).includes('/events/began-copy'))
 })
 
 // Every list the sitemap is built from. Before 29 Dec 2026 five of these failed quietly: duplicates and hidden pages

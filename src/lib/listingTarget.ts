@@ -7,6 +7,7 @@
 import { isListingAddon } from './listingAddons.ts'
 import { isEventPast } from './pastEvents.ts'
 import { LIVE_EVENT_STATUSES } from './listedEvents.ts'
+import { isAttraction } from './eventMix.ts'
 
 export interface ListingRow {
   id: string
@@ -28,24 +29,34 @@ export function hiddenTwinId(reason: string | null | undefined): string | null {
 /**
  * The listing whose page opens (200) when someone is sent to `id`, or null when there is none: gone, an add-on, not
  * live, already past, or hidden with nothing kept. A copy merged into a page that no longer opens stands on its own.
+ * Copies merged into each other would each send visitors to the other, so one of them (the lowest id) is the page.
  */
-export async function openListing(id: string, get: (id: string) => Promise<ListingRow | null> | ListingRow | null, seen: Set<string> = new Set()): Promise<ListingRow | null> {
-  if (seen.has(id)) return null
-  seen.add(id)
-  const row = await get(id)
-  if (!row || isListingAddon(row.title) || !LIVE_EVENT_STATUSES.includes(row.status) || isEventPast(row.start_date)) return null
-  if (row.hidden) return row.twin ? openListing(row.twin, get, seen) : null
-  if (row.merged_into) return (await openListing(row.merged_into, get, seen)) ?? row
-  return row
+export async function openListing(id: string, get: (id: string) => Promise<ListingRow | null> | ListingRow | null): Promise<ListingRow | null> {
+  const trail: ListingRow[] = []
+  const standsAlone = (rows: ListingRow[]) => rows.findLast(r => !r.hidden) ?? null
+  for (let next = id; ;) {
+    const loop = trail.findIndex(r => r.id === next)
+    if (loop >= 0) return trail.slice(loop).filter(r => !r.hidden).sort((a, b) => a.id < b.id ? -1 : 1)[0] ?? standsAlone(trail)
+    const row = await get(next)
+    if (!row || isListingAddon(row.title) || !LIVE_EVENT_STATUSES.includes(row.status) || isEventPast(row.start_date)) return standsAlone(trail)
+    const onward = row.hidden ? row.twin : row.merged_into
+    if (!onward) return row.hidden ? standsAlone(trail) : row
+    trail.push(row)
+    next = onward
+  }
 }
 
+const slugOf = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
+
 /**
- * Where an address whose listing was removed may go: only another performance of the same run, i.e. the listings with
- * exactly that name (slug = name + 8-character id) are two or more dates at ONE venue (a timed attraction, a theatre
- * run). One name at several venues is a tour, and a single date may be a different show: those stay a 404.
+ * Where an address whose listing was removed may go. The listing is gone, so its venue and date are not known, and
+ * other dates with the same name prove nothing: a tour can have two nights left in one town (review, 30 Dec 2026).
+ * Only the address itself is evidence. It is enough for timed entry to a place that the listing is named after
+ * ("Twist Museum - ..." at Twist Museum): every slot is entry to that same place. Anything else stays a 404.
  */
-export function sameRunSlug(stem: string, rows: Array<{ slug: string; venue_id: string | null }>): string | null {
+export function sameRunSlug(stem: string, rows: Array<{ slug: string; title: string; venue: { name: string } | null }>): string | null {
   const same = rows.filter(r => r.slug.length === stem.length + 9 && r.slug.startsWith(`${stem}-`))
-  if (same.length < 2 || !same[0].venue_id || same.some(r => r.venue_id !== same[0].venue_id)) return null
-  return same[0].slug
+  const first = same[0], place = slugOf(first?.venue?.name ?? '')
+  if (!place || !`${stem}-`.startsWith(`${place}-`) || same.some(r => slugOf(r.venue?.name ?? '') !== place)) return null
+  return isAttraction({ title: first.title, venue_name: first.venue!.name }) ? first.slug : null
 }

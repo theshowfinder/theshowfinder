@@ -65,7 +65,7 @@ import { dropDuplicateEvents } from '@/lib/listedEvents'
 import { isSeeTicketsRunPage } from '@/lib/seeTicketsWestEnd'
 import { isEventPast } from '@/lib/pastEvents'
 import { isListingAddon } from '@/lib/listingAddons'
-import { parseDoorsTime } from '@/lib/doorsTime'
+import { doorsTimeOf } from '@/lib/doorsTime'
 import { parseFinishTime, parseActTimes, type ActTime } from '@/lib/showTimes'
 import ClaimTickets from '@/components/tickets/ClaimTickets'
 import OrganiserEventStats from '@/components/OrganiserEventStats'
@@ -171,7 +171,7 @@ const getEvent = cache(async (slug: string): Promise<EventDetail | null> => {
   event.details = event.details ?? null
   if (event.venue) event.venue.details = event.venue.details ?? null
   // The feed rarely fills doors_time, but the listing text often says it ("DOORS: 19:00 START: 20:00").
-  event.doors_time = event.doors_time ?? parseDoorsTime(`${event.description ?? ''} ${event.details ? JSON.stringify(event.details) : ''}`, event.start_date)
+  event.doors_time = doorsTimeOf(event)
   // Finish time and act times only when the listing states them (Chris, 18 Dec 2026: no misleading set times).
   const listingText = `${event.description ?? ''} ${event.details ? JSON.stringify(event.details) : ''}`
   const startHHMM = londonTimeOrNull(event.start_date)
@@ -563,14 +563,14 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
       const hits = (found ?? []).filter(e => e.ticketmaster_id?.endsWith(tail) && e.slug !== slug)
       if (hits.length === 1) permanentRedirect(`/events/${hits[0].slug}`)
     }
-    // A removed time slot of an attraction or theatre run: send visitors and Google to its next performance rather than
-    // a 404. About 980 of the 990 "not found" pages in Search Console (Nov 2026) were removed Twist Museum / Chimney
-    // Lift time slots. Only within one run at one venue (sameRunSlug): an act's gig in another town is not the same show.
+    // A removed time slot of an attraction: send visitors and Google to its next slot rather than a 404. About 980 of
+    // the 990 "not found" pages in Search Console (Nov 2026) were removed Twist Museum / Chimney Lift time slots. Only
+    // where the address itself names the place (sameRunSlug): anything else could be another show or town, so a 404.
     const stem = slug.replace(/-[A-Za-z0-9_-]{8}$/, '')
     if (stem !== slug && stem.length >= 6) {
-      const { data: same } = await criticalRead(`removed event ${slug}`, db => db.from('events').select('slug, venue_id')
+      const { data: same } = await criticalRead(`removed event ${slug}`, db => db.from('events').select('slug, title, venue:venues(name)')
         .like('slug', `${stem.replace(/[%_\\]/g, '\\$&')}-________`).in('status', LIVE_EVENT_STATUSES).gte('start_date', new Date().toISOString())
-        .order('start_date', { ascending: true }).limit(200)) as unknown as { data: Array<{ slug: string; venue_id: string | null }> | null }
+        .order('start_date', { ascending: true }).limit(200)) as unknown as { data: Array<{ slug: string; title: string; venue: { name: string } | null }> | null }
       const next = sameRunSlug(stem, same ?? [])
       if (next && next !== slug) permanentRedirect(`/events/${next}`)
     }
@@ -593,9 +593,11 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
 
   // Merged into another listing of the same show (src/lib/venueFamilyMerge.ts): send visitors and search engines
   // there, while that listing is still live. If it is not, this page stands on its own again.
+  let keptIsOff = false   // the listing it was merged into is cancelled or postponed
   if (event.merged_into) {
     const kept = await openListing(event.merged_into, readListing)
     if (kept && kept.slug !== slug) permanentRedirect(`/events/${kept.slug}`)
+    keptIsOff = ['cancelled', 'postponed'].includes((await readListing(event.merged_into))?.status ?? '')
   }
 
   // A show that has already happened: say so plainly and point at what is still on,
@@ -847,24 +849,26 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
 
   const canonicalUrl = `https://www.theshowfinder.com/events/${event.slug}`
   // Search engines are told only what a visitor could check on this page (jsonld.ts). Somewhere to buy means a seller
-  // that lists this show, or our own tickets with some left: a "Search resale" button is not a seller.
+  // that lists this show, or our own tickets with some left. A "Search resale" button is not a seller, nor is a Gigsberg
+  // page its last check found empty. Only our own tickets are counted, so only they are ever called "in stock": a
+  // seller's link says the show is listed, not that any are left.
   const nowISO = new Date().toISOString()
   const ourTicketsLeft = onSaleTypes.some(t => t.sold < t.capacity && (!t.sales_start || t.sales_start <= nowISO) && (!t.sales_end || t.sales_end > nowISO))
-  const hasSeller = primary.length > 0 || sellerResale.length > 0 || !!ownTicketUrl || ourTicketsLeft || (isOrganiserListing && !!localListingUrl)
+  const hasSeller = [...primary, ...sellerResale].some(s => s.name !== 'Gigsberg' || event.gigsberg_inventory_status !== 'no_inventory') || !!ownTicketUrl || ourTicketsLeft || (isOrganiserListing && !!localListingUrl)
   const saleOpens = saleDateUnreliable ? earliestOnSale(event.presale_start) : earliestOnSale(event.presale_start, event.public_onsale_start, event.onsale_date)
-  const saleNotOpen = !!saleOpens && saleOpens > nowISO && sellerResale.length === 0 && !ourTicketsLeft
-  // Taken off because it vanished from Ticketmaster: neither "cancelled" nor "going ahead" is known, so say neither.
-  const eventSchema = vanishedOnly ? null : buildEventSchema({
+  // Taken off because it vanished from Ticketmaster, or a copy nobody sells of a listing that is off: neither "cancelled"
+  // nor "going ahead" is known, so say neither.
+  const eventSchema = vanishedOnly || (keptIsOff && !hasSeller) ? null : buildEventSchema({
     name:          event.title,
     url:           canonicalUrl,
     startDate:     event.start_date,
-    startTimeKnown: pageTimeKind !== 'premium',   // a package's time is its arrival time, not the show's
+    startTimeKnown: pageTimeKind === 'start',   // a seller's single time may be the doors, a package's its arrival time
     endDate:       event.end_date,
     description:   event.description,
     image:         imageUrl,
     status:        event.status,
     venue:         event.venue ? { ...event.venue, city: venueTownFor(event.venue, event.source) ?? event.venue.city } : event.venue,
-    tickets:       !hasSeller ? 'none' : saleNotOpen ? 'not-yet' : 'on-sale',
+    tickets:       ourTicketsLeft ? 'in-stock' : hasSeller ? 'listed' : 'none',
     freeEntry,
     priceFrom:     event.price_from,
     priceCurrency: event.currency,
