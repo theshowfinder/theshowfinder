@@ -7,17 +7,19 @@
 // Ticketmaster. They are stored with category 'local' and events.source = '<city>_council'.
 //
 // Keeping it clean: a ledger (local_event_urls) remembers every page already read so a large sitemap is worked
-// through once and afterwards only new and due pages are fetched. An event whose own page returns 404/410, or is
-// marked cancelled, is set to status 'cancelled' (reversible: if the site lists it again the next sweep restores it).
-// Removal is capped per source per run, and a site where most checked pages vanish at once is treated as "the site
-// changed", not "the events went", and nothing is removed.
+// through once and afterwards only new and due pages are fetched.
+//
+// Status (Stage 3B, 31 Dec 2026). Only a page that SAYS cancelled or postponed changes a status. A page that has gone,
+// is not in the list any more, moved out of our area or could not be read says nothing: the event keeps its last
+// confirmed status and is reported. A listing here never undoes a cancellation it did not make itself (statusHold.ts),
+// and never brings back a show its seller has cancelled. What could not be read or written is counted, never hidden.
 import { keepResolvedTimes } from './timeResolve.ts'
 import { createHash } from 'crypto'
 import { createAdminClient } from '@/lib/supabase/admin'
 import type { EventStatus } from './types/database'
 import { eventFromHtml, isHtmlParser } from './localEventHtml'
 import {
-  eventFromPage, eventsFromPage, lastStart, pickPerformance, withSimpleviewDetails, eveningIfAmTypo, parseSitemap, matchesDetailPattern, chooseUrlsToFetch, isPastStart, parseRobots, robotsAllows, startOfUkDayIso,
+  eventFromPage, eventsFromPage, lastStart, pickPerformance, storedKey, withSimpleviewDetails, eveningIfAmTypo, parseSitemap, matchesDetailPattern, chooseUrlsToFetch, isPastStart, parseRobots, robotsAllows, startOfUkDayIso,
   type RobotsRules,
   type ScrapedLocalEvent, type SitemapEntry, type LedgerRow,
 } from './localEventParsing'
@@ -26,6 +28,7 @@ import { isSameShow } from './venueFamily'
 import { canonicalVenueId, findSameVenueInCity } from './venueAlias'
 import { ukDate } from './ukTime'
 import { cleanThirdPartyLink } from './ownLinkAffiliate'
+import { isStatedOff, statusChange } from './statusHold'
 import { isTownOnlyVenue, venueFromTitle } from './townOnlyVenue'
 
 type DbClient = ReturnType<typeof createAdminClient>
@@ -74,8 +77,8 @@ export interface SourceStats {
   duplicates: number      // already on the site as a ticketed show
   noEvent: number
   past: number
-  gone: number            // event pages that returned 404/410 (event cancelled in live mode)
-  cancelled: number       // events set to cancelled this run
+  gone: number            // event pages that returned 404/410. Not a cancellation: the event keeps its status
+  cancelled: number       // events whose page says cancelled, set this run
   restored: number
   errors: number
   unseenLeft: number      // discovered pages not yet read (a large sitemap is worked through over several runs)
@@ -84,6 +87,12 @@ export interface SourceStats {
   crawlDelaySec?: number | null
   stoppedEarly: boolean
   detail?: string
+  outcome?: 'ok' | 'partial' | 'failed'   // ok: list read in full, every page read, every write done
+  writeErrors?: number
+  heldOff?: number        // the page lists it as on; we hold it as cancelled or postponed. For a person
+  sellerCancelled?: number // not added: its seller has cancelled it
+  outOfArea?: number      // listed here before, now too far from every city we cover: left as it is, for a person
+  heldOffTitles?: string[]
   goneTitles: string[]
   performances?: number   // performances read from pages that list several (one row each)
   aliases?: number        // pages reached under a second address and skipped
@@ -280,51 +289,70 @@ async function findOrCreateVenue(db: DbClient, ev: ScrapedLocalEvent, city: stri
  * match counts. The old check only looked 4 hours either side, so a listing with no time (stored as midnight) never
  * met the 7.30pm Ticketmaster show and was added again.
  */
-async function isAlreadyListed(db: DbClient, ev: ScrapedLocalEvent, city: string): Promise<boolean> {
+async function isAlreadyListed(db: DbClient, ev: ScrapedLocalEvent, city: string): Promise<'listed' | 'seller-cancelled' | null> {
   const dayStart = startOfUkDayIso(Date.parse(ev.startDate))
   const dayEnd = new Date(Date.parse(dayStart) + 26 * 3_600_000).toISOString()   // covers a 25-hour clock-change day
-  const { data } = await (db as unknown as Loose)
+  const { data, error } = await (db as unknown as Loose)
     .from('events')
-    .select('id, title, start_date, source_url, venue:venues!inner(name, city, postcode, lat, lng), artists:event_artists(artist:artists(id, name))')
+    .select('id, title, start_date, source, source_url, status, gone:details->>removed_from_ticketmaster_at, venue:venues!inner(name, city, postcode, lat, lng), artists:event_artists(artist:artists(id, name))')
     .ilike('venue.city', city)
-    .in('status', ['upcoming', 'on_sale', 'sold_out'])
     .is('merged_into', null)
     .gte('start_date', dayStart)
     .lt('start_date', dayEnd)
     .limit(500)
+  if (error) throw new Error(`could not check for a copy: ${error.message}`)   // unknown is not "new"
   const mine = { id: 'new', title: ev.title, start_date: ev.startDate, venue: { name: ev.venueName, city, postcode: ev.postcode, lat: ev.lat, lng: ev.lng } }
-  type Row = { id: string; title: string; start_date: string; source_url: string | null; venue: { name: string; city: string; postcode: string | null; lat: number | null; lng: number | null } | null; artists: Array<{ artist: { id: string; name: string | null } | null }> | null }
-  return ((data ?? []) as Row[]).some(r => r.venue && r.source_url !== ev.sourceUrl && ukDate(r.start_date) === ukDate(ev.startDate) && isSameShow(mine, { id: r.id, title: r.title, start_date: r.start_date, venue: r.venue, artists: (r.artists ?? []).flatMap(a => a.artist ? [a.artist] : []) }) === 'strong')
+  type Row = { id: string; title: string; start_date: string; source: string | null; source_url: string | null; status: string; gone: string | null; venue: { name: string; city: string; postcode: string | null; lat: number | null; lng: number | null } | null; artists: Array<{ artist: { id: string; name: string | null } | null }> | null }
+  const same = ((data ?? []) as Row[]).filter(r => r.venue && r.source_url !== ev.sourceUrl && ukDate(r.start_date) === ukDate(ev.startDate) && isSameShow(mine, { id: r.id, title: r.title, start_date: r.start_date, venue: r.venue, artists: (r.artists ?? []).flatMap(a => a.artist ? [a.artist] : []) }) === 'strong')
+  if (same.some(r => ['upcoming', 'on_sale', 'sold_out'].includes(r.status))) return 'listed'
+  // Its seller has it as cancelled or postponed. (Another listing site's copy, or one that only vanished, says nothing.)
+  return same.some(r => isStatedOff(r.status) && !/_council$/.test(r.source ?? '') && !r.gone) ? 'seller-cancelled' : null
 }
 
-async function upsertLocalEvent(db: DbClient, ev: ScrapedLocalEvent, source: LocalEventSource, city: string): Promise<'written' | 'error'> {
+interface HeldRow { id: string; title: string; status: string; source_url: string; start_date: string; doors_time: string | null; details: Record<string, unknown> | null }
+
+/** The start to keep for a row we hold: one set by hand or found on a seller's page stays while the day agrees. */
+function keptTimes(row: HeldRow, startDate: string): { start_date: string } {
+  const ukDay = (iso: string) => new Date(Date.parse(iso)).toLocaleDateString('en-CA', { timeZone: 'Europe/London' })
+  const sameDay = ukDay(row.start_date) === ukDay(startDate)
+  const noTime = /T00:00/.test(new Date(Date.parse(startDate)).toLocaleString('sv-SE', { timeZone: 'Europe/London' }).replace(' ', 'T'))
+  if (sameDay && (noTime || row.details?.time_source)) return { start_date: row.start_date }
+  return { start_date: keepResolvedTimes({ start_date: row.start_date, doors_time: row.doors_time }, { start_date: startDate, doors_time: null }).start_date }
+}
+
+async function writeLocalEvent(db: DbClient, ev: ScrapedLocalEvent, source: LocalEventSource, city: string, row: HeldRow | undefined, stats: SourceStats): Promise<'written' | 'error'> {
+  const loose = db as unknown as Loose, now = new Date().toISOString()
   const venueId = await findOrCreateVenue(db, ev, city)
   if (!venueId) return 'error'
-
-  const idSuffix = createHash('md5').update(ev.sourceUrl).digest('hex').slice(0, 8)
-  const slug = `${slugify(ev.title)}-${idSuffix}`
-  const { error } = await db.from('events').upsert(
-    {
-      title: ev.title,
-      slug,
-      description: ev.description,
-      category: ev.category ?? 'local',   // the page's own event type when it states one (localEventParsing.categoryFromSchema)
-      venue_id: venueId,
-      start_date: ev.startDate,
-      ...(ev.endDate !== undefined ? { end_date: ev.endDate } : {}),
-      image_url: ev.imageUrl,
-      currency: 'GBP',
-      own_ticket_url: cleanThirdPartyLink(ev.ticketUrl),
-      status: ev.status as EventStatus,
-      is_featured: false,
-      source: source.event_source,
-      source_url: ev.sourceUrl,
-      last_synced_at: new Date().toISOString(),
-    },
-    { onConflict: 'source_url' },
-  )
+  const fields = {
+    title: ev.title,
+    description: ev.description,
+    category: ev.category ?? 'local',   // the page's own event type when it states one (localEventParsing.categoryFromSchema)
+    venue_id: venueId,
+    ...(ev.endDate !== undefined ? { end_date: ev.endDate } : {}),
+    image_url: ev.imageUrl,
+    own_ticket_url: cleanThirdPartyLink(ev.ticketUrl),
+    last_synced_at: now,
+  }
+  const by = `council/${source.event_source}|${source.key}`
+  let error: { message: string } | null
+  if (row) {
+    const status = statusChange(row, ev.status, by, 'council', now)
+    if (status.held) { stats.heldOff = (stats.heldOff ?? 0) + 1; (stats.heldOffTitles ??= []).push(row.title.slice(0, 80)); stats.heldOffTitles.length = Math.min(15, stats.heldOffTitles.length) }
+    // The status is written only when it changes: a listing's "on" does not take back a seller's "sold out".
+    ({ error } = await loose.from('events').update({ ...fields, ...keptTimes(row, ev.startDate), ...(status.write ?? {}) }).eq('id', row.id))
+  } else {
+    const idSuffix = createHash('md5').update(ev.sourceUrl).digest('hex').slice(0, 8)
+    const off = isStatedOff(ev.status)
+    ;({ error } = await loose.from('events').insert({
+      ...fields, slug: `${slugify(ev.title)}-${idSuffix}`, start_date: ev.startDate, currency: 'GBP', status: ev.status as EventStatus, is_featured: false,
+      source: source.event_source, source_url: ev.sourceUrl,
+      ...(off ? { details: { status_said: { said: ev.status, by, at: now } } } : {}),
+    }))
+  }
   if (error) {
-    console.error(`[local-events] event upsert failed for "${ev.title}" (${ev.sourceUrl}): ${error.message}`)
+    stats.writeErrors = (stats.writeErrors ?? 0) + 1
+    console.error(`[local-events] event write failed for "${ev.title}" (${ev.sourceUrl}): ${error.message}`)
     return 'error'
   }
   return 'written'
@@ -336,7 +364,8 @@ async function loadLedger(loose: Loose, sourceKey: string): Promise<Map<string, 
   const map = new Map<string, LedgerRow>()
   for (let from = 0; ; from += 1000) {
     const { data, error } = await loose.from('local_event_urls').select('url, state, checked_at, start_date').eq('source_key', sourceKey).range(from, from + 999)
-    if (error || !data || data.length === 0) break
+    if (error) throw new Error(`could not read the page ledger: ${error.message}`)
+    if (!data || data.length === 0) break
     for (const r of data as Array<LedgerRow & { url: string }>) map.set(r.url, { state: r.state, checked_at: r.checked_at, start_date: r.start_date })
     if (data.length < 1000) break
   }
@@ -350,16 +379,15 @@ async function writeLedger(loose: Loose, sourceKey: string, rows: Array<{ url: s
   if (error) console.error(`[local-events] ledger write failed for ${sourceKey}: ${error.message}`)
 }
 
-/** source_urls already on the site for this source (so an event we already list is refreshed, never mistaken for a duplicate). */
-async function loadExistingUrls(loose: Loose, source: LocalEventSource): Promise<Set<string>> {
-  const out = new Set<string>()
+/** The rows this site gave us, by address. Throws when they cannot all be read: a row we failed to see is not new. */
+async function loadHeld(loose: Loose, source: LocalEventSource): Promise<Map<string, HeldRow>> {
+  const out = new Map<string, HeldRow>()
   for (let from = 0; ; from += 1000) {
-    const { data } = await loose.from('events').select('source_url').eq('source', source.event_source).like('source_url', `${source.base_url}%`).range(from, from + 999)
-    if (!data || data.length === 0) break
-    for (const r of data as Array<{ source_url: string | null }>) if (r.source_url) out.add(r.source_url)
-    if (data.length < 1000) break
+    const { data, error } = await loose.from('events').select('id, title, status, source_url, start_date, doors_time, details').eq('source', source.event_source).like('source_url', `${source.base_url}%`).order('id').range(from, from + 999)
+    if (error) throw new Error(`could not read the events we hold: ${error.message}`)
+    for (const r of (data ?? []) as HeldRow[]) out.set(r.source_url, r)
+    if ((data ?? []).length < 1000) return out
   }
-  return out
 }
 
 // ── Settings shared by every source ──────────────────────────────────────────
@@ -379,16 +407,16 @@ function emptyStats(mode: Settings['mode'], action: SourceStats['action']): Sour
   }
 }
 
-/** Shared by refresh and clean: set one event to cancelled (live mode only, within the per-run cap). */
-async function cancelEvent(loose: Loose, id: string, title: string, stats: SourceStats, settings: Settings): Promise<void> {
+/** A page of an event we list has gone. Counted and named for a person; the event itself is not touched. */
+function noteGone(title: string, stats: SourceStats): void {
   stats.gone++
   if (stats.goneTitles.length < 15) stats.goneTitles.push(title.slice(0, 80))
-  if (settings.mode === 'live' && stats.cancelled < settings.cap) {
-    stats.cancelled++   // counted before the write so parallel checks cannot overshoot the cap
-    await loose.from('events').update({ status: 'cancelled', last_synced_at: new Date().toISOString() }).eq('id', id)
-  } else if (settings.mode === 'live') {
-    stats.detail = `removal cap of ${settings.cap} per run reached; the rest are removed on the next run`
-  }
+}
+
+/** ok only when the whole list and every page tried were read, and every write was done. */
+function outcomeOf(stats: SourceStats): NonNullable<SourceStats['outcome']> {
+  if (stats.discovered === 0 && stats.errors > 0) return 'failed'
+  return stats.errors || stats.writeErrors || stats.stoppedEarly || (stats.action === 'refresh' && !stats.listComplete) ? 'partial' : 'ok'
 }
 
 // ── Refresh one source ───────────────────────────────────────────────────────
@@ -407,7 +435,9 @@ async function refreshSource(db: DbClient, source: LocalEventSource, settings: S
   }
 
   const ledger = await loadLedger(loose, source.key)
-  const existingUrls = await loadExistingUrls(loose, source)
+  const held = await loadHeld(loose, source)
+  const rowsOf = new Map<string, HeldRow[]>()   // by page: one page can hold several performances
+  for (const r of held.values()) { const k = r.source_url.split('#')[0]; const l = rowsOf.get(k); if (l) l.push(r); else rowsOf.set(k, [r]) }
   // Respect robots.txt: skip pages the site asks crawlers not to read, and keep to its Crawl-delay
   // (one page at a time with that pause) so the sweep never hammers a small site.
   const robots = await loadRobots(source.base_url)
@@ -423,7 +453,7 @@ async function refreshSource(db: DbClient, source: LocalEventSource, settings: S
   const written = new Set<string>()
   const refreshed = new Set<string>()   // event rows written this run (not re-checked again below)
   const discovered = new Set(found.entries.map(e => e.url))
-  let knownChecked = 0, knownGone = 0, breakerTripped = false
+  let knownChecked = 0, knownGone = 0
   for (let i = 0; i < toFetch.length; i += concurrency) {
     if (Date.now() > deadline) { stats.stoppedEarly = true; break }
     const batch = toFetch.slice(i, i + concurrency)
@@ -436,17 +466,12 @@ async function refreshSource(db: DbClient, source: LocalEventSource, settings: S
       if (wasEvent) knownChecked++
       if (page.status === 404 || page.status === 410) {
         ledgerRows.push({ url: page.url, state: 'gone' })
-        const { data: ex } = await loose.from('events').select('id, title, status').eq('source_url', page.url).maybeSingle()
-        const row = ex as { id: string; title: string; status: string } | null
-        if (row && LIVE_STATUSES.includes(row.status)) {
-          knownGone++
-          // Systemic breaker: most known events vanishing together means the site changed shape, not that the events went.
-          if (knownChecked >= 10 && knownGone / knownChecked > 0.6) breakerTripped = true
-          if (breakerTripped) { stats.gone++; stats.detail = 'most known events returned 404 at once; assuming the site changed, nothing removed'; return }
-          await cancelEvent(loose, row.id, row.title, stats, settings)
-        } else {
-          stats.gone++
-        }
+        const rows = (rowsOf.get(page.url.split('#')[0]) ?? []).filter(r => LIVE_STATUSES.includes(r.status) && Date.parse(r.start_date) > now)
+        if (!rows.length) { stats.gone++; return }
+        knownGone++
+        for (const r of rows) noteGone(r.title, stats)
+        // Most known pages vanishing together means the site changed shape. Nothing is removed either way; this says why.
+        if (knownChecked >= 10 && knownGone / knownChecked > 0.6) stats.detail = 'most known events returned 404 at once; assuming the site changed, nothing removed'
         return
       }
       if (!page.body) {   // timeout / 403 / 5xx: say nothing, look again next time
@@ -458,7 +483,7 @@ async function refreshSource(db: DbClient, source: LocalEventSource, settings: S
 
       // The same page reached under a second address (Derby LIVE /derby-live/whats-on/x/?i=… redirects to /whats-on/x/):
       // read once, under the address the site itself uses, so one show can never become two records.
-      if (page.finalUrl && page.finalUrl !== page.url && (existingUrls.has(page.finalUrl) || discovered.has(page.finalUrl))) {
+      if (page.finalUrl && page.finalUrl !== page.url && (held.has(page.finalUrl) || discovered.has(page.finalUrl))) {
         stats.duplicates++
         stats.aliases = (stats.aliases ?? 0) + 1
         ledgerRows.push({ url: page.url, state: 'noevent' })
@@ -473,10 +498,10 @@ async function refreshSource(db: DbClient, source: LocalEventSource, settings: S
       if (all.length > 1) stats.performances = (stats.performances ?? 0) + upcoming.length
 
       const city = resolveEventCity(upcoming[0].city, source.city, { lat: upcoming[0].lat, lng: upcoming[0].lng })
-      if (!city) {   // too far from every city we cover: not shown (and taken down if an earlier run had listed it)
+      if (!city) {   // too far from every city we cover: not added. One we listed before is reported, not cancelled
         stats.noEvent++
+        if (rowsOf.has(page.url.split('#')[0])) stats.outOfArea = (stats.outOfArea ?? 0) + 1
         ledgerRows.push({ url: page.url, state: 'noevent', start_date: last })
-        if (existingUrls.has(page.url) && settings.mode === 'live') await loose.from('events').update({ status: 'cancelled', last_synced_at: new Date().toISOString() }).eq('source_url', page.url)
         return
       }
       let wroteAny = false, failed = false
@@ -486,8 +511,15 @@ async function refreshSource(db: DbClient, source: LocalEventSource, settings: S
         const key = `${source.event_source}|${ev.title.toLowerCase().replace(/[^a-z0-9]+/g, '')}|${all.length > 1 ? ev.startDate.slice(0, 16) : ev.startDate.slice(0, 10)}`
         if (seen.has(key)) { stats.duplicates++; continue }
         seen.add(key)
-        if (!existingUrls.has(ev.sourceUrl) && await isAlreadyListed(db, ev, city)) { stats.duplicates++; continue }
-        if (await upsertLocalEvent(db, ev, source, city) === 'written') { stats.events++; wroteAny = true; refreshed.add(ev.sourceUrl) } else { failed = true }
+        const pageRows = [...(rowsOf.get(page.url.split('#')[0]) ?? []), ...(ev.performanceKey && held.has(ev.performanceKey) ? [held.get(ev.performanceKey)!] : [])]
+        ev.sourceUrl = storedKey(ev, page.url, pageRows)
+        const row = held.get(ev.sourceUrl)
+        try {
+          const copy = row ? null : await isAlreadyListed(db, ev, city)
+          if (copy === 'listed') { stats.duplicates++; continue }
+          if (copy === 'seller-cancelled') { stats.sellerCancelled = (stats.sellerCancelled ?? 0) + 1; continue }
+          if (await writeLocalEvent(db, ev, source, city, row, stats) === 'written') { stats.events++; wroteAny = true; refreshed.add(ev.sourceUrl) } else { failed = true }
+        } catch (e) { failed = true; console.error(`[local-events] ${source.key} "${ev.title}": ${e instanceof Error ? e.message : e}`) }
       }
       if (failed) stats.errors++
       // The ledger keeps the LAST performance, so the page is re-checked until the run is over (chooseUrlsToFetch).
@@ -505,24 +537,26 @@ async function refreshSource(db: DbClient, source: LocalEventSource, settings: S
   if (found.complete && Date.now() < deadline) {
     const listed = new Set(found.entries.map(e => e.url))
     const { data: rows } = await loose.from('events')
-      .select('id, title, source_url, start_date, doors_time')
+      .select('id, title, status, source_url, start_date, doors_time, details')
       .eq('source', source.event_source)
       .like('source_url', `${source.base_url}%`)
       .gte('start_date', new Date().toISOString())
       .in('status', LIVE_STATUSES)
       .order('last_synced_at', { ascending: true, nullsFirst: true })
       .limit(500)
-    const dropped = ((rows ?? []) as Array<{ id: string; title: string; source_url: string }>).filter(r => !listed.has(r.source_url) && !refreshed.has(r.source_url)).slice(0, MAX_VERIFY_PER_SOURCE)
-    await verifyEvents(source.parser, loose, dropped, stats, settings, deadline, pause)
+    // A page found gone in the last week is not asked again: those rows stay listed now, and would fill every run.
+    const goneLately = (url: string) => { const l = ledger.get(url.split('#')[0]); return l?.state === 'gone' && Date.parse(l.checked_at) > now - 7 * 86_400_000 }
+    const dropped = ((rows ?? []) as HeldRow[]).filter(r => !listed.has(r.source_url) && !listed.has(r.source_url.split('#')[0]) && !refreshed.has(r.source_url) && !goneLately(r.source_url)).slice(0, MAX_VERIFY_PER_SOURCE)
+    await verifyEvents(source, loose, dropped, stats, settings, deadline, pause)
   }
   return stats
 }
 
-/** Check events directly on their own page: 404/410 or a "cancelled" marker removes them; a live page is stamped as refreshed. */
+/** Check events directly on their own page: a "cancelled" marker takes them off; a gone page is only reported; a live page is stamped as refreshed. */
 async function verifyEvents(
-  parser: string,
+  source: LocalEventSource,
   loose: Loose,
-  rows: Array<{ id: string; title: string; source_url: string; start_date?: string | null; doors_time?: string | null }>,
+  rows: HeldRow[],
   stats: SourceStats,
   settings: Settings,
   deadline: number,
@@ -537,36 +571,35 @@ async function verifyEvents(
     await sleep(pauseMs)
     if (res.status === 404 || res.status === 410) {
       out.gone++
+      noteGone(row.title, stats)
+      await writeLedger(loose, source.key, [{ url: row.source_url.split('#')[0], state: 'gone' }])
       if (out.checked >= 10 && out.gone / out.checked > 0.6) { stats.detail = 'most checked events returned 404; assuming the site changed, nothing removed'; break }
-      await cancelEvent(loose, row.id, row.title, stats, settings)
       continue
     }
     if (!res.body) { out.unclear++; continue }
     // A page that lists several performances: check THIS row's performance (by its own key, else by its start time),
     // never the page's first one - that collapsed every performance onto the first date.
-    const perfs = readEventPages(parser, res.body, res.finalUrl ?? row.source_url.split('#')[0], '')
+    const perfs = readEventPages(source.parser, res.body, res.finalUrl ?? row.source_url.split('#')[0], '')
     const ev = pickPerformance(perfs, row)
     // Several performances and none is this row's: not guessed and not removed here (a time the facts check moved,
     // or a performance taken off sale) - it is counted as unclear and looked at again next time.
     if (!ev) { out.unclear++; continue }
+    const nowIso = new Date().toISOString()
     if (ev.status === 'cancelled') {
       out.cancelledByPage++
-      stats.gone++
-      if (stats.goneTitles.length < 15) stats.goneTitles.push(row.title.slice(0, 80))
-      if (settings.mode === 'live' && stats.cancelled < settings.cap) {
-        await loose.from('events').update({ status: 'cancelled', last_synced_at: new Date().toISOString() }).eq('id', row.id)
-        stats.cancelled++
-      }
+      noteGone(row.title, stats)
+      if (settings.mode !== 'live') continue
+      if (stats.cancelled >= settings.cap) { stats.detail = `cap of ${settings.cap} cancellations per run reached; the rest next run`; continue }
+      const c = statusChange(row, 'cancelled', `council/${source.event_source}|${source.key}`, 'council', nowIso)
+      if (!c.write) continue
+      const { error } = await loose.from('events').update({ ...c.write, last_synced_at: nowIso }).eq('id', row.id)
+      if (error) stats.writeErrors = (stats.writeErrors ?? 0) + 1; else stats.cancelled++
     } else {
       out.stillLive++
       if (settings.mode === 'live') {
-        // A rescheduled event keeps its row; only its date moves. A time the facts check resolved (doors + start from
-        // the sellers, or a seller's time where the council page has none) is kept unless the council page moved it
-        // to another day or gives a genuinely new time (timeResolve.ts keepResolvedTimes).
-        const sameDayNoTime = row.start_date && /T00:00/.test(new Date(Date.parse(ev.startDate)).toLocaleString('sv-SE', { timeZone: 'Europe/London' }).replace(' ', 'T'))
-          && new Date(Date.parse(ev.startDate)).toLocaleDateString('en-CA', { timeZone: 'Europe/London' }) === new Date(Date.parse(row.start_date)).toLocaleDateString('en-CA', { timeZone: 'Europe/London' })
-        const kept = sameDayNoTime ? { start_date: row.start_date as string, doors_time: row.doors_time ?? null } : keepResolvedTimes(row.start_date ? { start_date: row.start_date, doors_time: row.doors_time ?? null } : null, { start_date: ev.startDate, doors_time: null })
-        await loose.from('events').update({ start_date: kept.start_date, last_synced_at: new Date().toISOString() }).eq('id', row.id)
+        // A rescheduled event keeps its row; only its date moves (keptTimes says when a time we resolved stays).
+        const { error } = await loose.from('events').update({ ...keptTimes(row, ev.startDate), last_synced_at: nowIso }).eq('id', row.id)
+        if (error) stats.writeErrors = (stats.writeErrors ?? 0) + 1
       }
     }
   }
@@ -578,19 +611,20 @@ async function verifyEvents(
 async function cleanSource(db: DbClient, source: LocalEventSource, settings: Settings, deadline: number): Promise<SourceStats> {
   const loose = db as unknown as Loose
   const stats = emptyStats(settings.mode, 'clean')
-  const { data: rows } = await loose.from('events')
-    .select('id, title, source_url, start_date, doors_time')
+  const { data: rows, error: rowsError } = await loose.from('events')
+    .select('id, title, status, source_url, start_date, doors_time, details')
     .eq('source', source.event_source)
     .like('source_url', `${source.base_url}%`)
     .gte('start_date', new Date().toISOString())
     .in('status', LIVE_STATUSES)
     .order('last_synced_at', { ascending: true, nullsFirst: true })
     .limit(600)
-  const list = (rows ?? []) as Array<{ id: string; title: string; source_url: string }>
+  if (rowsError) throw new Error(`could not read the events we hold: ${rowsError.message}`)
+  const list = (rows ?? []) as HeldRow[]
   stats.discovered = list.length
   const robots = await loadRobots(source.base_url)
   const pause = robots.crawlDelaySec ? Math.min(robots.crawlDelaySec, MAX_CRAWL_DELAY_SEC) * 1000 : REQUEST_DELAY_MS
-  const result = await verifyEvents(source.parser, loose, list, stats, settings, deadline, pause)
+  const result = await verifyEvents(source, loose, list, stats, settings, deadline, pause)
   stats.fetched = result.checked
   stats.events = result.stillLive
   stats.errors = result.unclear
@@ -697,11 +731,12 @@ export async function syncCouncilEvents(opts: SweepOptions = {}): Promise<{
     let stats: SourceStats
     try {
       stats = action === 'clean' ? await cleanSource(db, source, settings, sourceDeadline) : await refreshSource(db, source, settings, sourceDeadline, seen)
-      await logRun(db, `council:${source.key}`, startedAt, stats.events, stats.errors > 0 && stats.events === 0 ? 'error' : 'ok')
+      stats.outcome = outcomeOf(stats)
+      await logRun(db, `council:${source.key}`, startedAt, stats.events, stats.outcome === 'failed' || (stats.errors > 0 && stats.events === 0) ? 'error' : 'ok', stats.outcome === 'ok' ? undefined : `${stats.outcome}: ${stats.errors} not read, ${stats.writeErrors ?? 0} not written${stats.stoppedEarly ? ', stopped at the time limit' : ''}`)
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
       console.error(`[local-events] fatal error in "${source.label}":`, message)
-      stats = { ...emptyStats(settings.mode, action), errors: 1, detail: `failed: ${message.slice(0, 200)}` }
+      stats = { ...emptyStats(settings.mode, action), errors: 1, outcome: 'failed' as const, detail: `failed: ${message.slice(0, 200)}` }
       await logRun(db, `council:${source.key}`, startedAt, 0, 'error', message)
     }
     await loose.from('local_event_sources').update({ last_run_at: new Date().toISOString(), last_stats: stats }).eq('id', source.id)

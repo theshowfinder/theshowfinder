@@ -137,6 +137,9 @@ export async function startFixtureDb({ tables, views = {}, rpc = {}, port = 0 })
       // Replies copied from the live database (29 Dec 2026).
       if (db.fail.has(`${name}:schema`)) return send(406, { code: 'PGRST106', details: null, hint: 'Only the following schemas are exposed: public, graphql_public', message: 'Invalid schema: nope' })
       if (db.fail.has(`${name}:range`)) return send(416, { code: 'PGRST103', details: 'Limit should be greater than or equal to zero.', hint: null, message: 'Requested range not satisfiable' })
+      // "events:write=3": the first 3 writes work, the rest fail (a run cut short).
+      const cut = [...db.fail].find(f => f.startsWith(`${name}:write=`))
+      if (cut && ['POST', 'PATCH', 'DELETE'].includes(req.method)) { const left = Number(cut.split('=')[1]); if (left <= 0) return send(500, { code: '57014', message: 'fixture: write refused' }); db.fail.delete(cut); db.fail.add(`${name}:write=${left - 1}`) }
       if (db.fail.has(name) || db.fail.has('*')) return send(500, { code: '57014', message: 'canceling statement due to statement timeout (fixture failure)' })
       if (m[1]) {
         const args = raw ? JSON.parse(raw) : Object.fromEntries(url.searchParams)

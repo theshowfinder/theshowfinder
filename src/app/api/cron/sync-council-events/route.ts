@@ -20,8 +20,12 @@ async function handleGet(request: Request) {
     // 50 local sources and each run only gets through a few, so it runs every 2 hours with a 4.5-minute budget,
     // at most a third of it per source: every source is refreshed about once a day.
     const result = await syncCouncilEvents({ budgetMs: 270_000 })
+    const writeErrors = result.sources.reduce((n, s) => n + (s.writeErrors ?? 0), 0)
     return NextResponse.json({
-      success: true,
+      // One site that is down must not mark the job as broken; writes that failed, or nothing read at all, do.
+      success: !writeErrors && (result.sources.length === 0 || result.sources.some(s => s.outcome !== 'failed')),
+      ...(writeErrors ? { error: `${writeErrors} writes failed` } : {}),
+      outcomes: { ok: result.sources.filter(s => s.outcome === 'ok').length, partial: result.sources.filter(s => s.outcome === 'partial').length, failed: result.sources.filter(s => s.outcome === 'failed').length },
       started,
       finished: new Date().toISOString(),
       ...result,

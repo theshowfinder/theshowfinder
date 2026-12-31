@@ -94,7 +94,7 @@ export default async function LocalEventsAdminPage() {
                         return (
                           <div key={s.key} className="mb-1">
                             {st.action === 'clean'
-                              ? `cleaned: ${st.fetched} checked, ${st.cancelled} removed${st.gone > st.cancelled ? ` (${st.gone - st.cancelled} flagged, not removed)` : ''}`
+                              ? `cleaned: ${st.fetched} checked, ${st.cancelled} cancelled by their own page${st.gone > st.cancelled ? ` (${st.gone - st.cancelled} pages gone, events kept)` : ''}`
                               : `${st.discovered.toLocaleString('en-GB')} listed, ${st.events} saved, ${st.duplicates} already ticketed${st.unseenLeft ? `, ${st.unseenLeft.toLocaleString('en-GB')} still to read` : ''}${st.cancelled ? `, ${st.cancelled} removed` : ''}${st.errors ? `, ${st.errors} unreadable` : ''}`}
                             {st.detail && <div className="text-amber-700">{st.detail}</div>}
                           </div>
