@@ -131,7 +131,7 @@ describe('a cancelled show listed again by a secondary feed', () => {
     assert.equal(live().length, 0, 'the import only knows live shows, so a cancelled one looks new and gets a fresh "upcoming" page')
   })
 
-  knownFailure('BL-03b', 'a tourism site does not switch our cancelled copy back to upcoming', async () => {
+  test('BL-03b: a tourism site does not switch our cancelled copy back to upcoming', async () => {
     fx.db.tables.events = [{ ...cancelled }, event({ slug: 'players-council', title: 'The Fixture Players', venue_id: hall.id, start_date: start, source: 'derby_council', source_url: page, status: 'cancelled' })]
     councilSite()
     const r = await council.syncCouncilEvents({ key: 'derby', budgetMs: 20_000 })
@@ -147,7 +147,7 @@ describe('a cancelled show listed again by a secondary feed', () => {
     assert.equal(live().length, 0)
   })
 
-  knownFailure('BL-04', 'when most pages of a tourism site vanish at once, nothing is cancelled', async () => {
+  test('BL-04: when most pages of a tourism site vanish at once, nothing is cancelled', async () => {
     const urls = Array.from({ length: 14 }, (_, i) => `https://council.example/events/show-${i}`)
     fx.db.tables.events = urls.map((source_url, i) => event({ slug: `show-${i}`, title: `Fixture Act ${i}`, venue_id: hall.id, start_date: ukTime(30 + i, '19:30'), source: 'derby_council', source_url }))
     const r = await council.syncCouncilEvents({ key: 'derby', action: 'clean', budgetMs: 20_000 })   // every page answers 404

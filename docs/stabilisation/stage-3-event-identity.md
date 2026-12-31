@@ -164,15 +164,12 @@ Read before approving:
 | Id | Fault still live |
 |---|---|
 | BL-12 | The merge joins different shows (Queen / Adele, Twist Museum) |
-| BL-13 | A theatre's new page address cancels its performances |
-| BL-14 | One failed theatre read cancels that show |
 | BL-15 | Evening links go to matinee pages (See Tickets and StubHub) |
 | BL-16 | The same title in another theatre blocks a listing |
-| BL-17 | A vanished council page cancels the event |
 | BL-18 | 7pm is made up when Ticketmaster gives no time |
 | BL-19 | A wrong-zone start moves the day |
 
-Still open from before: BL-03, BL-04, BL-05, BL-06, BL-09 (no test of the SQL rules) and BL-11.
+Fixed in 3B: BL-03b, 04, 13, 14, 17. Still open from before: BL-03a, BL-05, BL-06, BL-09 (no test of the SQL rules) and BL-11.
 
 ## 7. Sequence
 

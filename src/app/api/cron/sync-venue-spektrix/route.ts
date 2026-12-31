@@ -18,6 +18,10 @@ async function handleGet(request: Request) {
       success,
       written: result.venues.reduce((n, v) => n + v.written, 0),
       alreadyListed: result.venues.reduce((n, v) => n + v.alreadyListed, 0),
+      // What was not read or not written, by theatre. A run with any is recorded as an error, never as "ok".
+      ...(success ? {} : { error: result.venues.filter(v => !v.ok).map(v => `${v.client}: ${v.error ?? `${v.readFailures.length} shows not read, ${v.writeFailures.length} not written, ${v.notAttempted} left for next run`}`).join('; ') }),
+      heldOff: result.venues.reduce((n, v) => n + v.onAtSourceButHeldOff.length, 0),
+      notOnSource: result.venues.reduce((n, v) => n + v.notOnSource.length, 0),
       notListed: result.venues.reduce((n, v) => n + v.notListed.length, 0),
       venues: result.venues,
     }, { status: success ? 200 : 500 })

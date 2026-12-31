@@ -51,7 +51,7 @@ describe('Sister Act, Derby Theatre (Spektrix)', () => {
     outside.set(`${api}/events/E1/instances`, { status: instancesStatus, body: JSON.stringify(nights) })
     outside.set(`${api}/events/E2/instances`, { status: 200, body: JSON.stringify(Array.from({ length: 14 }, (_, i) => ({ id: `80301${String(i).padStart(2, '0')}AKQVRLDCKCRTGTNG`, start: '', startUtc: ukTime(140 + i, '19:30').replace('Z', '') }))) })
   }
-  const run = async () => { const r = await spektrix.importSpektrixVenues({ client: 'derbytheatre' }); noGaps(); assert.equal(r.venues[0].ok, true); return r.venues[0] }
+  const run = async (outcome = 'ok') => { const r = await spektrix.importSpektrixVenues({ client: 'derbytheatre' }); noGaps(); assert.equal(r.venues[0].outcome, outcome, JSON.stringify(r.venues[0])); return r.venues[0] }
   const act = () => live().filter((e: any) => e.title === 'Sister Act')
 
   test('the import lists every performance, and a second run adds and cancels nothing', async () => {
@@ -61,16 +61,19 @@ describe('Sister Act, Derby Theatre (Spektrix)', () => {
     assert.equal((await run()).cancelled, 0)
     assert.deepEqual(live().map((e: any) => e.id).sort(), first)
   })
-  knownFailure('BL-13', 'a theatre moves the show to a new page: the 7 performances stay listed', async () => {
+  test('BL-13: a theatre moves the show to a new page: the 7 performances stay listed', async () => {
     theatre('sister'); await run()
     const ids = act().map((e: any) => e.id).sort()
     theatre('sister-act'); await run()
-    assert.deepEqual(act().map((e: any) => e.id).sort(), ids, 'the page address is part of the key, so all 7 look new, cannot be saved (address taken) and the stored 7 are cancelled')
+    assert.deepEqual(act().map((e: any) => e.id).sort(), ids, 'the same 7 rows')
+    assert.ok(act().every((e: any) => e.source_url.includes('/event/sister-act/#') && e.own_ticket_url.endsWith('/event/sister-act/')), 'and they follow the show to its new page')
   })
-  knownFailure('BL-14', 'one show\'s dates cannot be read tonight: nothing is cancelled', async () => {
+  test('BL-14: one show\'s dates cannot be read tonight: nothing is cancelled', async () => {
     theatre('sister'); await run()
-    theatre('sister', 500); await run()
-    assert.equal(act().length, 7, 'a failed read counts as "no performances", so they are cancelled and the job reports ok')
+    theatre('sister', 500)
+    const r = await run('partial')
+    assert.equal(act().length, 7); assert.equal(r.ok, false)
+    assert.deepEqual(r.readFailures, [{ show: 'Sister Act', why: 'HTTP 500' }]); assert.deepEqual(r.notOnSource, [])
   })
 })
 
@@ -103,7 +106,7 @@ knownFailure('BL-15', 'See Tickets: the evening\'s link is not put on the matine
   assert.notEqual(fx.db.tables.see_tickets_catalogue_events[0].match_status, 'auto_matched', 'the time gap is not a reason to refuse')
 })
 
-knownFailure('BL-17', 'YONEX badminton: a tourism page that disappears does not cancel the event', async () => {
+test('BL-17: YONEX badminton: a tourism page that disappears does not cancel the event', async () => {
   fx.db.tables.events = [event({ slug: 'yonex', title: 'YONEX All England Badminton', venue_id: derby.id, start_date: ukTime(60, '10:00'), source: 'derby_council', source_url: 'https://council.example/events/yonex' })]
   await council.syncCouncilEvents({ key: 'derby', action: 'clean', budgetMs: 20_000 })   // the page answers 404
   noGaps()

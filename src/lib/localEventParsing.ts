@@ -202,6 +202,8 @@ export interface ScrapedLocalEvent {
   startDate: string
   status: LocalEventStatus
   sourceUrl: string
+  /** On a page with several performances: this one's own key, also for the first (whose sourceUrl is the bare page). */
+  performanceKey?: string
   venueName: string
   address: string | null
   city: string
@@ -266,7 +268,8 @@ export function eventsFromPage(html: string, pageUrl: string, fallbackCity: stri
     const ev = scrapedFromSchema(e, pageUrl, fallbackCity)
     if (!ev || seenStarts.has(ev.startDate)) continue
     seenStarts.add(ev.startDate)
-    if (i > 0) ev.sourceUrl = distinctUrls ? String(e.url) : `${pageUrl.split('#')[0]}#${ev.startDate.slice(0, 16)}`
+    if (same.length > 1) ev.performanceKey = distinctUrls ? String(e.url) : `${pageUrl.split('#')[0]}#${ev.startDate.slice(0, 16)}`
+    if (i > 0) ev.sourceUrl = ev.performanceKey!
     if (same.length > 1) ev.endDate = null   // performances, not a continuous run
     out.push(ev)
   }
@@ -301,20 +304,39 @@ function scrapedFromSchema(ev: SchemaEvent, pageUrl: string, fallbackCity: strin
 }
 
 /**
- * Which of a page's performances a stored row is: its own key, else the same start time, else the only performance on
+ * Which of a page's performances a stored row is: the same start time, else its own key, else the only performance on
  * the same UK day. A page with one event is that event. Nothing else is guessed. Exported for tests.
+ * The bare page address is no key on a page with several: it belongs to whichever is first, which changes as they pass.
  */
-export function pickPerformance<T extends { sourceUrl: string; startDate: string }>(perfs: T[], row: { source_url: string; start_date?: string | null }): T | undefined {
+export function pickPerformance<T extends { sourceUrl: string; startDate: string; performanceKey?: string }>(perfs: T[], row: { source_url: string; start_date?: string | null }): T | undefined {
   if (perfs.length <= 1) return perfs[0]
-  const byKey = perfs.find(p => p.sourceUrl === row.source_url)
-  if (byKey) return byKey
-  if (!row.start_date) return undefined
-  const t = Date.parse(row.start_date)
+  const t = row.start_date ? Date.parse(row.start_date) : NaN
   const exact = perfs.find(p => Date.parse(p.startDate) === t)
   if (exact) return exact
+  const byKey = perfs.find(p => (p.performanceKey ?? p.sourceUrl) === row.source_url)
+  if (byKey) return byKey
+  if (!row.start_date) return perfs.find(p => p.sourceUrl === row.source_url)
   const day = new Date(t).toLocaleDateString('en-CA', { timeZone: 'Europe/London' })
   const sameDay = perfs.filter(p => new Date(Date.parse(p.startDate)).toLocaleDateString('en-CA', { timeZone: 'Europe/London' }) === day)
   return sameDay.length === 1 ? sameDay[0] : undefined
+}
+
+/**
+ * The key under which one performance of a page is stored. The page address alone named "the first performance still
+ * listed", so when Tuesday's passed, Wednesday's was written over Tuesday's row and was then listed twice.
+ *  1. the row of this page that already has this start (or this doors time);
+ *  2. on a page with several performances, or one that had several: the performance's own key;
+ *  3. a page with one event: the page itself, so a rescheduled event moves its row.
+ */
+export function storedKey(ev: { sourceUrl: string; startDate: string; performanceKey?: string }, pageUrl: string, rows: Array<{ source_url: string; start_date: string; doors_time?: string | null }>): string {
+  const page = pageUrl.split('#')[0], t = Date.parse(ev.startDate)
+  const mine = rows.filter(r => r.source_url.split('#')[0] === page || r.source_url === ev.performanceKey || r.source_url === ev.sourceUrl)
+  const known = mine.filter(r => Date.parse(r.start_date) === t || (!!r.doors_time && Date.parse(r.doors_time) === t))
+  if (known.length) return (known.find(r => r.source_url === ev.performanceKey) ?? known[0]).source_url
+  const bare = mine.find(r => r.source_url === page || r.source_url === pageUrl)
+  const several = !!ev.performanceKey || mine.some(r => r.source_url.includes('#'))
+  if (!several || (ev.sourceUrl === pageUrl && !bare)) return ev.sourceUrl
+  return ev.performanceKey ?? `${page}#${ev.startDate.slice(0, 16)}`
 }
 
 /** The last performance a page lists (what decides how long the page keeps being re-checked). */
