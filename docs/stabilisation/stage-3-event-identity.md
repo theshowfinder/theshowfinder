@@ -68,7 +68,8 @@ Precedence, highest first: set by hand, organiser, league fixture list, theatre 
 - **A newer cancellation beats an older "it is on", even from a higher source.** The higher source's claim is old news. It is shown as cancelled and flagged for a person.
 - **It is undone only with proof:** the same source, or one at least as high, saying so later, either asked directly or with its own newer date, or a person. A feed that still carries the show is not proof, however late it is read.
 - **Silence counts only inside one source, and one show.** One theatre's read says nothing about another's. If one show's dates cannot be read, only that show is left alone; if we cannot tell which show a row belongs to, it is left alone too.
-- A read holding under 70% of what we have from that source is treated as broken.
+- **One seller id on several of our pages, or given twice by the source with different details, is only ever a question.** Nothing is updated, attached, created or marked absent for it.
+- A read holding under 70% of what we have from that source is rejected whole: none of its rows are used and the run is recorded as failed.
 - **Start:** a time set by hand stays, and a seller's later change is flagged. Otherwise the highest source that gives a time, and among equals the latest by its own date.
 - **Booking link:** each seller keeps its own link on the performance it sells. Council pages inform; they are not sellers.
 - **Run record:** reads that failed, writes that failed and writes never tried are recorded. "ok" means everything was read and written.
@@ -158,7 +159,7 @@ Read before approving:
 ## 6. Tests that block a release
 
 `npm run release:check` runs all of these, in GitHub and in every Vercel build.
-- 85 unit tests on the rules: every example in the brief, the cases from the independent review, repeated, reordered and interrupted imports (stopped after each single write), partial, empty and broken feeds.
+- 88 unit tests on the rules: every example in the brief, the cases from the independent review, repeated, reordered and interrupted imports (stopped after each single write), partial, empty and broken feeds.
 - `tests/release/event-identity.test.ts` runs the **real** importers, matchers and merge job. Faults that still exist are marked as known; the check goes red when one is fixed until it is turned into a permanent test.
 
 | Id | Fault still live |

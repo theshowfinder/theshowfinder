@@ -187,3 +187,31 @@ test('timed entry at 10:00 and 10:15: a second seller\'s rows each go to their o
   assert.deepEqual(p.changes.map(c => c.kind === 'attach' ? [c.row.ref.id, c.id.slice(-1)] : c.kind), [['2', 'a'], ['1', 'b']])
   assert.deepEqual(kinds(reconcileFeed('see_tickets', feed([slot('see_tickets', '1', '10:15')]), [...pages, page(slot('ticketmaster', 'c', '10:15'))])), ['review'])
 })
+
+describe('one id, two answers: a person decides', () => {
+  const r = row('stubhub', '107287087', 'Brentford FC vs Brighton & Hove Albion FC', '2027-01-18', '20:00', 'Gtech Community Stadium')
+  const other = { ...r, start: londonToUtcIso('2027-01-16', '15:00') }
+  test('an id on two of our pages updates neither, whichever comes first, and its silence says nothing', () => {
+    const a = page(other, { id: 'a' }), b = page(r, { id: 'b' }), moved = { ...r, start: londonToUtcIso('2027-01-19', '20:00'), url: 'https://stubhub.example/new' }
+    for (const held of [[a, b], [b, a]]) {
+      const p = reconcileFeed('stubhub', feed([moved]), held)
+      assert.deepEqual(p.changes.map(c => c.kind === 'review' && [c.ids, c.why]), [[['a', 'b'], 'one seller id is on 2 of our pages']])
+      assert.deepEqual(look(applyChanges(held, p.changes, '2026-12-31')), look(held))
+      assert.deepEqual(reconcileFeed('stubhub', feed([]), held).changes, [])
+      assert.deepEqual(kinds(reconcileFeed('stubhub', feed([{ ...r, said: 'cancelled' }]), held)), ['review'], 'nor is either cancelled')
+    }
+  })
+  test('the feed giving one id twice with different facts updates, attaches and creates nothing', () => {
+    for (const held of [[], [page(r)]]) for (const rows of [[r, other], [other, r]]) assert.deepEqual(kinds(reconcileFeed('stubhub', feed(rows), held)), ['review'])
+    assert.deepEqual(kinds(reconcileFeed('stubhub', feed([r, { ...r, said: 'cancelled' }]), [page(r)])), ['review'])
+    assert.deepEqual(kinds(reconcileFeed('stubhub', feed([r, { ...r }]), [])), ['create'], 'an exact repeat is only a repeat')
+  })
+})
+test('a read too small to believe is a failed run: its rows are not used either', () => {
+  const many = Array.from({ length: 40 }, (_, i) => row('see_tickets', `s${i}`, `Act ${i}`, '2027-05-01', '19:30', `Hall ${i}`)), held = many.map(x => page(x))
+  const read: FeedRead = { provider: 'see_tickets', source: 'see_tickets', ...feed([{ ...many[0], title: 'Changed' }, row('see_tickets', 'new', 'New Act', '2027-05-02', '19:30')]) }, p = plan(read, held)
+  assert.equal(p.rejected, true); assert.deepEqual(p.changes, [])
+  const rec = recordRun(read, p, { written: 0, failed: [] })
+  assert.deepEqual([rec.read, rec.outcome], ['failed', 'failed'])
+  assert.equal(recordRun({ ...read, rows: many }, plan({ ...read, rows: many }, held), { written: 0, failed: [] }).outcome, 'ok')
+})

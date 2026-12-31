@@ -34,6 +34,8 @@ export interface FeedPlan {
   /** Links kept because they were accepted before, though the two times differ and nothing says one is the doors. */
   unproven: number
   problems: string[]
+  /** The read held too little of what we have to be believed. Nothing in it is acted on, and the run is not "ok". */
+  rejected: boolean
 }
 
 /** Reads under this share of what we hold for that source are treated as broken, whatever they claim. */
@@ -95,14 +97,25 @@ export function applyChanges(held: HeldPerformance[], changes: Change[], at: str
   return [...out.values()]
 }
 
+/** Why a read is too small to believe, or null. Only for what it asked for and did not report as failed. */
+function tooSmall(read: FeedRead, own: FeedRow[], held: HeldPerformance[], mineOnly: (r: ProviderRef) => boolean): string | null {
+  if (read.failed.length) return null   // says itself that it is partial: its rows count, its silences do not
+  const covered = read.covers === 'all' ? null : new Set(read.covers.productions), got = new Set(own.map(r => refKey(r.ref)))
+  const due = held.flatMap(h => h.offers).filter(o => mineOnly(o.ref) && (!covered || (!!o.production && covered.has(o.production))))
+  const present = due.filter(o => got.has(refKey(o.ref))).length
+  return due.length > 20 && present < due.length * MIN_FEED_SHARE ? `only ${present} of ${due.length} held offers are in the read` : null
+}
+
 export function reconcileFeed(read: FeedRead, held: HeldPerformance[]): FeedPlan {
-  const plan: FeedPlan = { changes: [], unchanged: 0, unproven: 0, problems: [] }
+  const plan: FeedPlan = { changes: [], unchanged: 0, unproven: 0, problems: [], rejected: false }
   const mineOnly = (ref: ProviderRef) => ref.provider === read.provider && ref.source === read.source
   const byRef = new Map<string, HeldPerformance>(), byDay = new Map<string, HeldPerformance[]>()
+  // One id on several of our pages: which of them is the performance is not ours to pick. Every one goes to a person.
+  const onPages = new Map<string, HeldPerformance[]>()
   for (const h of held) {
     for (const o of h.offers) {
-      if (mineOnly(o.ref) && byRef.has(refKey(o.ref))) plan.problems.push(`${refKey(o.ref)} is on two pages`)
-      else byRef.set(refKey(o.ref), h)
+      byRef.set(refKey(o.ref), h)
+      if (mineOnly(o.ref)) { const k = refKey(o.ref), l = onPages.get(k) ?? []; if (!l.includes(h)) onPages.set(k, [...l, h]) }
     }
     const day = londonDay(h.start); if (byDay.has(day)) byDay.get(day)!.push(h); else byDay.set(day, [h])
   }
@@ -111,12 +124,24 @@ export function reconcileFeed(read: FeedRead, held: HeldPerformance[]): FeedPlan
   // The same answer whatever order the feed comes in.
   const rows = [...new Map(own.map(r => [refKey(r.ref), r])).values()].sort((a, b) => a.start.localeCompare(b.start) || refKey(a.ref).localeCompare(refKey(b.ref)))
   if (rows.length < own.length) plan.problems.push(`${own.length - rows.length} rows repeat an id already in the feed`)
+  // The same id twice with different facts: the last one read used to win. Neither is believed.
+  const facts = (r: FeedRow) => JSON.stringify([r.title, Date.parse(r.start), r.venue.id ?? null, r.venue.name, r.venue.city ?? null, r.said ?? 'live', r.url])
+  const told = new Map<string, Set<string>>()
+  for (const r of own) { const k = refKey(r.ref); told.set(k, (told.get(k) ?? new Set()).add(facts(r))) }
+  const conflicting = (r: FeedRow) => told.get(refKey(r.ref))!.size > 1
   const rowsByDay = new Map<string, FeedRow[]>()
   for (const r of rows) { const d = londonDay(r.start); rowsByDay.set(d, [...(rowsByDay.get(d) ?? []), r]) }
   // One offer per source per page: two rows that both fit one page are two performances, or a question.
   const taken = new Set<string>(held.filter(h => h.offers.some(o => mineOnly(o.ref))).map(h => h.id))
+  if (tooSmall(read, own, held, mineOnly)) {
+    plan.rejected = true
+    plan.problems.push(`${tooSmall(read, own, held, mineOnly)}: treated as broken, nothing in it is used`)
+    return plan
+  }
   for (const row of rows) {
-    const said = row.said ?? 'live', mine = byRef.get(refKey(row.ref))
+    const said = row.said ?? 'live', mine = byRef.get(refKey(row.ref)), pages = onPages.get(refKey(row.ref)) ?? []
+    if (conflicting(row)) { plan.changes.push({ kind: 'review', row, ids: pages.map(p => p.id), why: 'the source gives this id twice, with different details' }); continue }
+    if (pages.length > 1) { plan.changes.push({ kind: 'review', row, ids: pages.map(p => p.id).sort(), why: `one seller id is on ${pages.length} of our pages` }); continue }
     if (mine) {
       const news = (lastSaid(mine, row.ref) ?? 'live') !== said
       if (news) plan.changes.push({ kind: 'say', id: mine.id, ref: row.ref, said, ...(row.sourceAt ? { sourceAt: row.sourceAt } : {}) })
@@ -162,9 +187,7 @@ export function reconcileFeed(read: FeedRead, held: HeldPerformance[]): FeedPlan
   if (failed.has(null)) return plan
   const heard = ours.filter(({ o }) => o.production ? !failed.has(o.production) : failed.size === 0)
   if (heard.length < ours.length && failed.size) plan.problems.push(`${ours.length - heard.length} offers may belong to what failed: left as they are`)
-  const present = heard.filter(({ o }) => inFeed.has(refKey(o.ref))).length
-  if (heard.length > 20 && present < heard.length * MIN_FEED_SHARE) { plan.problems.push(`only ${present} of ${heard.length} held offers are in the read: treated as broken, nothing marked absent`); return plan }
-  for (const { h, o } of heard) if (!inFeed.has(refKey(o.ref)) && !['absent', 'cancelled', 'postponed'].includes(lastSaid(h, o.ref) ?? '')) plan.changes.push({ kind: 'say', id: h.id, ref: o.ref, said: 'absent' })
+  for (const { h, o } of heard) if (!inFeed.has(refKey(o.ref)) && onPages.get(refKey(o.ref))!.length === 1 && !['absent', 'cancelled', 'postponed'].includes(lastSaid(h, o.ref) ?? '')) plan.changes.push({ kind: 'say', id: h.id, ref: o.ref, said: 'absent' })
   return plan
 }
 
@@ -172,7 +195,7 @@ export function reconcileFeed(read: FeedRead, held: HeldPerformance[]): FeedPlan
 export interface RunRecord { provider: Provider; source: string; read: 'complete' | 'partial' | 'failed'; rows: number; readFailures: FeedRead['failed']; planned: number; written: number; writeFailures: Array<{ id: string; why: string }>; notAttempted: number; forReview: number; outcome: 'ok' | 'partial' | 'failed' }
 export function recordRun(read: FeedRead, plan: FeedPlan, wrote: { written: number; failed: Array<{ id: string; why: string }> }): RunRecord {
   const planned = plan.changes.filter(c => c.kind !== 'review').length, notAttempted = planned - wrote.written - wrote.failed.length
-  const state = read.failed.some(f => f.production === null) && !read.rows.length ? 'failed' : read.failed.length ? 'partial' : 'complete'
+  const state = plan.rejected || (read.failed.some(f => f.production === null) && !read.rows.length) ? 'failed' : read.failed.length ? 'partial' : 'complete'
   return { provider: read.provider, source: read.source, read: state, rows: read.rows.length, readFailures: read.failed, planned, written: wrote.written, writeFailures: wrote.failed, notAttempted, forReview: plan.changes.length - planned,
     outcome: state === 'failed' ? 'failed' : state === 'complete' && !wrote.failed.length && notAttempted === 0 ? 'ok' : 'partial' }
 }
