@@ -7,7 +7,6 @@
 import { isListingAddon } from './listingAddons.ts'
 import { isEventPast } from './pastEvents.ts'
 import { LIVE_EVENT_STATUSES } from './listedEvents.ts'
-import { isAttraction } from './eventMix.ts'
 
 export interface ListingRow {
   id: string
@@ -44,19 +43,4 @@ export async function openListing(id: string, get: (id: string) => Promise<Listi
     trail.push(row)
     next = onward
   }
-}
-
-const slugOf = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
-
-/**
- * Where an address whose listing was removed may go. The listing is gone, so its venue and date are not known, and
- * other dates with the same name prove nothing: a tour can have two nights left in one town (review, 30 Dec 2026).
- * Only the address itself is evidence. It is enough for timed entry to a place that the listing is named after
- * ("Twist Museum - ..." at Twist Museum): every slot is entry to that same place. Anything else stays a 404.
- */
-export function sameRunSlug(stem: string, rows: Array<{ slug: string; title: string; venue: { name: string } | null }>): string | null {
-  const same = rows.filter(r => r.slug.length === stem.length + 9 && r.slug.startsWith(`${stem}-`))
-  const first = same[0], place = slugOf(first?.venue?.name ?? '')
-  if (!place || !`${stem}-`.startsWith(`${place}-`) || same.some(r => slugOf(r.venue?.name ?? '') !== place)) return null
-  return isAttraction({ title: first.title, venue_name: first.venue!.name }) ? first.slug : null
 }

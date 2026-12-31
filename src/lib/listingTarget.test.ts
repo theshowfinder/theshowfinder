@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { hiddenTwinId, openListing, sameRunSlug, type ListingRow } from './listingTarget.ts'
+import { hiddenTwinId, openListing, type ListingRow } from './listingTarget.ts'
 import { eventPageIndexable, venueHasFacts } from './pageValue.ts'
 
 const soon = new Date(Date.now() + 30 * 86_400_000).toISOString(), gone = new Date(Date.now() - 30 * 86_400_000).toISOString()
@@ -40,20 +40,6 @@ test('merged into each other: the same one opens from either side, and from a co
   assert.equal(await opens('p', row('p', { hidden: true, twin: 'q' }), row('q', { hidden: true, twin: 'p' })), null, 'both hidden: nothing opens')
   assert.equal(await opens('s', row('s', { merged_into: 's' })), 's', 'merged into itself')
 })
-test('a removed address: only entry to the place it names is evidence of what it was', () => {
-  const at = (slug: string, title: string, venue: string | null) => ({ slug, title, venue: venue ? { name: venue } : null })
-  const museum = (tail: string) => at(`twist-museum-peak-${tail}`, 'Twist Museum PEAK', 'Twist Museum')
-  assert.equal(sameRunSlug('twist-museum-peak', [museum('AAAAAAAA'), museum('BBBBBBBB')]), 'twist-museum-peak-AAAAAAAA')
-  assert.equal(sameRunSlug('twist-museum-peak', []), null)
-  const band = (tail: string, venue: string | null) => at(`the-band-${tail}`, 'The Band', venue)
-  assert.equal(sameRunSlug('the-band', [band('AAAAAAAA', 'Leeds Hall'), band('BBBBBBBB', 'York Hall')]), null, 'a tour')
-  assert.equal(sameRunSlug('the-band', [band('AAAAAAAA', 'Leeds Hall'), band('BBBBBBBB', 'Leeds Hall')]), null, 'two nights left in Leeds: the removed one may have been York')
-  assert.equal(sameRunSlug('the-band', [band('AAAAAAAA', null)]), null)
-  assert.equal(sameRunSlug('leeds-hall-comedy', [at('leeds-hall-comedy-AAAAAAAA', 'Leeds Hall Comedy', 'Leeds Hall')]), null, 'names the place, but each night is its own show')
-  assert.equal(sameRunSlug('madame-tussauds', [at('madame-tussauds-AAAAAAAA', 'Madame Tussauds', 'Madame Tussauds London')]), null, 'does not say which town')
-  assert.equal(sameRunSlug('twist-museum', [at('twist-museum-peak-AAAAAAAA', 'Twist Museum PEAK', 'Twist Museum')]), null, 'a longer name is another listing')
-})
-
 test('the one index rule for event pages', () => {
   const e = { title: 'Show', status: 'upcoming', start_date: soon, source: null, category: 'concert', stubhub_url: 'https://s', stubhub_from: 50, otherDates: 2, venueFacts: true }
   const ok = { duplicate: false, earlierPerformances: 0 }

@@ -145,9 +145,14 @@ async function pages() {
   await check('a duplicate names the main listing as canonical and is noindex', async () => {
     const r = await open(eventPath(EVENTS.duplicate)); expect(r.status === 200 && r.noindex && r.canonical === LIVE + eventPath(EVENTS.compared), `status ${r.status}, noindex ${r.noindex}, canonical ${r.canonical}`)
   })
-  await check('a removed time slot goes to the place it names; a removed gig is a 404, whether two towns or two nights at one hall are left', async () => {
-    const slot = await open('/events/twist-museum-peak-ZZZZZZZZ'), gig = await open('/events/fixture-tourers-ZZZZZZZZ'), night = await open('/events/fixture-residents-ZZZZZZZZ')
-    expect(slot.status === 308 && slot.location?.endsWith('/events/twist-museum-peak-AAAAAAAA') && gig.status === 404 && night.status === 404, `slot ${slot.status} to ${slot.location}; gig ${gig.status}; night ${night.status}`)
+  // The address says neither the date nor the time, and a slot of the same name may be another day, hour or ticket type.
+  for (const [what, slug] of [
+    ['Twist Museum PEAK slot, other PEAK dates and times left', 'twist-museum-peak-ZZZZZZZZ'], ['Twist Museum STANDARD slot, only PEAK and another STANDARD left', 'twist-museum-standard-ZZZZZZZZ'], ['Twist Museum ticket type no longer sold', 'twist-museum-off-peak-ZZZZZZZZ'],
+    ['Chimney Lift slot, other dates and times left', 'the-chimney-lift-at-battersea-power-station-ZZZZZZZZ'], ['an id that never existed', 'twist-museum-peak-00000000'],
+    ['a gig, two other towns left', 'fixture-tourers-ZZZZZZZZ'], ['a gig, two nights at one hall left', 'fixture-residents-ZZZZZZZZ'],
+  ]) await check(`removed listing is a 404: ${what}`, async () => { const r = await open(`/events/${slug}`); expect(r.status === 404 && !r.location, `status ${r.status} to ${r.location}`) })
+  for (const [what, slug, to] of [['merged copy of the same slot', EVENTS.slotCopy.slug, 'runA'], ['the same Ticketmaster listing, renamed', 'twist-museum-peak-DDDDDDDD', 'slotRenamed']]) await check(`recorded equivalent still redirects: ${what}`, async () => {
+    const r = await open(`/events/${slug}`), end = await open(eventPath(EVENTS[to])); expect(r.status === 308 && r.location?.endsWith(eventPath(EVENTS[to])) && end.status === 200, `status ${r.status} to ${r.location}, then ${end.status}`)
   })
   await check('other spellings of a city address redirect permanently', async () => {
     for (const [from, to] of [['/cities/derby', '/cities/Derby'], ['/cities/derby/this-week', '/cities/Derby/this-week'], ['/cities/leeds/comedy', '/cities/Leeds/comedy']]) { const r = await open(from); expect(r.status === 308 && r.location?.endsWith(to), `${from}: ${r.status} to ${r.location}`) }

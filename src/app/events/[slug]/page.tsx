@@ -74,7 +74,7 @@ import { loadOrganiserGroup, loadOrganiserEvents } from '@/lib/organiserGroup'
 import { buildSiblingOffers, type SiblingEvent, type SiblingOffer } from '@/lib/eventOffers'
 import { withDbRetry, throwIfDbFailure } from '@/lib/dbResult'
 import { criticalRead } from '@/lib/criticalRead'
-import { hiddenTwinId, openListing, sameRunSlug, type ListingRow } from '@/lib/listingTarget'
+import { hiddenTwinId, openListing, type ListingRow } from '@/lib/listingTarget'
 import { multiDayStem, multiDayLabel, datesConfirmed, sortDayOptions, isPass } from '@/lib/multiDay'
 import { stationsNearVenue } from '@/lib/venueStations'
 import { stationLabel } from '@/lib/nearestStations'
@@ -563,17 +563,8 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
       const hits = (found ?? []).filter(e => e.ticketmaster_id?.endsWith(tail) && e.slug !== slug)
       if (hits.length === 1) permanentRedirect(`/events/${hits[0].slug}`)
     }
-    // A removed time slot of an attraction: send visitors and Google to its next slot rather than a 404. About 980 of
-    // the 990 "not found" pages in Search Console (Nov 2026) were removed Twist Museum / Chimney Lift time slots. Only
-    // where the address itself names the place (sameRunSlug): anything else could be another show or town, so a 404.
-    const stem = slug.replace(/-[A-Za-z0-9_-]{8}$/, '')
-    if (stem !== slug && stem.length >= 6) {
-      const { data: same } = await criticalRead(`removed event ${slug}`, db => db.from('events').select('slug, title, venue:venues(name)')
-        .like('slug', `${stem.replace(/[%_\\]/g, '\\$&')}-________`).in('status', LIVE_EVENT_STATUSES).gte('start_date', new Date().toISOString())
-        .order('start_date', { ascending: true }).limit(200)) as unknown as { data: Array<{ slug: string; title: string; venue: { name: string } | null }> | null }
-      const next = sameRunSlug(stem, same ?? [])
-      if (next && next !== slug) permanentRedirect(`/events/${next}`)
-    }
+    // Otherwise the listing was removed and nothing records what replaced it: a genuine 404. A listing with the same name,
+    // even at the same attraction, may be another date, time or ticket type (independent review, 31 Dec 2026).
     notFound()
   }
 
