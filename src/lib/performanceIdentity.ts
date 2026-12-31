@@ -12,7 +12,7 @@
 //   venue        the building (venueFamily.ts).
 // The answer is 'same', 'different' or 'uncertain'. Uncertain is never acted on: a person decides.
 // Pure module (relative imports only) so it runs under node --test.
-import { OTHER_PERFORMANCE_MINUTES, SAME_SHOW_MINUTES, actName, actTitle, londonDay as readDay, londonStartMinutes as readMinutes, sameBuilding as compareBuildings, type VenueLike } from './venueFamily.ts'
+import { OTHER_PERFORMANCE_MINUTES, SAME_SHOW_MINUTES, actName, actTitle, londonDay as readDay, londonStartMinutes as readMinutes, sameBuilding as compareBuildings, venueBuildingName, type VenueLike } from './venueFamily.ts'
 import { isExtraTitle, PACKAGE_TITLE } from './eventTitles.ts'
 import { stubhubEventId } from './stubhubMoves.ts'
 
@@ -29,8 +29,22 @@ function remember<A extends unknown[], R>(key: (...a: A) => string, fn: (...a: A
 const venueNo = new Map<string, number>()
 const venueKey = (v: VenueLike) => { const k = [v.id, v.name, v.city, v.postcode, v.lat, v.lng].join('\u0000'); let i = venueNo.get(k); if (i === undefined) venueNo.set(k, i = venueNo.size); return i }
 export const londonDay = remember((iso: string) => iso, readDay)
-export const londonStartMinutes = remember((iso: string) => iso, readMinutes)
-export const sameBuilding = remember((a: VenueLike, b: VenueLike) => `${venueKey(a)}/${venueKey(b)}`, compareBuildings)
+/** Minutes after midnight, or null when no start is given: midnight, and 23:59, which feeds send as "some time that day"
+ *  (See Tickets: Tom Jones at Pier Head, the Classic Motor Show and every festival, all at 23:59). */
+export const londonStartMinutes = remember((iso: string) => iso, (iso: string) => { const m = readMinutes(iso); return m === 23 * 60 + 59 ? null : m })
+// With its town taken off, "Derby Theatre" is only "theatre", which is inside every theatre's name: London's Courtyard
+// Theatre came out the same building as fifty others. Such a name matches only a name that holds all of it, town and all.
+const COMMON_NAME = /^(?:(?:little|new|old|royal|town|city|great|art|arts|community|leisure|students?|student|union|sports?|main) )*(?:theatre|playhouse|hall|arena|academy|stadium|ground|museum|library|cathedral|church|chapel|university|college|school|castle|park|club|centre|center|gallery|pavilion|racecourse|market|union|institute|studios?|house|square|gardens?|hotel|cinema|campus|barn|abbey|guildhall|corn exchange|exhibition centre|conference centre)$/
+const plainName = (v: VenueLike) => fold(v.name ?? '').replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').replace(/\b(the|at|of)\b/g, ' ').replace(/\s+/g, ' ').trim()
+export const sameBuilding = remember((a: VenueLike, b: VenueLike) => `${venueKey(a)}/${venueKey(b)}`, (a: VenueLike, b: VenueLike) => {
+  const how = compareBuildings(a, b)
+  if (how !== 'name') return how
+  const towns = [a.city, b.city].filter(Boolean).join(' '), na = venueBuildingName(a.name, towns), nb = venueBuildingName(b.name, towns)
+  if (na === nb || !(COMMON_NAME.test(na) || COMMON_NAME.test(nb))) return how
+  const pa = ` ${plainName(a)} `, pb = ` ${plainName(b)} `
+  if (pa.trim().includes(' ') && pb.includes(pa) || pb.trim().includes(' ') && pa.includes(pb)) return how
+  return compareBuildings({ ...a, name: 'a' }, { ...b, name: 'b' })   // the postcode or the map may still say so
+})
 
 export type Provider = 'ticketmaster' | 'see_tickets' | 'gigsberg' | 'stubhub' | 'spektrix' | 'council' | 'organiser'
 /** One seller's (or source's) own id for one performance. */
@@ -98,10 +112,14 @@ export type Product =
   | `entry:${string}`   // a named kind of entry to an attraction (peak, standard, flexible...): its own product
 
 const ENTRY_KIND = /\b(off[\s-]?peak|super[\s-]?peak|peak|standard|flexi(?:ble|time)?|any\s?time|open\s?dated?|fast[\s-]?track|priority)(?=\s*(?:(?:entry|admission|ticket)s?\b)?\s*$)/i
+// Getting there, parking and sleeping are sold beside a show and are not one: "Ronan Keating & Blue - Westonbirt - Bus".
+const EXTRA_WORD = String.raw`(?:return |official |single )?(?:bus|buses|coach|coaches|minibus|shuttle|shuttle bus(?:es)?|travel|transport|transfers?|train|parking|car ?park(?:ing)?|park and ride|camping|campervans?|glamping|accommodation|hotel|lockers?|cloakroom|merch(?:andise)?)`
+const NOT_ADMISSION = new RegExp([String.raw`(?:\s[-–—|:]\s*|:\s*|\()${EXTRA_WORD}(?: (?:pass|ticket|package|only|add[- ]?on|from [a-z ]+))*\s*\)?\s*$`, String.raw`^(?:happy bus|big green coach|national express|coach travel|bus to|coach to|\d night camping)\b`, String.raw`\b(?:shuttle bus(?:es)?|car ?park(?:ing)?|parking|coach (?:travel|ticket|transfer|package)s?|locker hire)\b`].join('|'), 'i')
+export const isNotAdmission = (title: string) => NOT_ADMISSION.test(title.trim())
 export function productOf(title: string): Product {
   const kind = ENTRY_KIND.exec(title.trim())
   if (kind) return `entry:${kind[1].toLowerCase().replace(/[\s-]+/g, '').replace(/^flexi.*/, 'flexible')}`
-  if (PACKAGE_TITLE.test(title) || isExtraTitle(title)) return 'package'
+  if (PACKAGE_TITLE.test(title) || isExtraTitle(title) || isNotAdmission(title)) return 'package'
   return 'show'
 }
 
@@ -213,7 +231,9 @@ export function comparePerformance(a: Listing, b: Listing, ctx: { several?: bool
   if (title === 'conflict') return gap !== null && gap > SAME_SHOW_MINUTES ? different('each title names something the other does not') : uncertain('each title names something the other does not')
   // One seller with two ids means two things on sale, unless it is plainly the same listing twice.
   if (sameSeller && gap !== null && gap >= NEAR_DUPLICATE_MINUTES && !oneOff) return different(`another performance (one seller sells both, ${gap} minutes apart)`)
-  if (sameSeller && !(gap === 0 && title === 'equal' && building === 'venue')) return uncertain('one seller lists both, under two ids')
+  // (Two addresses on one site are weaker than two ids: a site often has two pages for one night.)
+  const twoPages = a.ref?.provider === 'council' && b.ref?.provider === 'council'
+  if (sameSeller && !(gap === 0 && title === 'equal' && (building === 'venue' || building === 'name' && twoPages))) return uncertain('one seller lists both, under two ids')
   // Two different times are one performance only on evidence: one is stated to be the doors of the other.
   const doorsAndStart = gap !== null && gap > 0 && (isDoorsOf(a, b) || isDoorsOf(b, a))
   if (building === 'place' || building === 'postcode' || building === 'coords') {

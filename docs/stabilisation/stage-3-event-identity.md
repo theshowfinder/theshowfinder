@@ -58,9 +58,12 @@ Identity:
 4. **Two different times are one performance only when a source says one is the doors.** The size of the gap proves nothing. One seller's two starts, or two stated starts, are two performances. Two sources with unlabelled times are a question.
 5. Over 90 minutes apart is another performance when any one source lists two that day. If nobody does, it is a question.
 6. A listing with no time joins only when that day has a single performance.
+   "Midnight" and 23:59 are how feeds write "no time given" (See Tickets: Tom Jones at Pier Head, every festival).
 7. A match is played once a day, so two times or two close days are a question, not two matches.
 8. A row goes on its one possible page. Two possible pages are a question, never "the first that fits".
 9. Uncertain is never acted on.
+10. A building whose name is only a common word plus its town ("Derby Theatre", "The Courtyard Theatre") matches only a name that holds all of it. Before, "Derby Theatre" was reduced to "theatre" and matched every theatre in Derby; 67 venues were affected. The live merge job still has this fault (BL-20, step 3D).
+11. Buses, coaches, parking, camping and lockers are not admission and never count as a performance.
 
 Precedence, highest first: set by hand, organiser, league fixture list, theatre box office (Spektrix), Ticketmaster, See Tickets, Gigsberg and StubHub, council sites. Every claim records who said it (source and performance id), when we **first** heard it, the source's own date if it gives one, and whether we asked the seller directly or read a feed. Import order never matters.
 
@@ -109,19 +112,19 @@ URLs: the rules keep the stored row, so its address stays. New addresses appear 
 | | See Tickets | Gigsberg | StubHub |
 |---|---|---|---|
 | Rows read | 12,363 | 3,725 | 3,444 |
-| Before: link on another performance or day | 200 | 38 | 58 |
+| Before: link on another performance or day | 201 | 37 | 58 |
 | Before: link on a cancelled page | 15 | 11 | 5 |
-| Links kept as they are | 11,362 | 3,513 | 3,164 |
-| of those, times differ and nothing says which is the doors | 122 | 43 | 21 |
-| Attached to a page we have | 26 | 25 | 65 |
-| Missing sessions, would get a page | 386 | 79 | 72 |
-| Sent to a person | 589 | 108 | 143 |
+| Links kept as they are | 11,363 | 3,514 | 3,163 |
+| of those, times differ and nothing says which is the doors | 121 | 43 | 21 |
+| Attached to a page we have | 23 | 26 | 65 |
+| Missing sessions, would get a page | 392 | 79 | 75 |
+| Sent to a person | 585 | 106 | 141 |
 | After: pages with two offers from this seller | 0 | 0 | 0 |
 | After: cancelled shows listed again | 0 | 0 | 0 |
 | Changes on a second run | 0 | 0 | 0 |
 | Stopped half-way, then resumed: same result | yes | yes | yes |
 | Half a feed: rows marked missing | 0 | 0 | 0 |
-| Planning time | 2.7 s | 0.7 s | 1.0 s |
+| Planning time | 2.8 s | 0.7 s | 1.0 s |
 
 "Links kept" means the day fits and the times are not far apart. It is not proof that each one is right.
 
@@ -135,23 +138,38 @@ Not simulated: Ticketmaster, the councils and the theatres. Their raw feeds are 
 
 Nothing here has been applied **or approved**. The full list, one line per repair, is `stage-3-repair-plan.csv`, handed over with this branch.
 
-| Candidate | See Tickets | Gigsberg | StubHub | Councils | Ticketmaster | Theatres | Other |
-|---|---|---|---|---|---|---|---|
-| Add a missing session | 404 | 71 | 89 | | | | |
-| Attach a link that is on no page | 17 | 24 | 50 | | | | |
-| Move a link to the right performance | 5 | 2 | 0 | | | | |
-| Join two copies of one performance | 10 | 4 | 2 | 75 | 9 | | |
-| Separate two performances wrongly joined | | 1 | | 5 | 13 | | |
-| Show again (grouped under a dead page) | 3 | | | 4 | 14 | 3 | |
-| **Check a cancellation with its source** | | | | 208 | 89 | 120 | |
-| **A person decides** | 282 | 157 | 189 | 288 | 129 | 4 | 2 |
+| Order | Candidate | See Tickets | Gigsberg | StubHub | Councils | Ticketmaster | Theatres | Total |
+|---|---|---|---|---|---|---|---|---|
+| 1 | Show again (grouped under a dead page) | 3 | | | 2 | 14 | 3 | 22 |
+| 1 | Separate two performances wrongly joined | | 1 | | 5 | 6 | | 12 |
+| 2 | **Check a cancellation with its source** | | | | 208 | 89 | 120 | 417 |
+| 3 | Move a link to the right performance | 5 | 2 | | | | | 7 |
+| 3 | Attach a link that is on no page | 14 | 25 | 50 | | | | 89 |
+| 4, 5 | Join copies of one performance | 9 | 4 | 1 | 71 | 9 | | 94 |
+| 6 | Add a missing session | 384 | 55 | 87 | | | | 526 |
+| 7 | Second offer for a session being added | 3 | 11 | 2 | | | | 16 |
+| 7 | **A person decides** (one row is a hand-made page) | 309 | 162 | 189 | 402 | 157 | 5 | 1,225 |
 
-2,273 lines, against 2,098 before the review. Joins fell from 111 to 100, attached links from 111 to 91, and questions rose from 845 to 1,051, because a gap in time is no longer taken for doors and start.
+2,408 lines, on a snapshot taken at midday on 31 December. The plan and the replay count sessions differently: the replay takes one seller at a time and does not hold back late starts.
 
-The plan and the replay count sessions differently: the plan looks at each row alone, while the replay gives one page to one offer.
+**What the CSV review changed**
+
+| Point | Now | Tested on |
+|---|---|---|
+| Cancelled, postponed, unlisted and hidden rows | Searched before anything is added. Found there: a question, "do not add" (7 lines) | Thy Art Is Murder, Gigsberg 311238 and row 56f5f5bb |
+| Transport, parking, camping | Never a session, never taken out of the show they are folded into | Ronan Keating bus, 7677508f |
+| Joins | Settled as a group. One page is kept only when every page is the same performance as every other; otherwise one question. No page is told to go two ways | Art History's Funniest Bits, ca916c52 and its two HOME pages |
+| Duplicates inside the additions | One page, the others listed as second offers (16) | The Vaselines, The Devout, EGG LDN |
+| No-time joins | The page kept always has its own stated time. None is made up | 31 checked, below |
+| Late and missing starts | Added only when the feed's text, or the club's other nights, back up 11pm | 21 checked, below |
+| Before applying | `mayApply` refuses a line unless a person approved that line, every row is exactly as it was when planned, and its source was asked within 24 hours and says "live". `undoOf` keeps the old values. Nothing calls either yet | unit tests |
+
+- **The See Tickets pairs.** The Vaselines (45130254589 / 45130254596) and The Devout have different prices for the same performance, so they look like two allocations. The EGG LDN pair is identical. See Tickets refuses our server, so its site could not be asked. Either way it is one page, and a person picks the offer.
+- **The 31 no-time joins.** 23 could be checked with the theatre itself (HOME, Nottingham Playhouse): 22 confirmed as the only performance that day, at the time on the page. *Dragged to the Musicals* has two (18:00 and 19:30) and is now a question. Five more (Connexin Live, Queen Margaret Union, Royal Concert Hall, SLAY, AO Arena) rest on one seller's stated time. *Professor Elemental* would have moved a stated 12:05 into a page with no time and is a question. The last two lines were the two competing instructions for Art History.
+- **The 21 late starts.** The feed states 23:00 in full, it is not a filler. The EGG LDN nights are confirmed by "11PM - 6AM" in the feed's own text. Of the 21, 4 are still added, 1 is a second offer, and 16 are questions: 11 EGG LDN nights that may be rooms or allocations of the same night, and 5 times that nothing backs up (The Intersphere, Beave, One Direction VS 5 Seconds of Summer, Devil's House, 1-800 Girls).
 
 Read before approving:
-- The 1,051 questions need sorting before anyone works through them; many repeat one pattern (tour names, doors times).
+- The 1,225 questions still need sorting; many repeat one pattern (tour names, doors times). About 150 are new: pairs of pages from one seller with the same start, which the old plan did not mention.
 - **The 415 rows stored as cancelled without a reason are candidates, nothing more.** A vanished page, a failed read and a real cancellation were all stored the same way, so the stored status is not evidence either way. Each needs its source asked again. Two more are on sale here while the seller's row is stored as cancelled. Sister Act's 7 are among the 415.
 - About 325 Twist Museum rows stored at 23:00 need their dates read again from Ticketmaster. The cause (a wrong time zone in `dateTime`) is inferred, not confirmed against its API.
 - The "add" list includes ordinary club nights. They pass the current import rules; whether to list them all is a business choice.
@@ -159,7 +177,7 @@ Read before approving:
 ## 6. Tests that block a release
 
 `npm run release:check` runs all of these, in GitHub and in every Vercel build.
-- 88 unit tests on the rules: every example in the brief, the cases from the independent review, repeated, reordered and interrupted imports (stopped after each single write), partial, empty and broken feeds.
+- 106 unit tests on the rules: every example in the brief, the cases from the independent review, repeated, reordered and interrupted imports (stopped after each single write), partial, empty and broken feeds.
 - `tests/release/event-identity.test.ts` runs the **real** importers, matchers and merge job. Faults that still exist are marked as known; the check goes red when one is fixed until it is turned into a permanent test.
 
 | Id | Fault still live |
@@ -172,6 +190,7 @@ Read before approving:
 | BL-17 | A vanished council page cancels the event |
 | BL-18 | 7pm is made up when Ticketmaster gives no time |
 | BL-19 | A wrong-zone start moves the day |
+| BL-20 | The live merge treats any theatre in a town as "Derby Theatre" (no test yet; fixed in the shared rules) |
 
 Still open from before: BL-03, BL-04, BL-05, BL-06, BL-09 (no test of the SQL rules) and BL-11.
 
@@ -217,4 +236,4 @@ node --import ./tests/release/support/app-imports.mjs scripts/stage3/replay.ts <
 node --import ./tests/release/support/app-imports.mjs scripts/stage3/identifiers.ts <folder>
 ```
 
-The folder holds `events`, `venues`, `map`, `hides` and `offers` as JSON, saved with read-only queries. The scripts have no database or network access.
+The folder holds `events`, `venues`, `map`, `hides` and `offers` as JSON, saved with read-only queries, and optionally `checked`: the starts a page's own seller gave when asked. The scripts have no database or network access.

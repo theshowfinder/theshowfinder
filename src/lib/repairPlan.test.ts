@@ -1,7 +1,7 @@
 // The read-only repair plan: finds the faults it is meant to find, and asks rather than guesses.
 import test, { describe } from 'node:test'
 import assert from 'node:assert/strict'
-import { planDuplicates, planHidden, planMerges, planOffers, planStatuses, type SnapEvent, type SnapOffer } from './repairPlan.ts'
+import { mayApply, planDuplicates, planHidden, planMerges, planOffers, planStatuses, settle, undoOf, type SnapEvent, type SnapOffer } from './repairPlan.ts'
 import { londonToUtcIso } from './feedImportRules.ts'
 
 let n = 0
@@ -74,4 +74,85 @@ test('the 25 hidden shows: a live page grouped under a merged or hidden one is s
   const m = (e: SnapEvent, c: SnapEvent) => ({ id: e.id, canonical_id: c.id, is_canonical: e === c })
   const r = planHidden([main, old, hid, b, fine, deliberately], [m(main, old), m(b, hid), m(fine, main), m(deliberately, hid)], new Set([hid.id, deliberately.id]))
   assert.deepEqual(list(r), [['show-again', main.id, old.id], ['show-again', b.id, hid.id]])
+})
+
+describe('CSV review, 31 Dec: what the planner must not propose', () => {
+  const L = ['Liquid Room', 'Edinburgh'] as const
+  test('Thy Art Is Murder: a performance we hold as cancelled, postponed, gone or hidden is not added from a resale feed', () => {
+    const o = offer('Thy Art Is Murder', '2027-02-18', '18:30', ...L, null, { provider: 'gigsberg', id: '311238' })
+    for (const state of [{ status: 'cancelled' }, { status: 'cancelled', goneFromTicketmaster: true }, { status: 'postponed' }, {}]) {
+      const e = ev('Thy Art Is Murder', '2027-02-18', '18:30', ...L, state), r = planOffers([o], [e], new Set('status' in state ? [] : [e.id]))
+      assert.deepEqual(list(r), [['review', '311238', e.id]]); assert.match(r[0].why, /do not add/)
+    }
+    const live = ev('Thy Art Is Murder', '2027-02-18', '18:30', ...L), off = ev('Thy Art Is Murder', '2027-02-18', '18:30', ...L, { status: 'cancelled' })
+    assert.deepEqual(list(planOffers([o], [off, live])), [['attach-offer', '311238', live.id]], 'a live page for it comes first')
+  })
+  test('Ronan Keating\'s bus is left folded into the show; transport and parking are never a session', () => {
+    const W = ['Westonbirt Arboretum', 'Tetbury'] as const, show = ev('Ronan Keating & Blue - Westonbirt Arboretum', '2027-06-24', '18:00', ...W), bus = ev('Ronan Keating & Blue - Westonbirt Arboretum - Bus', '2027-06-24', '16:00', ...W, { merged_into: show.id })
+    assert.deepEqual(planMerges([show, bus]), [])
+    assert.deepEqual(planOffers(['Oasis - Coach Travel', 'Happy Bus Coach: Oasis', 'Oasis (Car Parking)', 'Rock Oyster 2027 - Shuttle Buses'].map(n => offer(n, '2027-08-01', '12:00', 'Park', 'Ludlow', null)), []), [])
+  })
+  test('Art History\'s Funniest Bits: three pages, one question, no page told to go two ways', () => {
+    const H = ['HOME Manchester', 'Manchester'] as const, home = (n: string) => ({ source: 'home_manchester', ticketmaster_id: null, source_url: `https://tickets.homemcr.org/x?EventInstanceId=${n}` })
+    const a = ev('Art History\'s Funniest Bits', '2027-02-27', '19:01', ...H, home('2027006')), b = ev('Art History\'s Funniest Bits', '2027-02-27', '19:00', ...H, home('2121401')), c = ev('Art History\'s Funniest Bits', '2027-02-27', null, ...H, { source: 'manchester_council', ticketmaster_id: null, source_url: 'https://v.example/a' })
+    for (const order of [[a, b, c], [c, b, a], [b, c, a]]) {
+      const r = planDuplicates(order); assert.deepEqual(new Set(r.map(x => x.kind)), new Set(['review'])); assert.equal(new Set(r.map(x => x.group)).size, 1); assert.equal(new Set(r.map(x => x.event)).size, r.length, 'each page is asked about once')
+    }
+  })
+  test('three copies that agree are joined to one page, whatever their order', () => {
+    const V = ['Hall', 'Leeds'] as const, tm = ev('Bowie Live', '2027-07-17', '19:30', ...V), co = (n: number) => ev('Bowie Live', '2027-07-17', '19:30', ...V, { source: `leeds${n}_council`, ticketmaster_id: null, source_url: `https://c${n}.example/x` }), x = co(1), y = co(2)
+    for (const order of [[tm, x, y], [y, x, tm]]) assert.deepEqual(list(planDuplicates(order)).sort(), [['merge', x.id, tm.id], ['merge', y.id, tm.id]].sort())
+  })
+  test('one seller\'s two ids for one performance are one new page and a second offer; other sellers of it too', () => {
+    const B = ['Bush Hall', 'London'] as const, v = (id: string, o: Partial<SnapOffer> = {}) => offer('The Vaselines', '2027-02-27', '19:30', ...B, null, { id, ...o })
+    const r = planOffers([v('45130254596'), v('45130254589'), v('g1', { provider: 'gigsberg' })], [])
+    assert.deepEqual(r.map(x => [x.kind, x.offer]), [['add-session', '45130254589'], ['second-offer', '45130254596'], ['second-offer', 'g1']]); assert.equal(new Set(r.map(x => x.group)).size, 1)
+    assert.deepEqual(planOffers([v('1'), offer('The Vaselines', '2027-02-27', '14:30', ...B, null, { id: '2' })], []).map(x => x.kind), ['add-session', 'add-session'], 'a matinee is its own page')
+  })
+  test('a missing or doubtful start is a question, never a start', () => {
+    const at = (t: string | null, o: Partial<SnapOffer> = {}) => planOffers([offer('The Intersphere', '2027-03-18', t, 'The Black Heart', 'London', null, o)], [])[0]
+    for (const t of [null, '00:00', '23:59']) assert.match(at(t).why, /gives no start time/)
+    assert.equal(at('23:00').kind, 'review'); assert.equal(at('23:00', { lateTimeBacked: true }).kind, 'add-session'); assert.equal(at('21:00').kind, 'add-session')
+  })
+  test('joining an untimed copy keeps the start already on the page; a timed copy of an untimed, higher page is a question', () => {
+    const V = ['Hyde Park Book Club', 'Leeds'] as const, st = { source: 'see_tickets', ticketmaster_id: null, source_url: 'https://s.example/1' }, co = { source: 'leeds_council', ticketmaster_id: null, source_url: 'https://c.example/1' }
+    const show = ev('Punch', '2027-01-25', '19:30', ...V), copy = ev('Punch', '2027-01-25', null, ...V, co), r = planDuplicates([show, copy])
+    assert.deepEqual(list(r), [['merge', copy.id, show.id]]); assert.match(r[0].why, /already says 19:30/)
+    assert.deepEqual(planDuplicates([ev('Professor Elemental', '2027-04-10', null, ...V), ev('Professor Elemental', '2027-04-10', '12:05', ...V, st)]).map(x => x.kind), ['review'])
+  })
+  test('Dragged to the Musicals: when the seller lists two performances that day, an untimed copy is a question', () => {
+    const H = ['HOME Manchester', 'Manchester'] as const, page = ev('Dragged to the Musicals', '2027-04-21', '19:30', ...H, { source: 'home_manchester', ticketmaster_id: null, source_url: 'https://h.example/x?EventInstanceId=1' }), copy = ev('Dragged to the Musicals', '2027-04-21', null, ...H, { source: 'manchester_council', ticketmaster_id: null, source_url: 'https://v.example/b' })
+    const run = (starts: string[]) => planDuplicates([page, copy], new Map([[page.id, starts]]))[0]
+    assert.equal(run(['18:00', '19:30']).kind, 'review'); assert.equal(run([]).kind, 'review'); assert.equal(run(['20:00']).kind, 'review')
+    assert.equal(run(['19:30']).kind, 'merge'); assert.match(run(['19:30']).why, /seller confirms/)
+  })
+  test('a club\'s other nights back up 11pm; one seller\'s two starts half an hour apart are one question', () => {
+    const at = (n: string, t: string, id: string, x: Partial<SnapOffer> = {}) => offer(n, '2027-11-14', t, 'EGG LDN', 'London', null, { id, ...x })
+    assert.deepEqual(planOffers([at('Techno Night', '23:00', '1', { lateTimeBacked: true }), at('Garage Classics', '23:00', '2')], []).map(x => x.kind), ['add-session', 'add-session'])
+    assert.deepEqual(planOffers([at('Cat Clyde', '20:00', '1'), at('Cat Clyde', '19:30', '2')], []).map(x => x.kind).sort(), ['add-session', 'review'])
+  })
+  test('repairs that contradict each other become questions', () => {
+    const m = (event: string, into: string) => ({ kind: 'merge' as const, source: 'council', event, into, why: 'w', text: 't' })
+    assert.deepEqual(settle([m('a', 'b'), m('a', 'c')]).map(x => x.kind), ['merge', 'review'])
+    assert.deepEqual(settle([m('a', 'b'), m('b', 'c')]).map(x => x.kind), ['review', 'merge'])
+    assert.deepEqual(settle([{ kind: 'attach-offer', source: 'stubhub', offer: '1', into: 'a', why: 'w', text: 't' }, m('a', 'b')]).map(x => x.kind), ['review', 'merge'])
+  })
+})
+
+test('a repair may be done only if approved, with the rows unchanged and the source asked again today; and it can be undone', () => {
+  const row = { id: 'a', status: 'cancelled', start_date: '2027-05-11T18:30:00Z', merged_into: null, slug: 'sister-act', hidden: false }, main = { ...row, id: 'b', status: 'upcoming', slug: 'b' }, at = '2026-12-31T12:00:00Z'
+  const r = { kind: 'merge' as const, source: 'council', event: 'a', into: 'b', why: '', text: '' }, ctx = { approvedBy: 'chris', then: [row, main], now: [{ ...row, start_date: '2027-05-11T18:30:00+00:00' }, main], evidence: [{ offerOrEvent: 'a', says: 'live' as const, by: 'spektrix/derby_theatre', at: '2026-12-31T09:00:00Z' }], at }
+  assert.deepEqual(mayApply(r, ctx), { ok: true })
+  const no = (c: object, repair: Parameters<typeof mayApply>[0] = r) => { const x = mayApply(repair, { ...ctx, ...c }); assert.equal(x.ok, false); return x.ok ? '' : x.why }
+  assert.match(no({ approvedBy: null }), /not approved/); assert.match(no({ now: [{ ...row, status: 'upcoming' }, main] }), /changed since \(status\)/); assert.match(no({ now: [main] }), /gone/)
+  assert.match(no({ evidence: [] }), /not been asked/); assert.match(no({ evidence: [{ ...ctx.evidence[0], at: '2026-12-29T09:00:00Z' }] }), /too long ago/)
+  for (const says of ['cancelled', 'gone', 'unread'] as const) assert.match(no({ evidence: [{ ...ctx.evidence[0], says }] }), new RegExp(says))
+  assert.match(no({}, { ...r, kind: 'review' }), /a question/)
+  assert.deepEqual(undoOf([row]), [{ id: 'a', set: { status: 'cancelled', start_date: row.start_date, merged_into: null }, hidden: false }])
+})
+
+test('one seller\'s two ids are a question when they start together, and none when one is all-day entry', () => {
+  const T = ['Twist Museum', 'London'] as const
+  assert.deepEqual(planDuplicates([ev('Twist Museum PEAK', '2027-03-12', null, ...T), ev('Twist Museum PEAK', '2027-03-12', '10:00', ...T)]), [])
+  assert.deepEqual(planDuplicates([ev('Leon Bridges', '2027-06-23', '18:00', ...T), ev('Leon Bridges Presents: The Happiness Anytime Tour', '2027-06-23', '18:00', ...T)]).map(x => x.kind), ['review'])
 })

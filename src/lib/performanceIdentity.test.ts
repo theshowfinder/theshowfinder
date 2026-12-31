@@ -1,7 +1,7 @@
 // The one rule for "is this the same performance?", on the real cases that went wrong (Stage 3 brief, 31 Dec 2026).
 import test, { describe } from 'node:test'
 import assert from 'node:assert/strict'
-import { comparePerformance, isFixture, ownRef, placeOn, refKey, sameSource, withSellerId, pageId, productOf, spektrixInstanceId, ticketmasterStart, titleRelation, type Listing, type Provider } from './performanceIdentity.ts'
+import { comparePerformance, isFixture, londonStartMinutes, ownRef, placeOn, refKey, sameBuilding, sameSource, withSellerId, pageId, productOf, spektrixInstanceId, ticketmasterStart, titleRelation, type Listing, type Provider } from './performanceIdentity.ts'
 import { londonToUtcIso } from './feedImportRules.ts'
 
 const at = (title: string, day: string, time: string | null, venue: string, city: string, ref?: [Provider, string]): Listing => ({ title, start: londonToUtcIso(day, time), venue: { name: venue, city }, ref: ref ? { provider: ref[0], source: ref[0], id: ref[1] } : null })
@@ -151,4 +151,27 @@ describe('an id belongs to one source, and is kept exactly', () => {
     assert.deepEqual(withSellerId(p, new Map([[`see_tickets/${p.id}`, '47170933588']])), { provider: 'see_tickets', source: 'see_tickets', id: '47170933588' })
     assert.equal(withSellerId(p, new Map())!.basis, 'page')
   })
+})
+
+describe('buildings with a plain name', () => {
+  const same = (a: string, b: string, city = 'Derby') => { const v = sameBuilding({ name: a, city }, { name: b, city }); assert.equal(sameBuilding({ name: b, city }, { name: a, city }), v); return v }
+  test('a town\'s theatre is not every theatre in the town', () => {
+    for (const [a, b, c] of [['Derby Theatre', 'Guildhall Theatre', 'Derby'], ['The Courtyard Theatre', 'Lyceum Theatre', 'London'], ['Liverpool Cathedral', 'Metropolitan Cathedral of Christ the King', 'Liverpool'], ['The Brighton Centre', 'Patcham Community Centre', 'Brighton'], ['London Stadium', 'Wembley Stadium', 'London']]) assert.equal(same(a, b, c), null, `${a} / ${b}`)
+  })
+  test('but it is itself, however it is written', () => {
+    for (const [a, b, c] of [['Derby Theatre', 'Derby Theatre, Derby', 'Derby'], ['Manchester Academy', 'Manchester Academy 2', 'Manchester'], ['Nottingham Playhouse', 'Playhouse', 'Nottingham'], ['London Stadium', 'West Ham United at London Stadium', 'London'], ['O2 Academy2 Birmingham', 'O2 Academy Birmingham', 'Birmingham'], ['Royal Concert Hall Nottingham', 'Royal Concert Hall', 'Nottingham']]) assert.equal(same(a, b, c), 'name', `${a} / ${b}`)
+  })
+  test('the postcode can still say so, more loosely', () => assert.equal(sameBuilding({ name: 'Derby Theatre', city: 'Derby', postcode: 'DE1 2NF' }, { name: 'Rep Theatre', city: 'Derby', postcode: 'DE1 2NF' }), 'postcode'))
+})
+test('23:59 and midnight are "no time given", not a start', () => {
+  assert.equal(londonStartMinutes(londonToUtcIso('2027-06-20', '23:59')), null); assert.equal(londonStartMinutes(londonToUtcIso('2027-06-20', '00:00')), null)
+  assert.equal(londonStartMinutes(londonToUtcIso('2027-06-20', '23:00')), 23 * 60)
+})
+test('buses, parking and camping are not the show; shows that mention them are', () => {
+  for (const t of ['Ronan Keating & Blue - Westonbirt Arboretum - Bus', 'Happy Bus Coach: Oasis', 'Rock Oyster 2027 - Shuttle Buses', 'Download 2027 (Car Parking)', '3 Night Camping', 'Creamfields - Coach Travel']) assert.equal(productOf(t), 'package', t)
+  for (const t of ['The Magic School Bus Live', 'Coach Party', 'Hotel Chocolat Presents Jazz', 'Bus Stop: A Play', 'The Hotel Inspector Live', 'Train']) assert.equal(productOf(t), 'show', t)
+})
+test('two pages of one site for one night are one performance; two ids of one seller are a question', () => {
+  const at = (provider: 'council' | 'see_tickets', id: string) => ({ title: 'Cinderella', start: londonToUtcIso('2027-03-01', '19:30'), venue: { name: id === 'a' ? 'Derby Theatre' : 'Derby Theatre, Derby', city: 'Derby' }, ref: { provider, source: provider, id } })
+  assert.equal(comparePerformance(at('council', 'a'), at('council', 'b')).verdict, 'same'); assert.equal(comparePerformance(at('see_tickets', 'a'), at('see_tickets', 'b')).verdict, 'uncertain')
 })
