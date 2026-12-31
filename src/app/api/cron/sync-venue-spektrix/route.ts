@@ -21,6 +21,7 @@ async function handleGet(request: Request) {
       // What was not read or not written, by theatre. A run with any is recorded as an error, never as "ok".
       ...(success ? {} : { error: result.venues.filter(v => !v.ok).map(v => `${v.client}: ${v.error ?? `${v.readFailures.length} shows not read, ${v.writeFailures.length} not written, ${v.notAttempted} left for next run`}`).join('; ') }),
       heldOff: result.venues.reduce((n, v) => n + v.onAtSourceButHeldOff.length, 0),
+      needsReview: result.venues.reduce((n, v) => n + v.needsReview.length + v.sellerConflicts.length, 0),
       notOnSource: result.venues.reduce((n, v) => n + v.notOnSource.length, 0),
       notListed: result.venues.reduce((n, v) => n + v.notListed.length, 0),
       venues: result.venues,
@@ -30,4 +31,6 @@ async function handleGet(request: Request) {
   }
 }
 
-export const GET = withJobRun('sync-venue-spektrix', handleGet)
+// A report-only run is not a run of the job: it leaves no trace in the job history either.
+const run = withJobRun('sync-venue-spektrix', handleGet)
+export const GET = (request: Request) => new URL(request.url).searchParams.get('dry') === '1' ? handleGet(request) : run(request)

@@ -165,6 +165,7 @@ async function pages() {
     const r = await open(eventPath(EVENTS[k]))
     expect(r.status === 200 && r.noindex, `status ${r.status}, noindex ${r.noindex}`)
     expect(!/href="\/out\/(tm|st|gb|sh|vg|vs)\?/.test(r.html), 'a ticket button is still shown')
+    expect(!/Tickets available via Gigsberg|tickets listed now|still available on/i.test(r.html.replace(/<script[\s\S]*?<\/script>/g, '')), 'it says tickets are available')
   })
 
   console.log('\nGenuine 404s')

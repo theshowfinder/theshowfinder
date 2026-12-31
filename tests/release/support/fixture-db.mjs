@@ -189,7 +189,7 @@ export async function startFixtureDb({ tables, views = {}, rpc = {}, port = 0 })
           const keys = conflict ?? []
           const hit = keys.length ? table.find(t => keys.every(k => t[k] === row[k])) : null
           if (hit) { if (/merge-duplicates/.test(prefer)) { Object.assign(hit, row); out.push(hit) } continue }
-          for (const u of name === 'events' ? ['slug', 'source_url', 'ticketmaster_id'] : name === 'venues' || name === 'artists' ? ['slug'] : []) {
+          for (const u of name === 'events' ? ['slug', 'source_url', 'ticketmaster_id'] : name === 'venues' || name === 'artists' ? ['slug'] : name === 'listing_hides' ? ['event_id'] : []) {
             if (row[u] != null && table.some(t => t[u] === row[u])) return send(409, { code: '23505', message: `duplicate key value violates unique constraint "${name}_${u}_key"` })
           }
           const made = { id: randomUUID(), created_at: now, ...row }; table.push(made); out.push(made)

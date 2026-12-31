@@ -727,7 +727,7 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
   // Our tickets exist but none are on sale yet (e.g. the organiser hasn't finished payouts) while the show has its own
   // official booking page: send buyers there now, and keep our tickets on the page for when they go on sale.
   const officialLinkFirst = isOrganiserListing && hasOurTickets && onSaleTypes.length === 0 && !!localListingUrl
-  const highlightActive = event.gigsberg_highlighted && event.gigsberg_inventory_status === 'available' && (!event.gigsberg_highlight_until || new Date(event.gigsberg_highlight_until) > new Date())
+  const highlightActive = !isCancelledOrPostponed && !isEventPast(event.start_date) && event.gigsberg_highlighted && event.gigsberg_inventory_status === 'available' && (!event.gigsberg_highlight_until || new Date(event.gigsberg_highlight_until) > new Date())
   const headliners = event.artists
     .filter(a => a.is_headliner && a.artist)
     .sort((a, b) => a.order - b.order)

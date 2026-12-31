@@ -1,37 +1,49 @@
 // What an import may do to the status of a row we already hold (Stage 3B, 31 Dec 2026). Used by the theatre and council
-// imports; the rules are sourceAuthority.ts decideStatus. Pure module.
+// imports; the order of belief is sourceAuthority.ts. Pure module.
 //  - A source that SAYS cancelled or postponed is recorded, with who said it and when (details.status_said).
-//  - "It is on" never undoes a cancellation unless the same source, asked directly, had said it was off itself.
-//  - A row stored as cancelled without that record is left as it is and reported: we cannot tell why it was cancelled.
+//  - It does not overwrite what a higher source or a person decided, nor take off a show a ticket seller still sells on
+//    the word of a listings site. Those are conflicts: nothing is written and a person is told.
+//  - "It is on" undoes a cancellation only when the same source made it AND we asked that source's own system about this
+//    performance (via 'direct': a theatre's box office). A listings page read again (via 'feed') may simply be old.
+//  - A row stored as cancelled without a record is left as it is and gets none: we do not know who cancelled it.
 //  - Silence (page gone, not in the list, read failed) is not a status. Callers have nothing to write for it.
-import { decideStatus, type Source, type StatusClaim } from './sourceAuthority.ts'
+import { AUTHORITY, decideStatus, sellsAtFaceValue, type Source, type StatusClaim } from './sourceAuthority.ts'
 
 export interface StatusSaid { said: 'cancelled' | 'postponed'; by: string; at: string }
 export interface HeldStatus { status: string; details?: Record<string, unknown> | null }
+/** by: source and client, e.g. "spektrix/derby_theatre". sold: a ticket seller's own link is on the row. */
+export interface Speaker { source: Source; by: string; via: 'direct' | 'feed'; sold?: boolean }
 /** The source stated it is off. (Not listed any more is a different thing.) */
 export const isStatedOff = (s: string): s is 'cancelled' | 'postponed' => s === 'cancelled' || s === 'postponed'
 const recorded = (d: HeldStatus['details']): StatusSaid | null => { const r = d?.status_said as StatusSaid | undefined; return r && isStatedOff(r.said) && r.by && r.at ? r : null }
+/** The rank of whoever made a record: the word before the slash. One we don't know is never outranked. */
+const rankOf = (by: string) => AUTHORITY[by.split('/')[0] as Source] ?? Infinity
 
 export type StatusChange =
   | { write: null; held: false }                                   // nothing to change
-  | { write: null; held: true; why: string }                       // the source says it is on; what we hold stands
+  | { write: null; held: true; why: string }                       // what the source says conflicts with what we hold, which stands
   | { write: { status: string; details: Record<string, unknown> }; held: false }
 
-/** `by`: source and client, e.g. "spektrix/derby_theatre". `says`: what the source states about this very performance. */
-export function statusChange(row: HeldStatus, says: string, by: string, source: Source, now: string): StatusChange {
+/** `says`: what the source states about this very performance. */
+export function statusChange(row: HeldStatus, says: string, who: Speaker, now: string): StatusChange {
   const before = recorded(row.details), details = { ...(row.details ?? {}) }
+  const keep = (why: string): StatusChange => ({ write: null, held: true, why })
   if (isStatedOff(says)) {
-    if (row.status === says && before?.said === says) return { write: null, held: false }
-    // Cancelled already, by whoever: a "postponed" from a listing does not soften it.
-    if (row.status === 'cancelled' && says === 'postponed' && before?.by !== by) return { write: null, held: false }
-    return { write: { status: says, details: { ...details, status_said: { said: says, by, at: now } satisfies StatusSaid } }, held: false }
+    if (isStatedOff(row.status)) {
+      if (row.status === says) return { write: null, held: false }
+      if (!before) return keep(`${who.by} says ${says}; stored as ${row.status} with no record of who said so`)
+      if (before.by !== who.by && rankOf(before.by) >= AUTHORITY[who.source]) return keep(`${who.by} says ${says}; ${before.by} said ${before.said}`)
+    } else if (!sellsAtFaceValue(who.source)) {
+      if (row.status === 'sold_out') return keep(`${who.by} says ${says}; its seller says sold out`)
+      if (who.sold) return keep(`${who.by} says ${says}; a ticket seller still lists it`)
+    }
+    return { write: { status: says, details: { ...details, status_said: { said: says, by: who.by, at: now } satisfies StatusSaid } }, held: false }
   }
   if (!isStatedOff(row.status)) return { write: null, held: false }
-  if (!before) return { write: null, held: true, why: `stored as ${row.status} with no record of who said so` }
-  const claim = (from: string, said: StatusClaim['said'], since: string, via: StatusClaim['via']): StatusClaim => ({ source, from, said, since, via })
-  // Another source's record is given our own rank here, which is enough to keep it: only its own voice may undo it.
-  const d = before.by === by ? decideStatus([claim(by, before.said, before.at, 'direct'), claim(by, 'live', now, 'direct')]) : null
-  if (d?.status !== 'live') return { write: null, held: true, why: `${before.by} said ${before.said} on ${before.at.slice(0, 10)}` }
+  if (!before) return keep(`stored as ${row.status} with no record of who said so`)
+  if (before.by !== who.by) return keep(`${before.by} said ${before.said} on ${before.at.slice(0, 10)}`)
+  const claim = (said: StatusClaim['said'], since: string): StatusClaim => ({ source: who.source, from: who.by, said, since, via: who.via })
+  if (decideStatus([claim(before.said, before.at), claim('live', now)]).status !== 'live') return keep(`it said ${before.said} itself on ${before.at.slice(0, 10)}; listed again without proof that it is back`)
   delete details.status_said
   return { write: { status: says, details }, held: false }
 }

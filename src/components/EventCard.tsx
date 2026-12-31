@@ -2,6 +2,7 @@ import Link from 'next/link'
 import { displayTitle, londonTimeSuffix, venueLabel } from '@/lib/displayTitle'
 import type { EventWithVenue } from '@/lib/types/database'
 import { ticketPurchaseDisabledStatus } from '@/lib/eventPools'
+import { isOffStatus } from '@/lib/listingState'
 import { eventImageUrl, cardImageUrl } from '@/lib/eventImages'
 import SaveButton from '@/components/SaveButton'
 
@@ -146,7 +147,7 @@ export default function EventCard({ event, run, onNowUntil }: Props) {
         </div>
 
         {/* Gigsberg has tickets listed: say so on the card, so a sold-out or not-yet-on-sale show still has a way in. */}
-        {event.gigsberg_inventory_status === 'available' && (
+        {event.gigsberg_inventory_status === 'available' && !isOffStatus(event.status) && (
           <span className="self-start text-xs font-bold px-2.5 py-1 rounded-full text-white" style={{ backgroundColor: '#1a1f6e' }}>
             Resale{event.resale_from ? ` from £${Number(event.resale_from).toFixed(Number(event.resale_from) % 1 ? 2 : 0)}` : ' tickets listed'}
           </span>

@@ -204,9 +204,3 @@ export function storedInstance(sourceUrl: string | null | undefined): { full: st
   const full = /#(\d+[A-Z]+)$/.exec(sourceUrl ?? '')?.[1] ?? null
   return { full, number: full?.match(/^\d+/)?.[0] ?? /[?&]EventInstanceId=(\d+)/i.exec(sourceUrl ?? '')?.[1] ?? null }
 }
-
-/** A performance already listed by a ticket seller: same venue, start within 10 minutes. */
-export function alreadyListed(startUtc: string, existing: Array<{ start_date: string; source: string | null }>, ownSource: string): boolean {
-  const t = Date.parse(startUtc)
-  return existing.some(r => r.source !== ownSource && Math.abs(Date.parse(r.start_date) - t) <= 10 * 60_000)
-}

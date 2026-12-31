@@ -128,7 +128,7 @@ URLs: the rules keep the stored row, so its address stays. New addresses appear 
 
 "Links kept" means the day fits and the times are not far apart. It is not proof that each one is right.
 
-Not simulated: Ticketmaster, the councils and the theatres. Their raw feeds are not stored and could not be read from here. Their faults are shown with fixtures, and their counts below come from the stored rows. The replay reports 0 updates because the catalogues do not keep the previous version of a row; updates are covered by the unit tests.
+Not simulated here: Ticketmaster, the councils and the theatres, whose raw feeds are not stored. The theatres and councils have since been run report-only against the real sites: see `stage-3b-theatre-council-safety.md`. Their faults are shown with fixtures, and their counts below come from the stored rows. The replay reports 0 updates because the catalogues do not keep the previous version of a row; updates are covered by the unit tests.
 
 **Failures.** Every job reported success for 14 days except one run of `sync-theatre-tickets-direct`. That is a fault in itself: a failed theatre read and a failed write both count as success today.
 
@@ -177,7 +177,7 @@ Nothing here has been applied **or approved**. The full list, one line per repai
 
 Read before approving:
 - The 1,224 questions still need sorting; many repeat one pattern (tour names, doors times). About 150 are new: pairs of pages from one seller with the same start, which the old plan did not mention.
-- **The 415 rows stored as cancelled without a reason are candidates, nothing more.** A vanished page, a failed read and a real cancellation were all stored the same way, so the stored status is not evidence either way. Each needs its source asked again. Two more are on sale here while the seller's row is stored as cancelled. Sister Act's 7 are among the 415.
+- **The 415 rows stored as cancelled without a reason are candidates, nothing more.** A vanished page, a failed read and a real cancellation were all stored the same way, so the stored status is not evidence either way. Each needs its source asked again. Two more are on sale here while the seller's row is stored as cancelled. Sister Act's 7 are among the 415. The 120 theatre rows have been checked since: only those 7 are shows to bring back.
 - About 325 Twist Museum rows stored at 23:00 need their dates read again from Ticketmaster. The cause (a wrong time zone in `dateTime`) is inferred, not confirmed against its API.
 - The "add" list includes ordinary club nights. They pass the current import rules; whether to list them all is a business choice.
 
@@ -206,8 +206,8 @@ Each step is its own branch: independent review, GitHub check, your approval, th
 | Step | Change | Data changes |
 |---|---|---|
 | 3A (this branch) | Rules, planner, tests | none |
-| 3B | **Stop new harm.** Theatres and councils: silence no longer cancels, a cancellation holds, theatres keyed on the performance id, failed reads and writes reported. BL-03b, 04, 13, 14, 17. Branch `data/theatre-council-failure-safety` | none; imports write fewer cancellations |
-| 3B-2 | An explicit "unlisted" status, read the same way by booking, discovery, sitemap and markup. Branch `data/unlisted-status` | one additive migration, reviewed on its own |
+| 3B | **Stop new harm.** Theatres and councils: silence no longer cancels, a cancellation holds, theatres keyed on the performance id, failed reads and writes reported. BL-03b, 04, 13, 14, 17. Branch `data/stage-3b-combined` | none; imports write fewer cancellations |
+| 3B-2 | An explicit "unlisted" status, read the same way by booking, discovery, sitemap and markup. Same branch | one additive migration, reviewed on its own |
 | 3C | Feed import and the three matchers use the shared rules. BL-03a, 05, 15, 16, 21 | new sessions, capped per run, first run report-only |
 | 3D | Merge job and facts check use the shared rules; canonical SQL fixed and tested on a real Postgres. BL-06, 09, 11, 12 | one function migration |
 | 3E | Ticketmaster dates. BL-18, 19 | dates corrected as rows sync |
