@@ -1,6 +1,6 @@
 // Finds what past imports and merges got wrong, and says what would put it right. It only reads: the result is a list
 // for a person to approve (Stage 3, 31 Dec 2026; run with scripts/stage3/plan.ts). Pure module.
-import { londonDay, londonStartMinutes, sameBuilding, comparePerformance, isFixture, ownRef, productOf, saysTwoShows, titleRelation, type Listing } from './performanceIdentity.ts'
+import { londonDay, londonStartMinutes, sameBuilding, comparePerformance, isFixture, NEAR_DUPLICATE_MINUTES, ownRef, placeOn, sameSource, productOf, saysTwoShows, titleRelation, type Listing } from './performanceIdentity.ts'
 import { hasSeveral } from './feedReconcile.ts'
 import { isNotAShow } from './feedImportRules.ts'
 import { isPackageOrClassTitle } from './eventTitles.ts'
@@ -10,17 +10,17 @@ import { multiDayStem } from './multiDay.ts'
 
 export interface SnapEvent {
   id: string; title: string; slug: string; source: string | null; source_url: string | null; ticketmaster_id: string | null
-  status: string; start_date: string; merged_into: string | null; is_addon: boolean; venue: VenueLike
+  status: string; start_date: string; doors?: string | null; merged_into: string | null; is_addon: boolean; venue: VenueLike
   goneFromTicketmaster: boolean
 }
 export interface SnapOffer { provider: 'see_tickets' | 'gigsberg' | 'stubhub'; id: string; name: string; start: string; venue: VenueLike; act: string | null; url: string; eventId: string | null; state: string; inventory?: string | null }
-export type RepairKind = 'attach-offer' | 'move-offer' | 'add-session' | 'unmerge' | 'merge' | 'unlist-not-cancel' | 'cancel' | 'show-again' | 'review'
+export type RepairKind = 'attach-offer' | 'move-offer' | 'add-session' | 'unmerge' | 'merge' | 'check-cancellation' | 'show-again' | 'review'
 export interface Repair { kind: RepairKind; source: string; event?: string; offer?: string; into?: string; why: string; text: string }
 
 const LIVE = new Set(['upcoming', 'on_sale', 'sold_out'])
 export const sourceOf = (s: string | null): Source => !s ? 'ticketmaster' : s === 'see_tickets' || s === 'gigsberg' || s === 'stubhub' || s === 'organiser' ? s : /_council$/.test(s) ? 'council' : s === 'import' ? 'person' : 'spektrix'
-const listing = (e: SnapEvent): Listing => ({ title: e.title, start: e.start_date, venue: e.venue, ref: ownRef(e) })
-const offerListing = (o: SnapOffer): Listing => ({ title: o.name, start: o.start, venue: o.venue, ref: { provider: o.provider, id: o.id }, acts: o.act ? [o.act] : [] })
+const listing = (e: SnapEvent): Listing => ({ title: e.title, start: e.start_date, venue: e.venue, ref: ownRef(e), doors: e.doors ?? null })
+const offerListing = (o: SnapOffer): Listing => ({ title: o.name, start: o.start, venue: o.venue, ref: { provider: o.provider, source: o.provider, id: o.id }, acts: o.act ? [o.act] : [] })
 const hhmm = (iso: string) => { const m = londonStartMinutes(iso); return m === null ? 'no time' : `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}` }
 const say = (e: { title: string; start_date: string; venue: VenueLike }) => `${e.title} | ${e.venue.name} | ${londonDay(e.start_date)} ${hhmm(e.start_date)}`
 
@@ -34,19 +34,15 @@ export function byDay(events: SnapEvent[]): Map<string, SnapEvent[]> {
 const townOf = (v: VenueLike) => (v.city ?? '').trim().toLowerCase()
 const placeOf = (...v: VenueLike[]) => v.map(x => `${x.city ?? ''} ${x.name ?? ''}`).join(' ')
 
-/** Where one seller's row belongs: the page it is the same performance as, a question, or nowhere yet. */
-export function placeOffer(o: SnapOffer, sameDay: SnapEvent[], several: boolean): { page: SnapEvent | null; verdict: 'same' | 'uncertain' | 'none'; why: string } {
-  const row = offerListing(o), at = londonStartMinutes(o.start)
-  const gap = (e: SnapEvent) => { const m = londonStartMinutes(e.start_date); return at === null || m === null ? 999 : Math.abs(at - m) }
-  const seen = sameDay.map(e => ({ e, v: comparePerformance(row, listing(e), { several }) })).sort((a, b) => gap(a.e) - gap(b.e) || a.e.id.localeCompare(b.e.id))
-  const fit = seen.find(x => x.v.verdict === 'same')
-  if (fit) return { page: fit.e, verdict: 'same', why: fit.v.why }
-  const maybe = seen.find(x => x.v.verdict === 'uncertain')
-  if (maybe) return { page: maybe.e, verdict: 'uncertain', why: maybe.v.why }
-  // The same show in the same town at the same time, under a venue name we can't tie to ours: most likely the page we
-  // want. Never a reason for a second one.
-  const town = seen.find(x => /^another building/.test(x.v.why) && townOf(x.e.venue) === townOf(row.venue) && gap(x.e) <= 90 && ['equal', 'contained'].includes(titleRelation(o.name, x.e.title, placeOf(row.venue, x.e.venue))))
-  return town ? { page: town.e, verdict: 'uncertain', why: 'the same show in the same town, at a venue named differently' } : { page: null, verdict: 'none', why: 'no page for this performance' }
+/** Where one seller's row belongs: its one possible page, a question, or nowhere yet. */
+export function placeOffer(o: SnapOffer, sameDay: SnapEvent[], several: boolean): { page: SnapEvent | null; verdict: 'same' | 'uncertain' | 'none'; why: string; ids: SnapEvent[] } {
+  const row = offerListing(o), at = londonStartMinutes(o.start), pages = sameDay.map(e => ({ ...listing(e), e }))
+  const p = placeOn(row, pages, { several })
+  if (p.verdict !== 'none') return { page: p.page?.e ?? null, verdict: p.verdict, why: p.why, ids: p.ids.map(x => x.e) }
+  // The same show in the same town at about the same time, under a venue name we can't tie to ours: most likely the page
+  // we want. Never a reason for a second one.
+  const town = pages.filter(x => { const m = londonStartMinutes(x.start); return townOf(x.venue) === townOf(row.venue) && (m === null || at === null || Math.abs(at - m) <= 90) && !sameBuilding(row.venue, x.venue) && ['equal', 'contained'].includes(titleRelation(o.name, x.title, placeOf(row.venue, x.venue))) })
+  return town.length ? { page: null, verdict: 'uncertain', why: 'the same show in the same town, at a venue named differently', ids: town.map(x => x.e) } : { page: null, verdict: 'none', why: 'no page for this performance', ids: [] }
 }
 
 /** Seller rows on the wrong performance, and performances sold but not listed. */
@@ -75,7 +71,7 @@ export function planOffers(offers: SnapOffer[], events: SnapEvent[]): Repair[] {
     }
     const p = placeOffer(o, sameDay, several), was = now ? `now on ${hhmm(now.start_date)} ${londonDay(now.start_date) === day ? '' : londonDay(now.start_date)}`.trim() : 'has no page'
     if (p.verdict === 'same' && p.page!.id !== now?.id) out.push({ kind: now ? 'move-offer' : 'attach-offer', source: o.provider, offer: o.id, event: now?.id, into: p.page!.id, why: `${was}; ${p.why}`, text: `${text} -> ${say(p.page!)}` })
-    else if (p.verdict === 'uncertain') out.push({ kind: 'review', source: o.provider, offer: o.id, event: now?.id, into: p.page!.id, why: p.why, text: `${text} ?> ${say(p.page!)}` })
+    else if (p.verdict === 'uncertain') out.push({ kind: 'review', source: o.provider, offer: o.id, event: now?.id, into: p.ids[0].id, why: p.why, text: `${text} ?> ${p.ids.slice(0, 3).map(say).join(' OR ')}` })
     // A page exists for that day at another time. Only the seller's own two performances (or an hour in the title) prove a
     // second one; two sites giving two times may be doors and start, or a mistake.
     else if (p.verdict === 'none' && now && londonDay(now.start_date) === day && !saysTwoShows(o.name, now.title) && !hasSeveral(row, others.filter(x => x.provider === o.provider).map(offerListing))) out.push({ kind: 'review', source: o.provider, offer: o.id, event: now.id, why: 'another time than the page; this seller lists one performance', text: `${text} -> on ${say(now)}` })
@@ -102,12 +98,15 @@ export function planMerges(events: SnapEvent[], offers: SnapOffer[] = []): Repai
     const v = comparePerformance(a, b, { several })
     if (v.verdict === 'same') continue
     const rel = titleRelation(e.title, kept.title, placeOf(e.venue, kept.venue)), src = sourceOf(e.source), text = `${say(e)} -> ${say(kept)}`
+    const ra = ownRef(e), rb = ownRef(kept), ta = londonStartMinutes(e.start_date), tb = londonStartMinutes(kept.start_date)
+    const apart = ta !== null && tb !== null && londonDay(e.start_date) === londonDay(kept.start_date) ? Math.abs(ta - tb) : 0
     const add = (kind: 'unmerge' | 'review', why: string) => out.push({ kind, source: src, event: e.id, into: kept.id, why, text })
     if (pa !== pb && pa !== 'show' && pb !== 'show') add('unmerge', `two kinds of entry (${pa} / ${pb})`)
     else if (/^another day/.test(v.why)) { if (rel === 'conflict' || rel === 'unrelated') add('unmerge', 'another show on another day'); else add('review', 'same show on another day: moved, or a second date?') }
     else if (/^another performance/.test(v.why)) add('unmerge', v.why)
     else if (/say two shows/.test(v.why)) add('unmerge', v.why)
-    else if (/^another building/.test(v.why) || rel === 'equal' || rel === 'contained') { /* folded by a rule that knew more than the names: left alone unless the time or day is wrong */ if (/no source lists two/.test(v.why)) add('review', v.why) }
+    else if (ra && rb && sameSource(ra, rb) && apart >= NEAR_DUPLICATE_MINUTES) add('review', `one seller sells both, ${apart} minutes apart: two performances?`)
+    else if (/^another building/.test(v.why) || rel === 'equal' || rel === 'contained') { /* folded by a rule that knew more than the names: left alone unless the time or day is wrong */ if (/no source lists two|nothing says one is the doors/.test(v.why)) add('review', v.why) }
     else add('review', v.why)
   }
   return out
@@ -135,7 +134,10 @@ export function planDuplicates(events: SnapEvent[]): Repair[] {
   return out
 }
 
-/** Shows called cancelled that nobody cancelled, and shows still listed that their seller did cancel. */
+/**
+ * Cancellations to check with the source. A row stored as cancelled is no evidence of anything: until now a vanished page, a
+ * failed read and a real cancellation were all stored alike. So these are candidates, never decisions.
+ */
 export function planStatuses(events: SnapEvent[], offers: SnapOffer[]): Repair[] {
   const out: Repair[] = [], selling = new Set(offers.map(o => o.eventId).filter(Boolean))
   const says = (t: string) => /cancel+ed|postponed/i.test(t)
@@ -155,12 +157,12 @@ export function planStatuses(events: SnapEvent[], offers: SnapOffer[]): Repair[]
     const src = sourceOf(e.source)
     if (says(e.title)) continue
     if (selling.has(e.id)) out.push({ kind: 'review', source: src, event: e.id, why: `we say cancelled; a seller still lists it (${src})`, text: say(e) })
-    else if (src === 'council' || src === 'spektrix' || e.goneFromTicketmaster) out.push({ kind: 'unlist-not-cancel', source: src, event: e.id, why: 'its page or listing went away; nobody said cancelled', text: say(e) })
+    else if (src === 'council' || src === 'spektrix' || e.goneFromTicketmaster) out.push({ kind: 'check-cancellation', source: src, event: e.id, why: 'stored as cancelled, with no record that anyone said so: ask the source', text: say(e) })
   }
   for (const e of events) {
     if (sourceOf(e.source) !== 'council' || !LIVE.has(e.status) || e.merged_into) continue
     const twin = (sellerCancelled.get(`${town(e)}|${londonDay(e.start_date)}`) ?? []).find(s => comparePerformance({ ...listing(e), ref: null }, { ...listing(s), ref: null }, { several: false }).verdict === 'same')
-    if (twin) { out.push({ kind: 'cancel', source: 'council', event: e.id, into: twin.id, why: `its seller (${sourceOf(twin.source)}) cancelled this performance`, text: say(e) }); continue }
+    if (twin) { out.push({ kind: 'check-cancellation', source: 'council', event: e.id, into: twin.id, why: `on sale here, but its seller's row (${sourceOf(twin.source)}) is stored as cancelled: ask the seller`, text: say(e) }); continue }
     const r = run.get(`${town(e)}|${e.title.toLowerCase().replace(/[^a-z0-9]/g, '')}`)
     const near = r && r.off > 0 && r.on === 0 && r.days.some(d => Math.abs(Date.parse(d) - Date.parse(londonDay(e.start_date))) <= 7 * 86_400_000)
     if (near) out.push({ kind: 'review', source: 'council', event: e.id, why: `its seller cancelled every performance in this town (${r!.off})`, text: say(e) })

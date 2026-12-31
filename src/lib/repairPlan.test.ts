@@ -62,12 +62,12 @@ test('Wales v England Women at 14:45 and 16:45 is put to a person', () => {
   const r = planDuplicates([a, b]); assert.deepEqual(r.map(x => x.kind), ['review']); assert.match(r[0].why, /played once/)
 })
 
-test('statuses: vanished pages are unlisted, a live tourism copy of a cancelled show goes, a stated cancellation stays', () => {
+test('stored cancellations are candidates to check with the source, never decisions; a stated one stays', () => {
   const V = ['Bradford Live', 'Bradford'] as const, co = (o: Partial<SnapEvent> = {}) => ({ source: 'bradford_council', ticketmaster_id: null, source_url: `https://c.example/${++n}`, ...o })
   const gone = ev('YONEX Badminton', '2027-03-03', '10:00', 'Arena', 'Birmingham', { source: 'birmingham_council', ticketmaster_id: null, source_url: 'https://c.example/y', status: 'cancelled' })
   const off = ev('Trainspotting the Musical', '2027-02-13', '19:30', ...V, { status: 'cancelled' }), copy = ev('Trainspotting the Musical', '2027-02-13', '19:30', ...V, co()), next = ev('Trainspotting the Musical', '2027-02-11', '19:30', ...V, co())
   const said = ev('CANCELLED - Sade Night', '2027-02-26', '19:00', ...V, co({ status: 'cancelled' }))
-  assert.deepEqual(list(planStatuses([gone, off, copy, next, said], [])), [['unlist-not-cancel', gone.id, undefined], ['cancel', copy.id, off.id], ['review', next.id, undefined]])
+  assert.deepEqual(list(planStatuses([gone, off, copy, next, said], [])), [['check-cancellation', gone.id, undefined], ['check-cancellation', copy.id, off.id], ['review', next.id, undefined]])
 })
 test('the 25 hidden shows: a live page grouped under a merged or hidden one is shown again; one grouped under a live page is not', () => {
   const main = ev('Buzzcocks', '2027-05-21', '20:00', 'Papillon', 'Southampton'), old = ev('Buzzcocks', '2027-05-21', '20:00', 'Papillon', 'Southampton', { merged_into: main.id }), hid = ev('Hidden', '2027-05-21', '20:00', 'X', 'Y'), b = ev('Lumi', '2027-03-08', '19:00', 'SWG3', 'Glasgow'), fine = ev('Lumi', '2027-03-08', '19:00', 'SWG3', 'Glasgow'), deliberately = ev('Tour of X', '2027-03-08', '19:00', 'X', 'Y')

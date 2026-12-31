@@ -1,10 +1,10 @@
 // The one rule for "is this the same performance?", on the real cases that went wrong (Stage 3 brief, 31 Dec 2026).
 import test, { describe } from 'node:test'
 import assert from 'node:assert/strict'
-import { comparePerformance, isFixture, ownRef, pageId, productOf, spektrixInstanceId, ticketmasterStart, titleRelation, type Listing, type Provider } from './performanceIdentity.ts'
+import { comparePerformance, isFixture, ownRef, placeOn, refKey, sameSource, withSellerId, pageId, productOf, spektrixInstanceId, ticketmasterStart, titleRelation, type Listing, type Provider } from './performanceIdentity.ts'
 import { londonToUtcIso } from './feedImportRules.ts'
 
-const at = (title: string, day: string, time: string | null, venue: string, city: string, ref?: [Provider, string]): Listing => ({ title, start: londonToUtcIso(day, time), venue: { name: venue, city }, ref: ref ? { provider: ref[0], id: ref[1] } : null })
+const at = (title: string, day: string, time: string | null, venue: string, city: string, ref?: [Provider, string]): Listing => ({ title, start: londonToUtcIso(day, time), venue: { name: venue, city }, ref: ref ? { provider: ref[0], source: ref[0], id: ref[1] } : null })
 const says = (a: Listing, b: Listing, several?: boolean) => {
   const v = comparePerformance(a, b, { several })
   assert.equal(comparePerformance(b, a, { several }).verdict, v.verdict, 'the answer does not depend on which comes first')
@@ -26,7 +26,7 @@ describe('a seller id is the identity', () => {
     assert.notEqual(pageId('https://t.example/show#1'), pageId('https://t.example/show#2'))
   })
   test('HOME booking pages and tourism pages', () => {
-    assert.deepEqual(ownRef({ id: 'x', source: 'home_manchester', source_url: 'https://tickets.homemcr.org/home/website/ChooseSeats.aspx?EventInstanceId=4401&resize=true', ticketmaster_id: null }), { provider: 'spektrix', id: 'home_manchester/4401' })
+    assert.deepEqual(ownRef({ id: 'x', source: 'home_manchester', source_url: 'https://tickets.homemcr.org/home/website/ChooseSeats.aspx?EventInstanceId=4401&resize=true', ticketmaster_id: null }), { provider: 'spektrix', source: 'home_manchester', id: '4401', basis: 'number' })
     assert.equal(ownRef({ id: 'x', source: 'bradford_council', source_url: 'https://visitbradford.com/x', ticketmaster_id: null })?.provider, 'council')
   })
 })
@@ -62,10 +62,29 @@ describe('two performances of one show', () => {
     const a = at('Punch', '2027-01-25', null, 'Nottingham Playhouse', 'Nottingham', ['council', '1']), b = at('Punch', '2027-01-25', '19:30', 'Nottingham Playhouse', 'Nottingham', ['spektrix', '1'])
     assert.equal(says(a, b), 'uncertain'); assert.equal(says(a, b, true), 'uncertain'); assert.equal(says(a, b, false), 'same')
   })
-  test('doors and start are one performance; over 45 minutes apart is a question', () => {
-    const show = (time: string, p: Provider) => at('DMA\'S', '2027-02-11', time, 'York Barbican', 'York', [p, '1'])
-    assert.equal(says(show('19:00', 'gigsberg'), show('19:30', 'ticketmaster')), 'same')
-    assert.equal(says(show('18:30', 'gigsberg'), show('19:30', 'ticketmaster')), 'uncertain')
+  test('two times are doors and start only when a source says so; the gap alone proves nothing', () => {
+    const show = (time: string, p: Provider, o: Partial<Listing> = {}): Listing => ({ ...at('DMA\'S', '2027-02-11', time, 'York Barbican', 'York', [p, '1']), ...o })
+    assert.equal(says(show('19:00', 'gigsberg'), show('19:30', 'ticketmaster')), 'uncertain')
+    assert.equal(says(show('19:00', 'gigsberg'), show('19:30', 'ticketmaster', { doors: londonToUtcIso('2027-02-11', '19:00') })), 'same')
+    assert.equal(says(show('19:00', 'gigsberg'), show('19:30', 'ticketmaster', { doors: londonToUtcIso('2027-02-11', '18:30') })), 'uncertain')
+    assert.equal(says(show('19:00', 'see_tickets', { timeIs: 'doors' }), show('19:30', 'ticketmaster', { timeIs: 'start' })), 'same')
+  })
+  test('two confirmed starts 30 minutes apart are two performances', () => {
+    const show = (time: string, p: Provider): Listing => ({ ...at('Peppa Pig Live', '2027-02-11', time, 'Derby Theatre', 'Derby', [p, '1']), timeIs: 'start' })
+    assert.equal(says(show('10:00', 'spektrix'), show('10:30', 'ticketmaster')), 'different')
+  })
+  test('timed entry at 10:00 and 10:15 under one title: two slots from one seller, a question from two', () => {
+    const slot = (time: string, p: Provider, id: string) => at('Twist Museum', '2027-04-26', time, 'Twist Museum', 'London', [p, id])
+    assert.equal(says(slot('10:00', 'ticketmaster', '1'), slot('10:15', 'ticketmaster', '2')), 'different')
+    assert.equal(says(slot('10:00', 'ticketmaster', '1'), slot('10:15', 'see_tickets', '2')), 'uncertain')
+  })
+  test('a row goes on its one possible page; two possible pages are a question, never the first', () => {
+    const slot = (time: string | null, id: string) => at('Twist Museum', '2027-04-26', time, 'Twist Museum', 'London', ['ticketmaster', id])
+    const row = at('Twist Museum', '2027-04-26', '10:15', 'Twist Museum', 'London', ['see_tickets', 'x']), ten = slot('10:00', '1'), quarter = slot('10:15', '2')
+    assert.equal(placeOn(row, [ten, quarter], { several: true }).page, quarter)
+    for (const pages of [[quarter, slot('10:15', '3')], [quarter, slot(null, '4')]]) for (const order of [pages, [...pages].reverse()]) {
+      const p = placeOn(row, order, { several: true }); assert.equal(p.page, null); assert.equal(p.verdict, 'uncertain'); assert.equal(p.ids.length, 2)
+    }
   })
   test('an hour in the title counts', () => {
     const c = (h: string, time: string) => at(`Vivaldi Four Seasons by Candlelight (${h})`, '2027-02-06', time, 'St Mary Le Strand Church', 'London')
@@ -107,4 +126,29 @@ test('a hospitality package is not the show', () => assert.equal(says(at('Oasis 
 test('what counts as a match', () => {
   for (const t of ['Wales v England', 'Fulham FC vs Sunderland AFC', 'Moses Itauma vs Arslanbek Makhmudov']) assert.ok(isFixture(t), t)
   for (const t of ['Murder Trial Tonight V - Death in the Family', 'The Music of Zimmer vs Williams', 'Vivaldi']) assert.ok(!isFixture(t), t)
+})
+
+describe('an id belongs to one source, and is kept exactly', () => {
+  const ref = (source: string, source_url: string) => ownRef({ id: 'x', source, source_url, ticketmaster_id: null })!
+  test('the same number at two theatres, or two sites of one council source, is two ids', () => {
+    const u = 'https://t.example/s#902016AKQVRLDCKCRTGTNG'
+    assert.notEqual(refKey(ref('derby_theatre', u)), refKey(ref('nottingham_playhouse', u)))
+    const a = ref('derby_council', 'https://www.derbylive.co.uk/whats-on/x/'), b = ref('derby_council', 'https://www.visitderby.co.uk/whats-on/x/')
+    assert.equal(sameSource(a, b), false); assert.notEqual(refKey(a), refKey(b))
+  })
+  test('capitals are kept: two ids that differ only by them stay two', () => {
+    assert.notEqual(pageId('https://www.eventbrite.co.uk/e/aBc'), pageId('https://www.eventbrite.co.uk/e/abc'))
+    assert.equal(ownRef({ id: 'x', source: null, source_url: null, ticketmaster_id: 'G5vHZ_GxMoE83' })!.id, 'G5vHZ_GxMoE83')
+  })
+  test('one page address with two starts is not one performance; one provider id is', () => {
+    const on = (r: Listing['ref'], time: string): Listing => ({ title: 'Snow White', start: londonToUtcIso('2027-01-02', time), venue: { name: 'Derby Arena', city: 'Derby' }, ref: r })
+    const p = ref('derby_council', 'https://www.derbylive.co.uk/whats-on/snow-white/')
+    assert.equal(p.basis, 'page'); assert.equal(says(on(p, '13:00'), on(p, '17:00')), 'different')
+    const t = ref('derby_theatre', 'https://t.example/s#902016AKQVRLDCKCRTGTNG'); assert.equal(says(on(t, '13:00'), on(t, '17:00')), 'same')
+  })
+  test('a seller page takes the seller\'s own id from its catalogue, or stays marked as an address', () => {
+    const p = ref('see_tickets', 'https://www.awin1.com/pclick.php?p=47170933588&a=2896631&m=7816')
+    assert.deepEqual(withSellerId(p, new Map([[`see_tickets/${p.id}`, '47170933588']])), { provider: 'see_tickets', source: 'see_tickets', id: '47170933588' })
+    assert.equal(withSellerId(p, new Map())!.basis, 'page')
+  })
 })

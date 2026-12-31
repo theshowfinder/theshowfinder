@@ -10,7 +10,7 @@ type Raw = Record<string, string | null> & { id: string }
 const venues = new Map(read<Array<{ id: string; name: string; city: string; postcode: string | null; lat: number | null; lng: number | null; dup: string | null }>>('venues').map(v => [v.id, v]))
 const place = (id: string | null) => { const v = venues.get(id ?? ''); return venues.get(v?.dup ?? '') ?? v ?? { id: null, name: null } }
 const events: SnapEvent[] = read<Raw[]>('events').map(e => ({
-  id: e.id, title: e.title!, slug: e.slug!, source: e.source, source_url: e.source_url, ticketmaster_id: e.ticketmaster_id, status: e.status!, start_date: e.start_date!,
+  id: e.id, title: e.title!, slug: e.slug!, source: e.source, source_url: e.source_url, ticketmaster_id: e.ticketmaster_id, status: e.status!, start_date: e.start_date!, doors: e.doors_time,
   merged_into: e.merged_into, is_addon: !!e.is_addon, venue: place(e.venue_id), goneFromTicketmaster: !!e.gone,
 }))
 const offers = read<SnapOffer[]>('offers')

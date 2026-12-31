@@ -1,30 +1,42 @@
-// Turns one read of one feed into a list of changes, without making any (Stage 3, 31 Dec 2026). Pure module.
-// Every importer is to go through this, so that: the seller's id decides update or insert; one offer belongs to exactly
-// one performance; a read that failed part-way says nothing about what it did not reach; and running it again, or
-// again after stopping half-way, changes nothing more.
-import { londonDay, londonStartMinutes, sameBuilding, comparePerformance, isFixture, refKey, saysTwoShows, titleRelation, type Listing, type ProviderRef } from './performanceIdentity.ts'
+// Turns one read of one source into a list of changes, without making any (Stage 3, 31 Dec 2026; corrected after
+// independent review). Pure module. Every importer is to go through this, so that: the seller's id decides update or
+// insert; one offer belongs to exactly one performance; a read speaks only for the source and productions it really
+// covered; and running it again, or again after stopping half-way, changes nothing more.
+import { comparePerformance, isFixture, londonDay, londonStartMinutes, NEAR_DUPLICATE_MINUTES, placeOn, refKey, sameBuilding, saysTwoShows, titleRelation, type Listing, type Provider, type ProviderRef } from './performanceIdentity.ts'
 import { decideStatus, type Said, type StatusClaim } from './sourceAuthority.ts'
-import { OTHER_PERFORMANCE_MINUTES } from './venueFamily.ts'
 
-export interface FeedRow extends Listing { ref: ProviderRef; url: string; cancelled?: boolean }
+type Stated = 'live' | 'sold_out' | 'cancelled' | 'postponed'
+/** production: the source's own id for the show or run, so one show's failed read is not mistaken for an empty one. */
+export interface FeedRow extends Listing { ref: ProviderRef; url: string; production?: string; said?: Stated; sourceAt?: string }
+export interface Offer { ref: ProviderRef; url: string; production?: string }
 /** A page we hold. `offers`: the seller ids already on it. */
-export interface HeldPerformance extends Listing { id: string; offers: Array<{ ref: ProviderRef; url: string }>; status: 'live' | 'cancelled' | 'postponed' | 'unlisted'; claims?: StatusClaim[] }
+export interface HeldPerformance extends Listing { id: string; offers: Offer[]; status: Stated | 'unlisted' | 'unknown'; claims?: StatusClaim[]; review?: boolean }
 export interface FeedRead {
+  provider: Provider
+  /** The one client this read is about. Rows of any other are refused. */
+  source: string
   rows: FeedRow[]
-  /** The whole feed was read without an error. Only then does a missing row mean "no longer listed". */
-  complete: boolean
+  /** What was asked for: everything the source has, or only these productions. */
+  covers: 'all' | { productions: string[] }
+  /** What could not be read. production null: the failure could hide anything, so nothing is known to be missing. */
+  failed: Array<{ production: string | null; why: string }>
+  via: 'direct' | 'feed'
 }
 export type Change =
   | { kind: 'update'; id: string; row: FeedRow; fields: Array<'title' | 'start' | 'url'> }
   | { kind: 'attach'; id: string; row: FeedRow; why: string }
   | { kind: 'create'; row: FeedRow }
   | { kind: 'review'; row: FeedRow; ids: string[]; why: string }
-  | { kind: 'say-cancelled'; id: string; row: FeedRow }
-  | { kind: 'say-live'; id: string; row: FeedRow }   // back in the feed after being unlisted
-  | { kind: 'say-absent'; id: string; ref: ProviderRef }
-export interface FeedPlan { changes: Change[]; unchanged: number; problems: string[] }
+  | { kind: 'say'; id: string; ref: ProviderRef; said: Stated | 'absent'; sourceAt?: string }
+export interface FeedPlan {
+  changes: Change[]
+  unchanged: number
+  /** Links kept because they were accepted before, though the two times differ and nothing says one is the doors. */
+  unproven: number
+  problems: string[]
+}
 
-/** Feeds under this share of what we hold are treated as broken, whatever they claim. */
+/** Reads under this share of what we hold for that source are treated as broken, whatever they claim. */
 export const MIN_FEED_SHARE = 0.7
 
 /** Whether one source lists two or more performances of this show at this venue on this day. */
@@ -33,9 +45,9 @@ export function hasSeveral(row: Listing, sameDay: Listing[]): boolean {
   for (const l of [row, ...sameDay]) {
     const m = londonStartMinutes(l.start)
     if (!l.ref || m === null || l !== row && (['unrelated', 'conflict'].includes(titleRelation(row.title, l.title, `${row.venue.city} ${row.venue.name}`)) || !sameBuilding(row.venue, l.venue))) continue
-    const t = times.get(l.ref.provider) ?? []
-    if (t.some(x => Math.abs(x - m) > OTHER_PERFORMANCE_MINUTES)) return true
-    times.set(l.ref.provider, [...t, m])
+    const k = `${l.ref.provider}/${l.ref.source}`, t = times.get(k) ?? []
+    if (t.some(x => Math.abs(x - m) >= NEAR_DUPLICATE_MINUTES)) return true
+    times.set(k, [...t, m])
   }
   return false
 }
@@ -50,23 +62,32 @@ function sameMatchNearby(row: FeedRow, byDay: Map<string, HeldPerformance[]>): H
   return null
 }
 
-const lastSaid = (h: HeldPerformance, p: ProviderRef['provider']): Said | undefined => h.claims?.filter(c => c.source === p).sort((a, b) => a.at.localeCompare(b.at)).at(-1)?.said
+/** What this very offer last said, ignoring reads that failed. */
+const lastSaid = (h: HeldPerformance, ref: ProviderRef): Said | undefined => h.claims?.filter(c => c.from === refKey(ref) && c.said !== 'unknown').at(-1)?.said
 
 /**
  * What the pages look like once changes are written. The one description of what each change means: a database writer
  * has to end up with the same thing. Pass part of a plan to get the state an interrupted run leaves behind.
  */
-export function applyChanges(held: HeldPerformance[], changes: Change[], at: string): HeldPerformance[] {
+export function applyChanges(held: HeldPerformance[], changes: Change[], at: string, via: 'direct' | 'feed' = 'feed'): HeldPerformance[] {
   const out = new Map(held.map(h => [h.id, { ...h, offers: h.offers.map(o => ({ ...o })), claims: [...(h.claims ?? [])] }]))
-  const says = (id: string, source: ProviderRef['provider'], said: Said) => { const h = out.get(id)!; h.claims.push({ source, said, at }); h.status = decideStatus(h.claims).status }
+  const says = (id: string, ref: ProviderRef, said: Said, sourceAt?: string) => {
+    const h = out.get(id)!
+    h.claims.push({ source: ref.provider, from: refKey(ref), said, since: at, via, ...(sourceAt ? { sourceAt } : {}) })
+    const d = decideStatus(h.claims)
+    h.status = d.status; h.review = d.review
+  }
   for (const c of changes) {
     if (c.kind === 'review') continue
-    if (c.kind === 'create') { const id = `new:${refKey(c.row.ref)}`; out.set(id, { ...c.row, id, offers: [{ ref: c.row.ref, url: c.row.url }], status: 'live', claims: [{ source: c.row.ref.provider, said: 'live', at }] }); continue }
-    if (c.kind === 'say-absent') { says(c.id, c.ref.provider, 'absent'); continue }
-    if (c.kind === 'say-cancelled') { says(c.id, c.row.ref.provider, 'cancelled'); continue }
-    if (c.kind === 'say-live') { says(c.id, c.row.ref.provider, 'live'); continue }
+    if (c.kind === 'say') { says(c.id, c.ref, c.said, c.sourceAt); continue }
+    const offer: Offer = { ref: c.row.ref, url: c.row.url, ...(c.row.production ? { production: c.row.production } : {}) }
+    if (c.kind === 'create') {
+      const id = `new:${refKey(c.row.ref)}`
+      out.set(id, { ...c.row, id, offers: [offer], status: 'unknown', claims: [] })
+      says(id, c.row.ref, c.row.said ?? 'live', c.row.sourceAt); continue
+    }
     const h = out.get(c.id)!
-    if (c.kind === 'attach') { h.offers.push({ ref: c.row.ref, url: c.row.url }); says(c.id, c.row.ref.provider, 'live'); continue }
+    if (c.kind === 'attach') { h.offers.push(offer); says(c.id, c.row.ref, c.row.said ?? 'live', c.row.sourceAt); continue }
     if (c.fields.includes('title')) h.title = c.row.title
     if (c.fields.includes('start')) h.start = c.row.start
     if (c.fields.includes('url')) h.offers.find(o => refKey(o.ref) === refKey(c.row.ref))!.url = c.row.url
@@ -74,64 +95,84 @@ export function applyChanges(held: HeldPerformance[], changes: Change[], at: str
   return [...out.values()]
 }
 
-export function reconcileFeed(provider: ProviderRef['provider'], read: FeedRead, held: HeldPerformance[]): FeedPlan {
-  const plan: FeedPlan = { changes: [], unchanged: 0, problems: [] }
+export function reconcileFeed(read: FeedRead, held: HeldPerformance[]): FeedPlan {
+  const plan: FeedPlan = { changes: [], unchanged: 0, unproven: 0, problems: [] }
+  const mineOnly = (ref: ProviderRef) => ref.provider === read.provider && ref.source === read.source
   const byRef = new Map<string, HeldPerformance>(), byDay = new Map<string, HeldPerformance[]>()
   for (const h of held) {
-    for (const o of h.offers) byRef.set(refKey(o.ref), h)
+    for (const o of h.offers) {
+      if (mineOnly(o.ref) && byRef.has(refKey(o.ref))) plan.problems.push(`${refKey(o.ref)} is on two pages`)
+      else byRef.set(refKey(o.ref), h)
+    }
     const day = londonDay(h.start); if (byDay.has(day)) byDay.get(day)!.push(h); else byDay.set(day, [h])
   }
+  const own = read.rows.filter(r => mineOnly(r.ref))
+  if (own.length < read.rows.length) plan.problems.push(`${read.rows.length - own.length} rows belong to another source and were refused`)
   // The same answer whatever order the feed comes in.
-  const rows = [...new Map(read.rows.map(r => [refKey(r.ref), r])).values()].sort((a, b) => a.start.localeCompare(b.start) || refKey(a.ref).localeCompare(refKey(b.ref)))
-  if (rows.length < read.rows.length) plan.problems.push(`${read.rows.length - rows.length} rows repeat an id already in the feed`)
+  const rows = [...new Map(own.map(r => [refKey(r.ref), r])).values()].sort((a, b) => a.start.localeCompare(b.start) || refKey(a.ref).localeCompare(refKey(b.ref)))
+  if (rows.length < own.length) plan.problems.push(`${own.length - rows.length} rows repeat an id already in the feed`)
   const rowsByDay = new Map<string, FeedRow[]>()
   for (const r of rows) { const d = londonDay(r.start); rowsByDay.set(d, [...(rowsByDay.get(d) ?? []), r]) }
-  // One offer per seller per page: two rows that both fit one page are two performances, or a question.
-  const taken = new Map<string, string>()
-  for (const h of held) for (const o of h.offers) if (o.ref.provider === provider) taken.set(h.id, refKey(o.ref))
+  // One offer per source per page: two rows that both fit one page are two performances, or a question.
+  const taken = new Set<string>(held.filter(h => h.offers.some(o => mineOnly(o.ref))).map(h => h.id))
   for (const row of rows) {
-    const mine = byRef.get(refKey(row.ref))
+    const said = row.said ?? 'live', mine = byRef.get(refKey(row.ref))
     if (mine) {
-      const said = lastSaid(mine, provider)
-      if (row.cancelled) { if (said !== 'cancelled') plan.changes.push({ kind: 'say-cancelled', id: mine.id, row }); else plan.unchanged++; continue }
+      const news = (lastSaid(mine, row.ref) ?? 'live') !== said
+      if (news) plan.changes.push({ kind: 'say', id: mine.id, ref: row.ref, said, ...(row.sourceAt ? { sourceAt: row.sourceAt } : {}) })
+      if (said === 'cancelled') { if (!news) plan.unchanged++; continue }
       const offer = mine.offers.find(o => refKey(o.ref) === refKey(row.ref))!
       // Only the page's own source moves its title and date; another seller's offer just has to still fit.
-      const own = mine.ref && refKey(mine.ref) === refKey(row.ref)
-      const fields = [...(own && mine.title !== row.title ? ['title' as const] : []), ...(own && Date.parse(mine.start) !== Date.parse(row.start) ? ['start' as const] : []), ...(offer.url !== row.url ? ['url' as const] : [])]
-      if (!own) {
+      const isOwn = !!mine.ref && refKey(mine.ref) === refKey(row.ref)
+      const fields = [...(isOwn && mine.title !== row.title ? ['title' as const] : []), ...(isOwn && Date.parse(mine.start) !== Date.parse(row.start) ? ['start' as const] : []), ...(offer.url !== row.url ? ['url' as const] : [])]
+      if (!isOwn) {
         const v = comparePerformance({ ...row, ref: null }, { ...mine, ref: null }, { several: true })
         // The building is not asked again: sellers name one hall many ways and this link was accepted once.
         if (/^another (day|performance)|say two shows/.test(v.why)) { plan.changes.push({ kind: 'review', row, ids: [mine.id], why: `on a page it does not fit: ${v.why}` }); continue }
+        if (/nothing says one is the doors/.test(v.why)) plan.unproven++
       }
-      const back = !!said && said !== 'live'
-      if (back) plan.changes.push({ kind: 'say-live', id: mine.id, row })
-      if (fields.length) plan.changes.push({ kind: 'update', id: mine.id, row, fields }); else if (!back) plan.unchanged++
+      if (fields.length) plan.changes.push({ kind: 'update', id: mine.id, row, fields }); else if (!news) plan.unchanged++
       continue
     }
-    if (row.cancelled) { plan.unchanged++; continue }   // never held, and off: nothing to list
+    if (said === 'cancelled') { plan.unchanged++; continue }   // never held, and off: nothing to list
     const sameDay = byDay.get(londonDay(row.start)) ?? []
     const several = hasSeveral(row, [...sameDay, ...(rowsByDay.get(londonDay(row.start)) ?? []).filter(r => r !== row)])
-    const verdicts = sameDay.map(h => ({ h, v: comparePerformance(row, h, { several }) }))
-    const fits = verdicts.filter(x => x.v.verdict === 'same'), maybe = verdicts.filter(x => x.v.verdict === 'uncertain')
-    const free = fits.filter(x => !taken.has(x.h.id))
-    // A page that is cancelled still answers for its performance: the offer is not attached and no second page is made.
-    const off = fits.find(x => x.h.status === 'cancelled' || x.h.status === 'postponed')
-    if (off) { plan.changes.push({ kind: 'review', row, ids: [off.h.id], why: `we hold this performance as ${off.h.status}` }); continue }
-    if (free.length === 1) { taken.set(free[0].h.id, refKey(row.ref)); plan.changes.push({ kind: 'attach', id: free[0].h.id, row, why: free[0].v.why }); continue }
-    if (free.length > 1) { plan.changes.push({ kind: 'review', row, ids: free.map(f => f.h.id), why: 'fits more than one page' }); continue }
-    if (fits.length) { plan.changes.push({ kind: 'review', row, ids: fits.map(f => f.h.id), why: 'this seller already has an offer on that page' }); continue }
-    if (maybe.length) { plan.changes.push({ kind: 'review', row, ids: maybe.map(m => m.h.id), why: maybe[0].v.why }); continue }
+    const p = placeOn(row, sameDay, { several })
+    const ask = (why: string, pages: HeldPerformance[]) => plan.changes.push({ kind: 'review', row, ids: pages.map(x => x.id), why })
+    // A page that is off still answers for its performance: the offer is not attached and no second page is made.
+    const off = p.ids.find(x => ['cancelled', 'postponed', 'unlisted', 'unknown'].includes(x.status))
+    if (off && p.verdict !== 'none') { ask(`we hold this performance as ${off.status}`, [off]); continue }
+    if (p.page && taken.has(p.page.id)) { ask('this seller already has an offer on that page', [p.page]); continue }
+    if (p.page) { taken.add(p.page.id); plan.changes.push({ kind: 'attach', id: p.page.id, row, why: p.why }); continue }
+    if (p.verdict === 'uncertain') { ask(p.why, p.ids); continue }
     const moved = isFixture(row.title) ? sameMatchNearby(row, byDay) : null
-    if (moved) { plan.changes.push({ kind: 'review', row, ids: [moved.id], why: `the same match is listed on ${londonDay(moved.start)}: moved, or another match?` }); continue }
+    if (moved) { ask(`the same match is listed on ${londonDay(moved.start)}: moved, or another match?`, [moved]); continue }
     plan.changes.push({ kind: 'create', row })
-    const day = londonDay(row.start), made: HeldPerformance = { ...row, id: `new:${refKey(row.ref)}`, offers: [{ ref: row.ref, url: row.url }], status: 'live' }
+    const day = londonDay(row.start), made: HeldPerformance = { ...row, id: `new:${refKey(row.ref)}`, offers: [{ ref: row.ref, url: row.url }], status: said }
     if (byDay.has(day)) byDay.get(day)!.push(made); else byDay.set(day, [made])
-    taken.set(`new:${refKey(row.ref)}`, refKey(row.ref))
+    taken.add(made.id)
   }
+
+  // Silence. Only about offers of THIS source, in productions this read asked for and got.
   const inFeed = new Set(rows.map(r => refKey(r.ref)))
-  const ours = held.flatMap(h => h.offers.filter(o => o.ref.provider === provider).map(o => ({ h, o })))
-  if (!read.complete) plan.problems.push('the feed was not read to the end: nothing said about rows it did not reach')
-  else if (ours.length > 20 && rows.length < ours.length * MIN_FEED_SHARE) plan.problems.push(`the feed has ${rows.length} rows against ${ours.length} held: treated as broken, nothing marked absent`)
-  else for (const { h, o } of ours) if (!inFeed.has(refKey(o.ref)) && !['absent', 'cancelled', 'postponed'].includes(lastSaid(h, provider) ?? '')) plan.changes.push({ kind: 'say-absent', id: h.id, ref: o.ref })
+  const covered = read.covers === 'all' ? null : new Set(read.covers.productions)
+  const failed = new Set(read.failed.map(f => f.production))
+  const ours = held.flatMap(h => h.offers.filter(o => mineOnly(o.ref)).map(o => ({ h, o }))).filter(({ o }) => !covered || (!!o.production && covered.has(o.production)))
+  for (const f of read.failed) plan.problems.push(`${f.production ?? 'the source'} could not be read (${f.why}): nothing said about what it holds`)
+  if (failed.has(null)) return plan
+  const heard = ours.filter(({ o }) => o.production ? !failed.has(o.production) : failed.size === 0)
+  if (heard.length < ours.length && failed.size) plan.problems.push(`${ours.length - heard.length} offers may belong to what failed: left as they are`)
+  const present = heard.filter(({ o }) => inFeed.has(refKey(o.ref))).length
+  if (heard.length > 20 && present < heard.length * MIN_FEED_SHARE) { plan.problems.push(`only ${present} of ${heard.length} held offers are in the read: treated as broken, nothing marked absent`); return plan }
+  for (const { h, o } of heard) if (!inFeed.has(refKey(o.ref)) && !['absent', 'cancelled', 'postponed'].includes(lastSaid(h, o.ref) ?? '')) plan.changes.push({ kind: 'say', id: h.id, ref: o.ref, said: 'absent' })
   return plan
+}
+
+/** What a job must record about a run. "ok" is only for a full read with every change written. */
+export interface RunRecord { provider: Provider; source: string; read: 'complete' | 'partial' | 'failed'; rows: number; readFailures: FeedRead['failed']; planned: number; written: number; writeFailures: Array<{ id: string; why: string }>; notAttempted: number; forReview: number; outcome: 'ok' | 'partial' | 'failed' }
+export function recordRun(read: FeedRead, plan: FeedPlan, wrote: { written: number; failed: Array<{ id: string; why: string }> }): RunRecord {
+  const planned = plan.changes.filter(c => c.kind !== 'review').length, notAttempted = planned - wrote.written - wrote.failed.length
+  const state = read.failed.some(f => f.production === null) && !read.rows.length ? 'failed' : read.failed.length ? 'partial' : 'complete'
+  return { provider: read.provider, source: read.source, read: state, rows: read.rows.length, readFailures: read.failed, planned, written: wrote.written, writeFailures: wrote.failed, notAttempted, forReview: plan.changes.length - planned,
+    outcome: state === 'failed' ? 'failed' : state === 'complete' && !wrote.failed.length && notAttempted === 0 ? 'ok' : 'partial' }
 }

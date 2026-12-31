@@ -52,22 +52,43 @@ Overlap: matching, importing, merging and showing each compare titles, times and
 | `src/lib/repairPlan.ts`, `scripts/stage3/` | Read-only repair plan and replay, from saved files |
 
 Identity:
-1. The same seller id is the same offer, whatever happened to its title, date or address.
-2. Another day, building, entry kind, or a title that names something else is a different performance. A title alone never joins anything.
-3. Over 90 minutes apart is another performance when any one source lists two that day. If nobody does, it is a question.
-4. Up to 45 minutes apart is doors and start. 46 to 90 minutes is a question.
-5. A listing with no time joins only when that day has a single performance.
-6. A match is played once a day, so two times or two days close together are a question, not two matches.
-7. Uncertain is never acted on.
+1. An id belongs to one source: this theatre, this site, this seller. The provider's full performance id is kept character for character. The same id is the same offer, whatever happened to its title, date or address.
+2. A web address is not a performance id. One can carry several performances or be reused, so council rows are marked as addresses and need the same start as well.
+3. Another day, building, entry kind, or a title that names something else is a different performance. A title alone never joins anything.
+4. **Two different times are one performance only when a source says one is the doors.** The size of the gap proves nothing. One seller's two starts, or two stated starts, are two performances. Two sources with unlabelled times are a question.
+5. Over 90 minutes apart is another performance when any one source lists two that day. If nobody does, it is a question.
+6. A listing with no time joins only when that day has a single performance.
+7. A match is played once a day, so two times or two close days are a question, not two matches.
+8. A row goes on its one possible page. Two possible pages are a question, never "the first that fits".
+9. Uncertain is never acted on.
 
-Precedence, highest first: set by hand, organiser, league fixture list, theatre box office (Spektrix), Ticketmaster, See Tickets, Gigsberg and StubHub, council sites.
-- **Only a source that says "cancelled" cancels.** A missing page, a missing row or a failed read never does. With no source left the show is "unlisted", which any source can undo.
-- A cancellation is undone only by a source at least as high, speaking later. The seller dropping the show from its feed does not undo it.
-- **Start:** the highest source that gives a time. A lower source's different day is reported, not followed.
+Precedence, highest first: set by hand, organiser, league fixture list, theatre box office (Spektrix), Ticketmaster, See Tickets, Gigsberg and StubHub, council sites. Every claim records who said it (source and performance id), when we **first** heard it, the source's own date if it gives one, and whether we asked the seller directly or read a feed. Import order never matters.
+
+- **Four separate states:** cancelled or postponed (someone said so), unlisted (every source that had it was read in full and no longer lists it), sold out (still on), and could not read (nothing changes, the last confirmed status stays).
+- **A newer cancellation beats an older "it is on", even from a higher source.** The higher source's claim is old news. It is shown as cancelled and flagged for a person.
+- **It is undone only with proof:** the same source, or one at least as high, saying so later, either asked directly or with its own newer date, or a person. A feed that still carries the show is not proof, however late it is read.
+- **Silence counts only inside one source, and one show.** One theatre's read says nothing about another's. If one show's dates cannot be read, only that show is left alone; if we cannot tell which show a row belongs to, it is left alone too.
+- A read holding under 70% of what we have from that source is treated as broken.
+- **Start:** a time set by hand stays, and a seller's later change is flagged. Otherwise the highest source that gives a time, and among equals the latest by its own date.
 - **Booking link:** each seller keeps its own link on the performance it sells. Council pages inform; they are not sellers.
-- A read that did not finish, or that has under 70% of what we hold, says nothing about missing rows.
+- **Run record:** reads that failed, writes that failed and writes never tried are recorded. "ok" means everything was read and written.
 
 URLs: the rules keep the stored row, so its address stays. New addresses appear only for sessions that have no page.
+
+**Are today's ids safe?** Checked on all 50,154 future events (`scripts/stage3/identifiers.ts`). No two performances share an id.
+
+| Provider | Full provider id | Number part only | Address only | Id on two events |
+|---|---|---|---|---|
+| Ticketmaster | 28,875 | | | 0 |
+| See Tickets | 6,843 | | 247 | 0 |
+| Gigsberg | 668 | | 1 | 0 |
+| StubHub | 356 | | | 4 |
+| Theatres | 518 | 100 | | 0 |
+| Councils | | | 12,471 | 0 |
+
+- The 4 StubHub repeats are one match each, listed under its old and new date.
+- HOME's 100 rows hold only the number. In the 518 full ids at the other two theatres every number is unique too, but the full id should be stored (3B does).
+- A council page's first performance uses the page address alone. When that performance passes, the next one takes over the address, so the row then means a different show time.
 
 ## 4. Before and after
 
@@ -87,20 +108,21 @@ URLs: the rules keep the stored row, so its address stays. New addresses appear 
 | | See Tickets | Gigsberg | StubHub |
 |---|---|---|---|
 | Rows read | 12,363 | 3,725 | 3,444 |
-| Before: link on another performance or day | 205 | 38 | 58 |
+| Before: link on another performance or day | 200 | 38 | 58 |
 | Before: link on a cancelled page | 15 | 11 | 5 |
 | Links kept as they are | 11,362 | 3,513 | 3,164 |
-| Attached to a page we have | 35 | 26 | 67 |
-| Missing sessions, would get a page | 381 | 79 | 72 |
-| Sent to a person | 585 | 107 | 141 |
+| of those, times differ and nothing says which is the doors | 122 | 43 | 21 |
+| Attached to a page we have | 26 | 25 | 65 |
+| Missing sessions, would get a page | 386 | 79 | 72 |
+| Sent to a person | 589 | 108 | 143 |
 | After: pages with two offers from this seller | 0 | 0 | 0 |
 | After: cancelled shows listed again | 0 | 0 | 0 |
 | Changes on a second run | 0 | 0 | 0 |
 | Stopped half-way, then resumed: same result | yes | yes | yes |
 | Half a feed: rows marked missing | 0 | 0 | 0 |
-| Planning time | 2.6 s | 0.6 s | 0.8 s |
+| Planning time | 2.7 s | 0.7 s | 1.0 s |
 
-"Links kept" means the day and time fit. It is not proof that each one is right.
+"Links kept" means the day fits and the times are not far apart. It is not proof that each one is right.
 
 Not simulated: Ticketmaster, the councils and the theatres. Their raw feeds are not stored and could not be read from here. Their faults are shown with fixtures, and their counts below come from the stored rows. The replay reports 0 updates because the catalogues do not keep the previous version of a row; updates are covered by the unit tests.
 
@@ -110,32 +132,33 @@ Not simulated: Ticketmaster, the councils and the theatres. Their raw feeds are 
 
 ## 5. Read-only repair plan
 
-Nothing here has been applied. The full list, one line per repair, is `stage-3-repair-plan.csv`, handed over with this branch.
+Nothing here has been applied **or approved**. The full list, one line per repair, is `stage-3-repair-plan.csv`, handed over with this branch.
 
-| Repair | See Tickets | Gigsberg | StubHub | Councils | Ticketmaster | Theatres |
-|---|---|---|---|---|---|---|
-| Add a missing session | 402 | 71 | 89 | | | |
-| Attach a link that is on no page | 27 | 23 | 61 | | | |
-| Move a link to the right performance | 6 | 2 | 0 | | | |
-| Join two copies of one performance | 25 | 4 | 2 | 71 | 9 | |
-| Separate two performances wrongly joined | | 1 | | 5 | 13 | |
-| Show again (grouped under a dead page) | 3 | | | 4 | 14 | 3 |
-| Cancel (its seller cancelled it) | | | | 3 | | |
-| Change "cancelled" to "unlisted" | | | | 206 | 89 | 120 |
-| **A person decides** | 240 | 155 | 178 | 164 | 106 | 2 |
+| Candidate | See Tickets | Gigsberg | StubHub | Councils | Ticketmaster | Theatres | Other |
+|---|---|---|---|---|---|---|---|
+| Add a missing session | 404 | 71 | 89 | | | | |
+| Attach a link that is on no page | 17 | 24 | 50 | | | | |
+| Move a link to the right performance | 5 | 2 | 0 | | | | |
+| Join two copies of one performance | 10 | 4 | 2 | 75 | 9 | | |
+| Separate two performances wrongly joined | | 1 | | 5 | 13 | | |
+| Show again (grouped under a dead page) | 3 | | | 4 | 14 | 3 | |
+| **Check a cancellation with its source** | | | | 208 | 89 | 120 | |
+| **A person decides** | 282 | 157 | 189 | 288 | 129 | 4 | 2 |
+
+2,273 lines, against 2,098 before the review. Joins fell from 111 to 100, attached links from 111 to 91, and questions rose from 845 to 1,051, because a gap in time is no longer taken for doors and start.
 
 The plan and the replay count sessions differently: the plan looks at each row alone, while the replay gives one page to one offer.
 
 Read before approving:
-- The 845 questions need sorting before anyone works through them; many repeat one pattern (tour names, doors times).
-- "Unlisted" does not mean "on sale". Sister Act's 7 go back on sale only after Derby Theatre's system is read again and still lists them.
+- The 1,051 questions need sorting before anyone works through them; many repeat one pattern (tour names, doors times).
+- **The 415 rows stored as cancelled without a reason are candidates, nothing more.** A vanished page, a failed read and a real cancellation were all stored the same way, so the stored status is not evidence either way. Each needs its source asked again. Two more are on sale here while the seller's row is stored as cancelled. Sister Act's 7 are among the 415.
 - About 325 Twist Museum rows stored at 23:00 need their dates read again from Ticketmaster. The cause (a wrong time zone in `dateTime`) is inferred, not confirmed against its API.
 - The "add" list includes ordinary club nights. They pass the current import rules; whether to list them all is a business choice.
 
 ## 6. Tests that block a release
 
 `npm run release:check` runs all of these, in GitHub and in every Vercel build.
-- 59 unit tests on the rules: every example in the brief, repeated, reordered and interrupted imports (stopped after each single write), partial, empty and broken feeds.
+- 85 unit tests on the rules: every example in the brief, the cases from the independent review, repeated, reordered and interrupted imports (stopped after each single write), partial, empty and broken feeds.
 - `tests/release/event-identity.test.ts` runs the **real** importers, matchers and merge job. Faults that still exist are marked as known; the check goes red when one is fixed until it is turned into a permanent test.
 
 | Id | Fault still live |
@@ -158,27 +181,29 @@ Each step is its own branch: independent review, GitHub check, your approval, th
 | Step | Change | Data changes |
 |---|---|---|
 | 3A (this branch) | Rules, planner, tests | none |
-| 3B | **Stop new harm.** Theatres and councils: absence no longer cancels, a cancellation holds, theatres keyed on the performance id, failed reads reported. BL-03b, 04, 13, 14, 17 | none; imports write fewer cancellations |
+| 3B | **Stop new harm.** Theatres and councils: silence no longer cancels, a cancellation holds, theatres keyed on the performance id, failed reads and writes reported. BL-03b, 04, 13, 14, 17. Branch `data/theatre-council-failure-safety` | none; imports write fewer cancellations |
+| 3B-2 | An explicit "unlisted" status, read the same way by booking, discovery, sitemap and markup. Branch `data/unlisted-status` | one additive migration, reviewed on its own |
 | 3C | Feed import and the three matchers use the shared rules. BL-03a, 05, 15, 16 | new sessions, capped per run, first run report-only |
 | 3D | Merge job and facts check use the shared rules; canonical SQL fixed and tested on a real Postgres. BL-06, 09, 11, 12 | one function migration |
 | 3E | Ticketmaster dates. BL-18, 19 | dates corrected as rows sync |
 | 3F | Offer table (below), filled beside the current columns, then read from | additive migration |
 | 3G | Repair, one kind at a time from an approved list, with the old values saved for undo | yes, approved list only |
 
-3B comes first because those jobs run every night and can take genuine shows off sale. In 3B "unlisted" is held as the existing status plus a reason, so no migration is needed; how that is stored is for review.
+3B comes first because those jobs run every night and can take genuine shows off sale. Until 3B-2 is live, a show its source no longer lists keeps its last confirmed status and is reported. It is not stored as cancelled.
 
 Proposed for 3F, not in `supabase/migrations`:
 
 ```sql
 create table event_offers (
-  provider text not null, provider_id text not null,
+  provider text not null, source text not null, provider_id text not null, production_id text,
   event_id uuid not null references events(id),
   url text not null, start_at timestamptz, has_time boolean not null,
-  said text not null check (said in ('live','cancelled','postponed','absent')), said_at timestamptz not null,
+  said text not null check (said in ('live','sold_out','cancelled','postponed','absent')),
+  since timestamptz not null, source_at timestamptz, via text not null check (via in ('direct','feed','person')),
   first_seen_at timestamptz not null default now(), last_seen_at timestamptz not null,
   link_state text not null check (link_state in ('auto','approved','review')),
-  primary key (provider, provider_id));
-create unique index on event_offers (event_id, provider) where link_state <> 'review';
+  primary key (provider, source, provider_id));
+create unique index on event_offers (event_id, provider, source) where link_state <> 'review';
 ```
 
 It needs RLS with no public access, and `import_runs` (source, complete, rows read, changes by kind) so a partial run is recorded as partial.
@@ -188,6 +213,7 @@ It needs RLS with no public access, and `import_runs` (source, complete, rows re
 ```
 node --import ./tests/release/support/app-imports.mjs scripts/stage3/plan.ts <folder> <out.json>
 node --import ./tests/release/support/app-imports.mjs scripts/stage3/replay.ts <folder>
+node --import ./tests/release/support/app-imports.mjs scripts/stage3/identifiers.ts <folder>
 ```
 
 The folder holds `events`, `venues`, `map`, `hides` and `offers` as JSON, saved with read-only queries. The scripts have no database or network access.

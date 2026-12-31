@@ -1,4 +1,4 @@
-// Which source is believed about what (Stage 3, 31 Dec 2026). Pure module for node --test.
+// Which source is believed about what (Stage 3, 31 Dec 2026; corrected after independent review). Pure module.
 // Until now the last job to run won: Bradford's tourism site put Trainspotting back on sale hours after its seller's
 // cancellation had been applied, and a page missing from Birmingham's site cancelled ten days of badminton.
 import { londonDay, type Provider } from './performanceIdentity.ts'
@@ -18,51 +18,84 @@ export type Source = keyof typeof AUTHORITY
 const FACE_VALUE = 60   // at or above: sells the ticket itself, so knows whether the show is on
 
 export type Said =
-  | 'live' | 'cancelled' | 'postponed'
-  | 'absent'     // a complete, healthy read of the source did not contain it
+  | 'live' | 'sold_out' | 'cancelled' | 'postponed'   // stated by the source
+  | 'absent'     // a complete, healthy read of THIS source (and this production) did not contain it
   | 'unknown'    // the read failed, was partial, or did not get that far: says nothing at all
-export interface StatusClaim { source: Source; said: Said; at: string }
-export interface StatusDecision { status: 'live' | 'cancelled' | 'postponed' | 'unlisted'; by: Source | null; why: string }
+export interface StatusClaim {
+  source: Source
+  /** Exactly who said it: the offer's refKey (provider/client:performance id), or "person:<name>". */
+  from: string
+  said: Said
+  /** When we first heard it. Hearing the same thing again does NOT move this: a repeat is not news. */
+  since: string
+  /** When the source itself says it changed, if it tells us. */
+  sourceAt?: string
+  /** direct: we asked the seller's own system about this performance. feed: a file or page that may be old. */
+  via: 'direct' | 'feed' | 'person'
+}
+export interface StatusDecision {
+  /** unknown: nothing was ever confirmed. Callers keep what they have. */
+  status: 'live' | 'sold_out' | 'cancelled' | 'postponed' | 'unlisted' | 'unknown'
+  by: string | null
+  why: string
+  /** The sources disagree, or someone seems to have brought it back without proof: a person should look. */
+  review: boolean
+}
+const when = (c: StatusClaim) => c.sourceAt ?? c.since
+const isOff = (s: Said) => s === 'cancelled' || s === 'postponed'
+const isOn = (s: Said) => s === 'live' || s === 'sold_out'
+/** Proof that "it is on" is newer than a cancellation, not an old copy read late. */
+const proven = (on: StatusClaim, off: StatusClaim) => when(on) > when(off) && (on.via !== 'feed' || !!on.sourceAt)
 
 /**
- * The status, from everything the sources said (latest claim per source counts).
- *  - Only a source that SAYS cancelled cancels. Absence, a missing page or a failed read never does: with nobody left
- *    listing it a show is 'unlisted' (off the lists, its page says so), which any source can undo.
- *  - A cancellation is undone only by a source at least as authoritative, speaking later.
- *  - A resale or tourism site saying "cancelled" does not overrule a seller who is still selling.
+ * The status, from everything the sources said. Import order never matters, only who said it, when, and how we know.
+ *  - Only a source that SAYS cancelled cancels. Silence never does: with nobody left listing it a show is 'unlisted'.
+ *  - A failed or partial read changes nothing: the last confirmed status stays.
+ *  - A cancellation newer than the "it is on" of a higher source stands, and is flagged. (That "on" is older news.)
+ *  - It is undone only by the same source or one at least as high, saying so later, with proof. A feed read later that
+ *    still carries the show is no proof.
+ *  - A source that drops a show it cancelled has not taken the cancellation back.
  */
 export function decideStatus(claims: StatusClaim[]): StatusDecision {
-  const latest = new Map<Source, StatusClaim>()
-  for (const c of [...claims].sort((a, b) => a.at.localeCompare(b.at))) {
+  const order = [...claims].sort((a, b) => when(a).localeCompare(when(b)) || Number(isOff(a.said)) - Number(isOff(b.said)) || a.from.localeCompare(b.from))
+  const now = new Map<string, StatusClaim>()
+  let doubted = false
+  for (const c of order) {
     if (c.said === 'unknown') continue
-    // Sellers drop a cancelled show from their feed soon after: that silence does not take the cancellation back.
-    const before = latest.get(c.source)?.said
-    if (c.said === 'absent' && (before === 'cancelled' || before === 'postponed')) continue
-    latest.set(c.source, c)
+    const before = now.get(c.from)
+    if (before && isOff(before.said)) {
+      if (c.said === 'absent') continue
+      if (isOn(c.said) && !proven(c, before)) { doubted = true; continue }
+    }
+    now.set(c.from, c)
   }
-  const all = [...latest.values()].sort((a, b) => AUTHORITY[b.source] - AUTHORITY[a.source] || b.at.localeCompare(a.at))
-  const live = all.filter(c => c.said === 'live')
-  for (const c of all) {
-    if (c.said !== 'cancelled' && c.said !== 'postponed') continue
-    const against = live.find(l => AUTHORITY[l.source] >= AUTHORITY[c.source] && (l.at > c.at || AUTHORITY[l.source] > AUTHORITY[c.source]))
-    if (!against) return { status: c.said, by: c.source, why: live.length ? `${c.source} says so; ${live[0].source} does not outrank it` : `${c.source} says so` }
+  const all = [...now.values()].sort((a, b) => AUTHORITY[b.source] - AUTHORITY[a.source] || when(b).localeCompare(when(a)) || a.from.localeCompare(b.from))
+  const on = all.filter(c => isOn(c.said))
+  const standing = all.find(c => isOff(c.said) && !on.some(l => AUTHORITY[l.source] >= AUTHORITY[c.source] && proven(l, c)))
+  if (standing) {
+    const against = on.find(l => AUTHORITY[l.source] >= AUTHORITY[standing.source])
+    return { status: standing.said as 'cancelled' | 'postponed', by: standing.from, review: !!against || doubted, why: against ? `${standing.source} says ${standing.said}, later than ${against.source} said it was on` : doubted ? `${standing.source} says ${standing.said}; it was listed again since, without proof it is back` : `${standing.source} says ${standing.said}` }
   }
-  if (live.length) return { status: 'live', by: live[0].source, why: `${live[0].source} lists it` }
-  return { status: 'unlisted', by: all[0]?.source ?? null, why: all.length ? 'no source lists it any more; nobody said cancelled' : 'nothing known' }
+  if (on.length) return { status: on[0].said as 'live' | 'sold_out', by: on[0].from, review: false, why: `${on[0].source} says ${on[0].said}` }
+  if (all.length) return { status: 'unlisted', by: all[0].from, review: false, why: 'no source lists it any more; nobody said cancelled' }
+  return { status: 'unknown', by: null, review: false, why: 'nothing confirmed' }
 }
 
-export interface TimeClaim { source: Source; start: string; hasTime: boolean; at: string }
+export interface TimeClaim { source: Source; start: string; hasTime: boolean; since: string; sourceAt?: string }
 /**
- * The start to show. Highest authority that gives a time; among equals the latest. A source with only a date never
- * replaces a time, and a different DAY from a lower source is not followed, only reported.
+ * The start to show: the highest source, and among equals the latest news. One set by hand stays until a person changes it.
+ * A source with only a date never replaces a time, and another DAY from a lower source is not followed. `review`: a
+ * later claim disagrees, so what we show may be out of date.
  */
-export function decideStart(claims: TimeClaim[]): { start: string; by: Source; disagree: Source[] } | null {
-  const best = [...claims].sort((a, b) => Number(b.hasTime) - Number(a.hasTime) || AUTHORITY[b.source] - AUTHORITY[a.source] || b.at.localeCompare(a.at))
-  const top = [...claims].sort((a, b) => AUTHORITY[b.source] - AUTHORITY[a.source] || b.at.localeCompare(a.at))[0]
+export function decideStart(claims: TimeClaim[]): { start: string; by: Source; disagree: Source[]; review: boolean } | null {
+  const at = (c: TimeClaim) => c.sourceAt ?? c.since
+  const ranked = [...claims].sort((a, b) => AUTHORITY[b.source] - AUTHORITY[a.source] || at(b).localeCompare(at(a)))
+  const top = ranked[0]
   if (!top) return null
   const day = londonDay
-  const pick = top.hasTime ? top : best.find(c => c.hasTime && day(c.start) === day(top.start)) ?? top
-  return { start: pick.start, by: pick.source, disagree: [...new Set(claims.filter(c => day(c.start) !== day(pick.start)).map(c => c.source))] }
+  const pick = top.hasTime ? top : ranked.find(c => c.hasTime && day(c.start) === day(top.start)) ?? top
+  const other = claims.filter(c => c !== pick && (day(c.start) !== day(pick.start) || (c.hasTime && pick.hasTime && Date.parse(c.start) !== Date.parse(pick.start))))
+  return { start: pick.start, by: pick.source, disagree: [...new Set(other.map(c => c.source))], review: other.some(c => at(c) > at(pick)) }
 }
 
 /** Whether a source may be the reason we send someone to buy. Tourism pages are information, not sellers. */
