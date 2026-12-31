@@ -38,6 +38,7 @@ export function buildShareText(input: ShareInput): string {
   if (input.status === 'sold_out') return `${base}. Sold out at the box office, but worth checking resale:`
   if (input.status === 'cancelled') return `${base} has been cancelled.`
   if (input.status === 'postponed') return `${base} has been postponed.`
+  if (input.status === 'unlisted') return `${base}. No longer listed by ticket sellers, so check with the venue.`
   return `Fancy this? ${base}. Find tickets:`
 }
 

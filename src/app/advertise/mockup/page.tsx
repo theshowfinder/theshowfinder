@@ -22,7 +22,7 @@ async function cityShows(city: string): Promise<{ events: MockEvent[]; onSale: M
     const db = createPublicClient()
     const { data } = await db.from('listed_events_with_venue')
       .select('title, venue_name, category, start_date, image_url, status, on_sale_this_week, newly_announced')
-      .eq('venue_city', city).gte('start_date', new Date().toISOString()).not('status', 'in', '(cancelled,postponed)')
+      .eq('venue_city', city).gte('start_date', new Date().toISOString()).in('status', ['upcoming', 'on_sale', 'sold_out'])
       .order('start_date', { ascending: true }).limit(150) as unknown as { data: Row[] | null }
     const rows = (data ?? []).filter(r => !isGenericEventImage(r.image_url))
     const seen = new Set<string>()

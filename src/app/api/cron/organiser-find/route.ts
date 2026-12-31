@@ -105,7 +105,7 @@ async function handleGet(request: Request) {
   let fromListings = 0
   if (!enrichOnly) {
     const { data: ev } = await db.from('events').select('slug, title, start_date, own_ticket_url, venues(name, city)')
-      .gte('start_date', new Date().toISOString()).is('merged_into', null).neq('status', 'cancelled')
+      .gte('start_date', new Date().toISOString()).is('merged_into', null).in('status', ['upcoming', 'on_sale', 'sold_out', 'postponed'])
       .or('own_ticket_url.ilike.%ticketsource.co%,own_ticket_url.ilike.%tickettailor.com/events/%').order('start_date').limit(500)
     const byOrg = new Map<string, { site: string; page: string; e: Loose; n: number }>()
     for (const e of (ev ?? []) as Loose[]) {

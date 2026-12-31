@@ -8,6 +8,7 @@
 // writes anything: nothing in this file approves, publishes, deletes or
 // sends anything. It only classifies and counts what's already there.
 
+import { isOffStatus } from './listingState.ts'
 const DAY_MS = 24 * 60 * 60 * 1000
 
 export interface DateWindow {
@@ -268,7 +269,7 @@ export function isCancelledOrPostponedButUpcoming(
   now: number,
 ): boolean {
   if (new Date(event.start_date).getTime() < now) return false
-  return event.status === 'cancelled' || event.status === 'postponed'
+  return isOffStatus(event.status)
 }
 
 // ── Stale-event context (Daily Intelligence, 2 Oct 2026) ────────────────
