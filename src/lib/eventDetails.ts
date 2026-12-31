@@ -4,6 +4,7 @@
 // them. Nothing here invents facts: every answer is built from a value we were
 // actually given, and anything missing is simply left out.
 
+import { isOffStatus, listingState } from './listingState.ts'
 export interface EventDetails {
   age?: string
   ticketLimit?: string
@@ -198,13 +199,13 @@ export function buildEventFaq(input: FaqInput): FaqItem[] {
   const acts = input.actTimes ?? []
   const faq: FaqItem[] = []
   const where = venueName ? `${venueName}${city ? `, ${city}` : ''}` : city
-  const cancelled = input.status === 'cancelled' || input.status === 'postponed'
+  const state = listingState({ status: input.status, title, details }), cancelled = isOffStatus(input.status)
 
   if (cancelled) {
     faq.push({
       q: `Is ${title} still going ahead?`,
-      a: (details as Record<string, unknown> | null | undefined)?.removed_from_ticketmaster_at && input.status === 'cancelled' && !/cancel/i.test(title)
-        ? `This event is no longer listed by Ticketmaster and we can't find another seller for it. That doesn't always mean it's cancelled: check with the venue.`
+      a: state === 'unlisted'
+        ? `This event is no longer listed by ${input.status === 'cancelled' ? 'Ticketmaster' : 'the site we found it on'} and we can't find another seller for it. That doesn't always mean it's cancelled: check with the venue.`
         : `This event is currently listed as ${input.status}. Check the official ticket seller for the latest on refunds or a new date.`,
     })
   }

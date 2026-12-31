@@ -2,6 +2,7 @@
 // scaled-content policy: "republishing feeds ... without adding value"). A page stays on the site for visitors either
 // way; these rules only decide what we ask Google to index and list in the sitemap. One definition, used by the
 // sitemap and by each page's robots tag, so the two never disagree. Pure module for node --test.
+import { STATE, listingState } from './listingState.ts'
 import { isListingAddon } from './listingAddons.ts'
 import { isEventPast } from './pastEvents.ts'
 import { isRepeatPerformance } from './repeatPerformances.ts'
@@ -64,7 +65,7 @@ export interface EventPageInput extends EventValueInput { title: string; status:
  * show (same title, same venue) still to come before this one.
  */
 export function eventPageIndexable(e: EventPageInput, ctx: { duplicate: boolean; earlierPerformances: number }): boolean {
-  if (isListingAddon(e.title) || e.status === 'cancelled' || isEventPast(e.start_date)) return false
+  if (isListingAddon(e.title) || !STATE[listingState({ status: e.status })].index || isEventPast(e.start_date)) return false
   if (ctx.duplicate || isRepeatPerformance(ctx.earlierPerformances)) return false
   return eventWorthIndexing(e)
 }

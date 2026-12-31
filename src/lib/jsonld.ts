@@ -1,6 +1,7 @@
 // Shared Schema.org JSON-LD helpers. Server-rendered <script type="application/ld+json">
 // tags — no client JS needed. `</` is escaped so a title/description containing a
 // closing script tag can't break out of the <script> element.
+import { isOffStatus, listingState } from './listingState.ts'
 import { SOCIAL_LINKS } from './socialLinks.ts'
 
 export function jsonLdScript(data: Record<string, unknown>): string {
@@ -155,10 +156,12 @@ function buildPlace(venue: NonNullable<EventSchemaInput['venue']>, geo: EventSch
  */
 export function buildEventSchema(input: EventSchemaInput) {
   const start = new Date(input.startDate)
+  // No longer listed by anyone: neither "scheduled" nor "cancelled" is known, so say neither.
+  if (listingState({ status: input.status }) === 'unlisted') return null
   if (!input.venue?.name?.trim() || Number.isNaN(start.getTime())) return null
   const startDate = input.startTimeKnown ? schemaStartDate(input.startDate) : londonDate(start)
   const end = isoOrNull(input.endDate), doors = isoOrNull(input.doorTime)
-  const off = input.status === 'cancelled' || input.status === 'postponed'
+  const off = isOffStatus(input.status)
   const soldOut = input.status === 'sold_out'
   const performers = [...new Set([...(input.performers ?? []), ...(input.supportActs ?? [])].map(n => n.trim()).filter(Boolean))]
   const organizer = text(input.organizer?.name)

@@ -1,4 +1,5 @@
 // "Add to calendar" for an event: /events/<slug>/calendar.ics
+import { isOffStatus } from '@/lib/listingState'
 import { createPublicClient } from '@/lib/supabase/public'
 import { buildIcs } from '@/lib/ics'
 
@@ -22,7 +23,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ slug: s
     venue: { name: string; address: string | null; city: string | null; postcode: string | null } | null
   } | null
 
-  if (!event || event.status === 'cancelled' || event.status === 'postponed') {
+  if (!event || isOffStatus(event.status)) {
     return new Response('Not found', { status: 404 })
   }
 

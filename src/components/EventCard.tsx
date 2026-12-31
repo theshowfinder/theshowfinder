@@ -20,6 +20,7 @@ const statusConfig: Record<string, { label: string; colour: string }> = {
   sold_out:  { label: 'Sold Out',    colour: 'bg-red-600     text-white' },
   cancelled: { label: 'Cancelled',   colour: 'bg-red-600     text-white' },
   postponed: { label: 'Postponed',   colour: 'bg-orange-500  text-white' },
+  unlisted:  { label: 'No longer listed', colour: 'bg-slate-600 text-white' },
 }
 
 const categoryEmoji: Record<string, string> = {
@@ -161,7 +162,7 @@ export default function EventCard({ event, run, onNowUntil }: Props) {
 
         {isSoldOut && event.status !== 'sold_out' ? (
           <div className="w-full bg-slate-200 text-slate-500 font-bold py-3 rounded-xl text-center text-sm cursor-not-allowed">
-            {event.status === 'cancelled' ? 'Cancelled' : 'Postponed'}
+            {event.status === 'cancelled' ? 'Cancelled' : event.status === 'postponed' ? 'Postponed' : 'No longer listed'}
           </div>
         ) : (
           <Link

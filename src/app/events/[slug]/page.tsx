@@ -12,6 +12,7 @@ export async function generateStaticParams() {
   return []
 }
 
+import { isOffStatus, listingState } from '@/lib/listingState'
 import { isTicketmasterDestination } from '@/lib/outboundGuard'
 import { eventPageIndexable, venueHasFacts } from '@/lib/pageValue'
 import { plausibleResaleFrom } from '@/lib/resalePrice'
@@ -588,7 +589,7 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
   if (event.merged_into) {
     const kept = await openListing(event.merged_into, readListing)
     if (kept && kept.slug !== slug) permanentRedirect(`/events/${kept.slug}`)
-    keptIsOff = ['cancelled', 'postponed'].includes((await readListing(event.merged_into))?.status ?? '')
+    keptIsOff = isOffStatus((await readListing(event.merged_into))?.status ?? 'upcoming')
   }
 
   // A show that has already happened: say so plainly and point at what is still on,
@@ -654,10 +655,10 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
   // sense at all: Buy Direct, More Options (resale), Also Available.
   // A sold_out show still shows all three; a cancelled/postponed one
   // shows none of them.
-  const isCancelledOrPostponed = event.status === 'cancelled' || event.status === 'postponed'
+  const isCancelledOrPostponed = isOffStatus(event.status)
   // Taken off because it vanished from Ticketmaster with no other seller, not because anyone said it was cancelled
   // (Chris, 23 Dec 2026): say exactly that.
-  const vanishedOnly = event.status === 'cancelled' && !!(event.details as Record<string, unknown> | null)?.removed_from_ticketmaster_at && !/cancel/i.test(event.title)
+  const vanishedOnly = listingState(event) === 'unlisted'
   const goneLabel = vanishedOnly ? 'No Longer Listed' : 'Event Cancelled'
   // Lowest face-value price we know (See Tickets feed, or Theatre Tickets Direct for London theatre).
   const ttdCheaper = event.ttd_price != null && (event.price_from == null || Number(event.ttd_price) < Number(event.price_from))
@@ -760,7 +761,7 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
   // Featured local partners within walking distance of this venue, nearest first (paid placement; only live listings are readable).
   let placements: Placement[] = []
   let cityVenues: MainVenue[] = []
-  if (venue?.city && event.status !== 'cancelled' && event.status !== 'postponed') {
+  if (venue?.city && !isOffStatus(event.status)) {
     try {
       const { data } = await createPublicClient().from('local_businesses').select(PLACEMENT_COLUMNS)
         .ilike('city', venue.city).eq('package', 'featured').limit(500) as unknown as { data: Placement[] | null }
@@ -792,7 +793,7 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
       }).catch(() => [])
     : []
   const cityHasPage = venue?.city ? cityPagePath(venue.city) : null
-  const canShare = event.status !== 'cancelled' && event.status !== 'postponed'
+  const canShare = !isOffStatus(event.status)
   // Ticketmaster sometimes lists a later "public on-sale" for a show that has long been on sale (held seats re-released); not a first sale, so no "goes on sale" banner or reminder.
   const saleDateUnreliable = (await reissuedEventIds(createPublicClient(), [event.id])).has(event.id)
   const remindable = !saleDateUnreliable && canRemind(event.onsale_date, event.status)
@@ -916,7 +917,7 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
             </span>
             {event.status === 'on_sale'   && <span className="text-xs font-bold uppercase tracking-wider bg-emerald-500 text-white px-3 py-1 rounded-full">On Sale</span>}
             {event.status === 'sold_out'  && <span className="text-xs font-bold uppercase tracking-wider bg-red-600 text-white px-3 py-1 rounded-full">Sold Out</span>}
-            {event.status === 'cancelled' && <span className="text-xs font-bold uppercase tracking-wider bg-red-600 text-white px-3 py-1 rounded-full">{vanishedOnly ? 'No longer listed' : 'Cancelled'}</span>}
+            {(event.status === 'cancelled' || vanishedOnly) && <span className="text-xs font-bold uppercase tracking-wider bg-red-600 text-white px-3 py-1 rounded-full">{vanishedOnly ? 'No longer listed' : 'Cancelled'}</span>}
             {event.status === 'postponed' && <span className="text-xs font-bold uppercase tracking-wider bg-orange-500 text-white px-3 py-1 rounded-full">Postponed</span>}
             {highlightActive && <span className="text-xs font-bold uppercase tracking-wider bg-emerald-500 text-white px-3 py-1 rounded-full">Tickets available via Gigsberg</span>}
           </div>
@@ -1011,7 +1012,7 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
                 </a>
               )}
             </div>
-          ) : event.status === 'cancelled' ? (
+          ) : event.status === 'cancelled' || vanishedOnly ? (
             <div className="hidden md:inline-flex items-center bg-slate-700 text-white/60 font-bold text-lg px-8 py-4 rounded-xl cursor-not-allowed">
               {goneLabel}
             </div>
@@ -1474,7 +1475,7 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
               <div className="bg-slate-100 border border-slate-200 rounded-2xl p-6 text-center">
                 <p className="text-4xl mb-3">😔</p>
                 <p className="font-bold text-slate-700 text-lg">
-                  {event.status === 'cancelled'  ? goneLabel
+                  {event.status === 'cancelled' || vanishedOnly ? goneLabel
                     : event.status === 'postponed' ? 'Event Postponed'
                     : 'Sold Out'}
                 </p>

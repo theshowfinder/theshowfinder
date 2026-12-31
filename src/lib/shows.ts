@@ -7,6 +7,7 @@
 //
 // Pure module (no '@/' imports) so it runs under `node --test`.
 
+import { isOffStatus } from './listingState.ts'
 import { normalizeSlotTitle } from './timeSlotCap.ts'
 import { isAttraction } from './eventMix.ts'
 
@@ -148,7 +149,6 @@ export interface Show {
   dates: ShowDate[]
 }
 
-const DEAD_STATUSES = new Set(['cancelled', 'postponed'])
 
 function mostCommon(values: string[]): string {
   const counts = new Map<string, number>()
@@ -166,7 +166,7 @@ export function groupShows(events: ShowEvent[], now: Date = new Date()): Show[] 
   const nowMs = now.getTime()
   const groups = new Map<string, ShowEvent[]>()
   for (const e of events) {
-    if (DEAD_STATUSES.has(e.status)) continue
+    if (isOffStatus(e.status)) continue
     if (new Date(e.start_date).getTime() < nowMs) continue
     const titleKey = normalizeSlotTitle(e.title)
     if (!titleKey) continue

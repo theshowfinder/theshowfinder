@@ -5,6 +5,7 @@
 // used different windows before this file existed). Add a country/region
 // filter here later (international expansion) rather than in every page.
 
+import { STATE, listingState } from './listingState.ts'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { EventWithVenue, Artist } from './types/database'
 import {
@@ -50,7 +51,7 @@ export { LIVE_EVENT_STATUSES }
 // rendered a fully live "Get Tickets" buy flow, identical to a normal
 // on-sale show.
 export function ticketPurchaseDisabledStatus(status: string): boolean {
-  return status === 'sold_out' || status === 'cancelled' || status === 'postponed'
+  return !STATE[listingState({ status })].book
 }
 
 // Drops repeat rows of the same real-world show (multiple Ticketmaster SKUs
