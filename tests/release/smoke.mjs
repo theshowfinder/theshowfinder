@@ -27,7 +27,7 @@ const env = {
   ...process.env, ...blank, NEXT_TELEMETRY_DISABLED: '1',
   NEXT_PUBLIC_SUPABASE_URL: fx.url, NEXT_PUBLIC_SUPABASE_ANON_KEY: 'fixture', SUPABASE_SERVICE_ROLE_KEY: 'fixture',
   RESEND_API_KEY: 're_fixture', STRIPE_TICKETS_SECRET_KEY: 'sk_test_fixture', STRIPE_TICKETS_WEBHOOK_SECRET: WEBHOOK_SECRET, CRON_SECRET,
-  RELEASE_FIXTURE_URL: fx.url, NODE_OPTIONS: `--import=${pathToFileURL(path.join(ROOT, 'tests/release/support/no-outside-network.mjs')).href}`,
+  NEXT_ADAPTER_PATH: path.join(ROOT, 'tests/release/support/record-outputs.mjs'), RELEASE_FIXTURE_URL: fx.url, NODE_OPTIONS: `--import=${pathToFileURL(path.join(ROOT, 'tests/release/support/no-outside-network.mjs')).href}`,
 }
 const next = path.join(ROOT, 'node_modules/next/dist/bin/next')
 const results = []
@@ -176,7 +176,19 @@ async function crawlerFiles() {
     expect(/User-Agent: \*\nAllow: \/\n/.test(r.html) && r.html.includes(`Sitemap: ${LIVE}/sitemap.xml`), 'open rule or sitemap line missing')
     expect(r.html.includes('Disallow: /out/') && r.html.includes('Disallow: /admin'), '/out/ or /admin not blocked')
   })
-  const xml = (await open('/sitemap.xml')).html
+  await check('what the build gives the host: nothing due for a rebuild is a fixed file, the sitemap included', async () => {
+    const at = f => JSON.parse(readFileSync(path.join(ROOT, '.next', f), 'utf8'))
+    const { staticFiles, prerenders } = at('release-outputs.json'), { routes } = at('prerender-manifest.json')
+    const frozen = staticFiles.filter(p => typeof routes[p]?.initialRevalidateSeconds === 'number')
+    expect(!frozen.length, `never rebuilt on Vercel: ${frozen.join(', ')}`)
+    expect(routes['/feeds/all-pages.xml']?.initialRevalidateSeconds === 86400 && prerenders.includes('/feeds/all-pages.xml'), `the sitemap is not rebuilt daily: ${JSON.stringify(routes['/feeds/all-pages.xml'])}`)
+    expect(!routes['/sitemap.xml'] && !staticFiles.includes('/sitemap.xml'), 'something else answers at /sitemap.xml')
+  })
+  const sitemapPage = await open('/sitemap.xml'), xml = sitemapPage.html
+  await check('sitemap opens as XML at its own address and says when it was built', async () => {
+    expect(sitemapPage.status === 200 && /^application\/xml/.test(sitemapPage.type) && !sitemapPage.noindex, `${sitemapPage.status} ${sitemapPage.type}`)
+    const built = Date.parse(/<!-- built (\S+) -->/.exec(xml)?.[1]); expect(Date.now() - built < 3_600_000, `built: ${built}`)
+  })
   const urls = [...xml.matchAll(/<loc>(.*?)<\/loc>/g)].map(m => m[1])
   await check('sitemap lists the live pages, once each, on the live domain', async () => {
     for (const p of ['', '/events', '/cities/Derby', '/venues/fixture-hall-derby', '/artists/the-fixture-players', '/news/fixture-players-announce-tour', eventPath(EVENTS.compared), eventPath(EVENTS.matinee), eventPath(EVENTS.evening), eventPath(EVENTS.own)]) expect(urls.includes(LIVE + p), `missing ${p || '/'}`)
@@ -337,10 +349,13 @@ async function databaseTrouble() {
     expect(await inMap(eventPath(EVENTS.evening)) && !await inMap('/events/fixture-encore-night'), 'sitemap before')
     await job('/api/cron/refresh-listings')
     await setFailing(['*']); await job('/api/cron/refresh-city-pages')
+    const builtAt = async () => /<!-- built (\S+) -->/.exec((await open('/sitemap.xml')).html)?.[1]
     expect((await open('/sitemap.xml')).status === 200 && await inMap(eventPath(EVENTS.evening)), 'the sitemap went down with the database')
+    const builtBefore = await builtAt(); await new Promise(r => setTimeout(r, 3000))
+    expect(builtBefore && await builtAt() === builtBefore, 'a failed rebuild replaced the last good sitemap')
     const first = await at(false); await new Promise(r => setTimeout(r, 4000)); const second = await at(false)
     await setFailing([]); await at(); let after = []
-    for (let i = 0; i < 20; i++) { await new Promise(r => setTimeout(r, 2000)); after = await at(true); if (!await inMap('/events/fixture-encore-night') || await inMap(eventPath(EVENTS.evening))) after.push('/sitemap.xml still has the old list'); if (!after.length) break }
+    for (let i = 0; i < 20; i++) { await new Promise(r => setTimeout(r, 2000)); after = await at(true); if (!await inMap('/events/fixture-encore-night') || await inMap(eventPath(EVENTS.evening))) after.push('/sitemap.xml still has the old list'); if (await builtAt() === builtBefore) after.push('/sitemap.xml still has the old build time'); if (!after.length) break }
     expect(!first.length && !second.length && !after.length, `outage: ${first.join('; ')} / ${second.join('; ')}; back: ${after.join('; ')}`)
   })
   await check('weekly refresh due during an outage: the old page stays up, then refreshes', async () => {

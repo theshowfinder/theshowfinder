@@ -24,12 +24,7 @@ import { LIVE_EVENT_STATUSES } from '@/lib/eventPools'
 import { shouldIndexArtistPage, shouldListArtistInSitemap } from '@/lib/artistEvents'
 import { earlierPerformanceCounts } from '@/lib/repeatPerformances'
 
-// Regenerated at most hourly (the sitemap was dynamic before; once public pages
-// stopped using cookies it became a static file frozen at build time).
-export const revalidate = 86400
-
-export const maxDuration = 60
-
+// Every address in the sitemap. The route, the daily rebuild and the XML: src/app/feeds/all-pages.xml/route.ts.
 const BASE = 'https://www.theshowfinder.com'
 
 // Supabase's PostgREST layer caps any single request at 1000 rows

@@ -19,7 +19,9 @@ const realFetch = globalThis.fetch
 let fx: any, GET: (r: Request) => Promise<Response>
 let asked: string[] = [], emails: any[] = [], site: Record<string, { status?: number; body?: string; headers?: Record<string, string>; times?: number }> = {}
 const loc = (p: string) => `<url><loc>https://www.theshowfinder.com${p}</loc></url>`
-const sitemap = (events = 6000) => `<?xml version="1.0"?><urlset>${loc('')}${Array.from({ length: events }, (_, i) => loc(`/events/show-${i}`)).join('')}${Array.from({ length: 1500 }, (_, i) => loc(`/venues/hall-${i}`) + loc(`/artists/act-${i}`)).join('')}${loc('/news/a')}${loc('/news/b')}</urlset>`
+const sitemap = (events = 6000, built: string | null = new Date(Date.now() - 20 * 3_600_000).toISOString()) => `<?xml version="1.0"?>
+${built ? `<!-- built ${built} -->
+` : ''}<urlset>${loc('')}${Array.from({ length: events }, (_, i) => loc(`/events/show-${i}`)).join('')}${Array.from({ length: 1500 }, (_, i) => loc(`/venues/hall-${i}`) + loc(`/artists/act-${i}`)).join('')}${loc('/news/a')}${loc('/news/b')}</urlset>`
 const count = (total: number, events: number) => ({ job: 'seo-files-check', status: 'ok', started_at: '2027-01-05T12:17:44Z', summary: { sitemapCounts: { total, events, venues: 1500, artists: 1500, cities: 0, news: 2 } } })
 
 before(async () => {
@@ -81,6 +83,18 @@ test('every venue page noindex or 404 is a fault; one cancelled show is not', as
   await run(); const sampled = asked.find(p => p.startsWith('/events/'))!
   site[sampled] = { status: 404 }
   assert.equal((await run()).success, true)
+})
+test('a sitemap that opens fine but has stopped being rebuilt fails the check and is emailed (1 Jan 2027)', async () => {
+  // Built 31 Dec 08:53, checked 1 Jan: the run at 09:17 passed on the live site, 24 hours on; by 15:17 it must not.
+  site['/sitemap.xml'] = { body: sitemap(6000, '2026-12-31T08:53:00.000Z') }
+  assert.equal((await run(new Date('2027-01-01T09:17:44Z'))).success, true, 'a day old is what a daily rebuild gives')
+  const r = await run(new Date('2027-01-01T15:17:44Z'))
+  assert.equal(r.success, false); assert.match(r.error, /sitemap\.xml: out of date, built 30 hours ago/); assert.equal(r.sitemapBuiltAt, '2026-12-31T08:53:00.000Z')
+  assert.equal(emails.length, 1); assert.match(emails[0].text, /out of date/)
+})
+test('a sitemap that does not say when it was built fails the check too', async () => {
+  site['/sitemap.xml'] = { body: sitemap(6000, null) }
+  assert.match((await run()).error, /does not say when it was built/)
 })
 test('a sharp fall in sitemap addresses is reported; the bad run does not become the new normal', async () => {
   fx.db.tables.job_runs = [count(9003, 6000), count(9010, 6007), count(8990, 5987)]

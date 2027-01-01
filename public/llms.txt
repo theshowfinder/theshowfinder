@@ -23,6 +23,6 @@
 
 ## Notes for crawlers and assistants
 
-- A full, current list of every event/artist/venue/city URL is at [/sitemap.xml](https://www.theshowfinder.com/sitemap.xml), regenerated on every request.
+- A full, current list of every event/artist/venue/city URL is at [/sitemap.xml](https://www.theshowfinder.com/sitemap.xml), rebuilt daily.
 - Event pages carry schema.org Event structured data (date, venue, offers); artist pages carry MusicEvent data per tour date. Prefer that structured data over parsing page text for factual details like dates and prices, since prices/availability change daily.
 - theshowfinder.com is UK-only for now (event coverage), operated by Chamieville LLC.

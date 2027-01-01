@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { refreshPage } from '@/lib/refreshPage'
+import { refreshPage, refreshSitemap } from '@/lib/refreshPage'
 import { mergeVenueFamilyDuplicates } from '@/lib/venueFamilyMerge'
 import { withJobRun } from '@/lib/jobRuns'
 
@@ -20,7 +20,7 @@ async function handleGet(request: Request) {
       refreshPage('/cities/[city]', 'page')
       refreshPage('/events')
       refreshPage('/')
-      refreshPage('/sitemap.xml')
+      refreshSitemap()
     }
     return NextResponse.json({ success: true, ...result })
   } catch (error) {

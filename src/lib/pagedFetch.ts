@@ -1,5 +1,5 @@
 // Supabase's PostgREST layer returns at most 1000 rows per request no matter
-// what .limit() asks for (see the note at the top of src/app/sitemap.ts), so
+// what .limit() asks for (see the note at the top of src/lib/sitemapEntries.ts), so
 // anything that needs "every row" must page with range(). This helper holds
 // that loop in one tested place. Pure — no '@/' imports — so it runs under
 // plain `node --test` like the rest of src/lib.

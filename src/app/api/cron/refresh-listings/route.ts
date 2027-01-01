@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { refreshPage } from '@/lib/refreshPage'
+import { refreshPage, refreshSitemap } from '@/lib/refreshPage'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { CITIES } from '@/lib/cities'
 import { withJobRun } from '@/lib/jobRuns'
@@ -59,7 +59,7 @@ async function handleGet(request: Request) {
     refreshPage('/events')
     refreshPage('/')
     refreshPage('/on-sale-this-week')
-    refreshPage('/sitemap.xml')
+    refreshSitemap()
   }
 
   return NextResponse.json({

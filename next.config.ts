@@ -1,4 +1,5 @@
 import type { NextConfig } from 'next'
+import { SITEMAP_ROUTE } from './src/lib/sitemapXml'
 
 const nextConfig: NextConfig = {
   images: {
@@ -57,6 +58,7 @@ const nextConfig: NextConfig = {
   },
   async rewrites() {
     return [
+      { source: '/sitemap.xml', destination: SITEMAP_ROUTE },
       {
         source: '/venues/:slug',
         has: [{ type: 'query', key: 'page', value: '(?<n>[0-9]+)' }],

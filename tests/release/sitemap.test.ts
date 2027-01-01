@@ -12,7 +12,7 @@ const info = console.info
 before(async () => {
   fx = await startFixtureDb({ ...site, tables: {} } as any)
   Object.assign(process.env, { NEXT_PUBLIC_SUPABASE_URL: fx.url, NEXT_PUBLIC_SUPABASE_ANON_KEY: 'fixture', SUPABASE_SERVICE_ROLE_KEY: 'fixture' })
-  sitemap = (await import('@/app/sitemap')).default as any
+  sitemap = (await import('@/lib/sitemapEntries')).default as any
   console.info = () => {}
 })
 after(async () => { console.info = info; await fx.close() })

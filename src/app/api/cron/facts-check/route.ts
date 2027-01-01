@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { refreshPage } from '@/lib/refreshPage'
+import { refreshPage, refreshSitemap } from '@/lib/refreshPage'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { withJobRun } from '@/lib/jobRuns'
 import { pickKeeper, type DupRow } from '@/lib/factsCheck'
@@ -546,7 +546,7 @@ async function handleGet(request: Request) {
     refreshPage('/events/[slug]', 'page')
     refreshPage('/cities/[city]', 'page')
     refreshPage('/')
-    refreshPage('/sitemap.xml')   // folded copies now redirect: they must leave the sitemap the same morning
+    refreshSitemap()   // folded copies now redirect: they must leave the sitemap the same morning
   }
   // Checked, not assumed (Chris, 23 Dec 2026): count again after the fixes. Anything not at 0 is emailed now, and it
   // shows in Admin -> Health and the Monday report until it is.

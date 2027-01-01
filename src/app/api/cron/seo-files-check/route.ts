@@ -2,8 +2,9 @@ import { NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { resend, FROM_EMAIL } from '@/lib/resend'
 import { withJobRun } from '@/lib/jobRuns'
+import { sitemapBuiltAt } from '@/lib/sitemapXml'
 import {
-  FIXED_PAGES, SAMPLED_TYPES, isChallenge, pageProblem, repeatedChallenges, robotsProblem, samplePages, sitemapCounts, sitemapDrops, sitemapProblem,
+  FIXED_PAGES, SAMPLED_TYPES, isChallenge, pageProblem, repeatedChallenges, robotsProblem, samplePages, sitemapCounts, sitemapDrops, sitemapProblem, sitemapStale,
   type FetchResult, type Passing, type SitemapCounts,
 } from '@/lib/seoFilesCheck'
 
@@ -11,7 +12,7 @@ export const maxDuration = 60
 export const dynamic = 'force-dynamic'
 
 // Every 3 hours (vercel.json; every 5 minutes until 23 Dec 2026). EVERY run fetches, the way a crawler would:
-//  - robots.txt and sitemap.xml: status, content type, redirects, Vercel security challenges, content, and the number of
+//  - robots.txt and sitemap.xml: status, content type, redirects, Vercel security challenges, content, age, and the number of
 //    addresses against recent runs (seoFilesCheck.ts);
 //  - the main pages, plus one event, venue, artist and news page from the sitemap: they must open, unchallenged, and
 //    not be marked noindex. A page that fails is confirmed with a second try (for a sampled type, a second page: a show
@@ -84,6 +85,9 @@ async function handleGet(request: Request) {
   const sitemapOk = !sitemapProblem(sitemap)
   const counts = sitemapOk ? sitemapCounts(sitemap.body) : null
   if (counts) problems.push(...sitemapDrops(counts, await recentCounts()))
+  // Opening fine is not being fresh: how old the list itself is.
+  const stale = sitemapOk ? sitemapStale(sitemap.body) : null
+  if (stale) problems.push(stale)
 
   // Every run, whatever the minute. Three at a time.
   const turn = Math.floor(Date.now() / 3_600_000)
@@ -99,7 +103,7 @@ async function handleGet(request: Request) {
   // Every run with a security challenge is counted, whether or not the second try got through.
   const challenges = passing.filter(p => isChallenge(p.problem)).length + problems.filter(p => p.includes('security challenge')).length
   if (passing.length) console.warn('[seo-files-check] passed on the second try:', JSON.stringify(passing))
-  const timings = { robotsMs: robots.ms, sitemapMs: sitemap.ms, robotsStatus: robots.status, sitemapStatus: sitemap.status, sitemapCounts: counts, pagesChecked: pages.map(p => p[0]), passing, challenges }
+  const timings = { robotsMs: robots.ms, sitemapMs: sitemap.ms, robotsStatus: robots.status, sitemapStatus: sitemap.status, sitemapCounts: counts, sitemapBuiltAt: sitemapOk ? sitemapBuiltAt(sitemap.body)?.toISOString() ?? null : null, pagesChecked: pages.map(p => p[0]), passing, challenges }
   if (!problems.length) return NextResponse.json({ success: true, ...timings, ...(await warnAboutChallenges(challenges, passing)) })
 
   // Email at most once an hour while problems continue.
