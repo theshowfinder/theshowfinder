@@ -16,7 +16,7 @@ export interface SnapEvent {
 export interface SnapOffer { provider: 'see_tickets' | 'gigsberg' | 'stubhub'; id: string; name: string; start: string; venue: VenueLike; act: string | null; url: string; eventId: string | null; state: string; inventory?: string | null
   /** The feed's own words back up a start after 10.45pm ("11PM - 6AM"). */
   lateTimeBacked?: boolean }
-export type RepairKind = 'attach-offer' | 'move-offer' | 'add-session' | 'unmerge' | 'merge' | 'check-cancellation' | 'show-again' | 'second-offer' | 'review'
+export type RepairKind = 'attach-offer' | 'move-offer' | 'add-session' | 'unmerge' | 'merge' | 'check-cancellation' | 'take-off' | 'show-again' | 'second-offer' | 'review'
 export interface Repair {
   kind: RepairKind; source: string; event?: string; offer?: string; into?: string; why: string; text: string
   /** Repairs that only make sense together share one: every copy of one performance, one session and its other offers. */
@@ -218,12 +218,13 @@ export function planStatuses(events: SnapEvent[], offers: SnapOffer[]): Repair[]
   const out: Repair[] = [], selling = new Set(offers.map(o => o.eventId).filter(Boolean))
   const says = (t: string) => /cancel+ed|postponed/i.test(t)
   const cancelled = events.filter(e => e.status === 'cancelled' && !e.merged_into)
-  const sellerCancelled = new Map<string, SnapEvent[]>(), run = new Map<string, { off: number; on: number; days: string[] }>()
+  const sellerLive = new Map<string, SnapEvent[]>(), sellerCancelled = new Map<string, SnapEvent[]>(), run = new Map<string, { off: number; on: number; days: string[] }>()
   const town = (e: SnapEvent) => (e.venue.city ?? '').toLowerCase()
   for (const e of events) {
     if (AUTHORITY[sourceOf(e.source)] < 60 || e.merged_into) continue
     const k = `${town(e)}|${londonDay(e.start_date)}`
     if (e.status === 'cancelled' && !e.goneFromTicketmaster) sellerCancelled.set(k, [...(sellerCancelled.get(k) ?? []), e])
+    if (LIVE.has(e.status) && productOf(e.title) === 'show') sellerLive.set(k, [...(sellerLive.get(k) ?? []), e])
     const rk = `${town(e)}|${e.title.toLowerCase().replace(/[^a-z0-9]/g, '')}`
     const r = run.get(rk) ?? { off: 0, on: 0, days: [] }
     if (e.status === 'cancelled' && !e.goneFromTicketmaster) { r.off++; r.days.push(londonDay(e.start_date)) } else if (LIVE.has(e.status)) r.on++
@@ -235,10 +236,23 @@ export function planStatuses(events: SnapEvent[], offers: SnapOffer[]): Repair[]
     if (selling.has(e.id)) out.push({ kind: 'review', source: src, event: e.id, why: `we say cancelled; a seller still lists it (${src})`, text: say(e) })
     else if (src === 'council' || src === 'spektrix' || e.goneFromTicketmaster) out.push({ kind: 'check-cancellation', source: src, event: e.id, why: 'stored as cancelled, with no record that anyone said so: ask the source', text: say(e) })
   }
+  // A package or upgrade still on sale for a show that is off: often a separate listing the seller forgot.
   for (const e of events) {
-    if (sourceOf(e.source) !== 'council' || !LIVE.has(e.status) || e.merged_into) continue
-    const twin = (sellerCancelled.get(`${town(e)}|${londonDay(e.start_date)}`) ?? []).find(s => comparePerformance({ ...listing(e), ref: null }, { ...listing(s), ref: null }, { several: false }).verdict === 'same')
-    if (twin) { out.push({ kind: 'check-cancellation', source: 'council', event: e.id, into: twin.id, why: `on sale here, but its seller's row (${sourceOf(twin.source)}) is stored as cancelled: ask the seller`, text: say(e) }); continue }
+    if (!LIVE.has(e.status) || e.merged_into || productOf(e.title) !== 'package') continue
+    const k = `${town(e)}|${londonDay(e.start_date)}`, fits = (s: SnapEvent) => productOf(s.title) === 'show' && sameBuilding(s.venue, e.venue) && ['equal', 'contained'].includes(titleRelation(s.title, e.title, placeOf(s.venue, e.venue)))
+    const off = (sellerCancelled.get(k) ?? []).find(fits)
+    if (off && !(sellerLive.get(k) ?? []).some(fits)) out.push({ kind: 'review', source: sourceOf(e.source), event: e.id, into: off.id, why: 'a package still on sale for a show its seller cancelled', text: `${say(e)} -> ${say(off)}` })
+  }
+  for (const e of events) {
+    if (AUTHORITY[sourceOf(e.source)] >= 60 || !LIVE.has(e.status) || e.merged_into) continue
+    const kind = sourceOf(e.source)
+    // A seller sometimes cancels one listing and opens another for the same night: then the show is on.
+    const relisted = (sellerLive.get(`${town(e)}|${londonDay(e.start_date)}`) ?? []).some(s => comparePerformance({ ...listing(e), ref: null }, { ...listing(s), ref: null }, { several: false }).verdict === 'same')
+    const twin = relisted ? undefined : (sellerCancelled.get(`${town(e)}|${londonDay(e.start_date)}`) ?? []).find(s => comparePerformance({ ...listing(e), ref: null }, { ...listing(s), ref: null }, { several: false }).verdict === 'same')
+    // Ticketmaster marks a show cancelled itself (one that only vanished is kept out above). Nobody else's stored cancellation is proof.
+    if (twin && kind !== 'council' && sourceOf(twin.source) === 'ticketmaster') { out.push({ kind: 'take-off', source: kind, event: e.id, into: twin.id, why: 'a resale copy still on sale; Ticketmaster\'s own page for this performance is cancelled: confirm with Ticketmaster, then take this copy off', text: `${say(e)} = ${say(twin)}` }); continue }
+    if (kind !== 'council' && !twin) continue
+    if (twin) { out.push({ kind: 'check-cancellation', source: kind, event: e.id, into: twin.id, why: `on sale here, but its seller's row (${sourceOf(twin.source)}) is stored as cancelled: ask the seller`, text: say(e) }); continue }
     const r = run.get(`${town(e)}|${e.title.toLowerCase().replace(/[^a-z0-9]/g, '')}`)
     const near = r && r.off > 0 && r.on === 0 && r.days.some(d => Math.abs(Date.parse(d) - Date.parse(londonDay(e.start_date))) <= 7 * 86_400_000)
     if (near) out.push({ kind: 'review', source: 'council', event: e.id, why: `its seller cancelled every performance in this town (${r!.off})`, text: say(e) })
@@ -299,7 +313,8 @@ export function mayApply(repair: Repair, ctx: { approvedBy: string | null; then:
   const said = ctx.evidence.filter(e => e.offerOrEvent === about).sort((a, b) => b.at.localeCompare(a.at))[0]
   if (!said) return no('its source has not been asked')
   if (Date.parse(ctx.at) - Date.parse(said.at) > EVIDENCE_HOURS * 3_600_000) return no('its source was asked too long ago')
-  if (said.says !== 'live') return no(`its source says ${said.says}`)
+  // Taking a copy off needs the seller to say cancelled, today. Everything else needs it to say the show is on.
+  if (said.says !== (repair.kind === 'take-off' ? 'cancelled' : 'live')) return no(`its source says ${said.says}`)
   return { ok: true }
 }
 
@@ -309,7 +324,7 @@ export const undoOf = (then: RowState[]) => then.map(({ id, status, start_date, 
 /** Order of work: pages people have lost come first, then sellers on the right page, then joins, then new pages. */
 export function priorityOf(r: Repair): number {
   switch (r.kind) {
-    case 'show-again': case 'unmerge': return 1
+    case 'take-off': case 'show-again': case 'unmerge': return 1
     case 'check-cancellation': return 2
     case 'move-offer': case 'attach-offer': return 3
     case 'merge': return /seller confirms/.test(r.why) ? 4 : 5

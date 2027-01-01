@@ -156,3 +156,21 @@ test('one seller\'s two ids are a question when they start together, and none wh
   assert.deepEqual(planDuplicates([ev('Twist Museum PEAK', '2027-03-12', null, ...T), ev('Twist Museum PEAK', '2027-03-12', '10:00', ...T)]), [])
   assert.deepEqual(planDuplicates([ev('Leon Bridges', '2027-06-23', '18:00', ...T), ev('Leon Bridges Presents: The Happiness Anytime Tour', '2027-06-23', '18:00', ...T)]).map(x => x.kind), ['review'])
 })
+
+test("Hear'Say & Liberty X: the four resale copies still on sale are found, and only those", () => {
+  const T = "Hear'say & Liberty X - Popstars: the Originals", off = { status: 'cancelled' }, sh = (id: string) => ({ source: 'stubhub', ticketmaster_id: null, source_url: `https://www.stubhub.co.uk/x/event/${id}/`, status: 'on_sale' })
+  const dates = [['2027-04-25', '18:30', 'The Brighton Centre', 'Brighton', 'The Brighton Centre'], ['2027-04-28', '18:30', 'Utilita Arena Cardiff', 'Cardiff', 'Utilita Arena Cardiff'], ['2027-05-05', '18:30', 'OVO Hydro', 'Glasgow', 'OVO Hydro Arena Glasgow'], ['2027-05-07', '18:00', 'The O2', 'London', 'The O2 Arena']] as const
+  const tm = dates.map(([d, t, v, c]) => ev(T, d, t, v, c, off)), copies = dates.map(([d, t, , c, v], i) => ev("Hear'Say & Liberty X", d, t, v, c, sh(`${i}`)))
+  const r = planStatuses([...tm, ...copies], [])
+  assert.deepEqual(list(r), copies.map((c, i) => ['take-off', c.id, tm[i].id]))
+  // It is still only a proposal: a person approves it and Ticketmaster has to say "cancelled" again that day.
+  const s = (e: SnapEvent) => ({ id: e.id, status: e.status, start_date: e.start_date, merged_into: null, slug: e.slug, hidden: false }), rows = [s(copies[2]), s(tm[2])], at = '2027-01-01T12:00:00Z'
+  const may = (says: 'live' | 'cancelled') => mayApply(r[2], { approvedBy: 'chris', then: rows, now: rows, evidence: [{ offerOrEvent: copies[2].id, says, by: 'ticketmaster', at }], at }).ok
+  assert.deepEqual([may('live'), may('cancelled')], [false, true])
+
+  const [d, t, v, c] = dates[0]
+  assert.deepEqual(planStatuses([ev(T, d, t, v, c, { ...off, goneFromTicketmaster: true }), copies[0]], []).filter(x => x.kind === 'take-off'), [], 'vanished is not cancelled')
+  assert.deepEqual(planStatuses([tm[0], ev(T, d, t, v, c), copies[0]], []).filter(x => x.kind === 'take-off'), [], 'relisted under a new id: it is on')
+  const pack = ev(`${T} - Venue Premium Tickets`, '2027-05-04', '18:00', 'Utilita Arena Newcastle', 'Newcastle'), show = ev(T, '2027-05-04', '18:00', 'Utilita Arena Newcastle', 'Newcastle', off)
+  assert.deepEqual(list(planStatuses([pack, show], [])), [['review', pack.id, show.id]], 'Newcastle: the premium tickets were still on sale')
+})

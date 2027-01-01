@@ -38,6 +38,8 @@ const COMMON_NAME = /^(?:(?:little|new|old|royal|town|city|great|art|arts|commun
 const plainName = (v: VenueLike) => fold(v.name ?? '').replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').replace(/\b(the|at|of)\b/g, ' ').replace(/\s+/g, ' ').trim()
 export const sameBuilding = remember((a: VenueLike, b: VenueLike) => `${venueKey(a)}/${venueKey(b)}`, (a: VenueLike, b: VenueLike) => {
   const how = compareBuildings(a, b)
+  // Sellers add "Arena": "The O2" and "The O2 Arena". Only for a name that stands by itself: a number in it, or two words.
+  if (!how) { const [x, y] = [plainName(a), plainName(b)].sort((p, q) => p.length - q.length); if (y === `${x} arena` && (/\d/.test(x) || x.includes(' ')) && (a.city ?? '').toLowerCase() === (b.city ?? '').toLowerCase()) return 'name' }
   if (how !== 'name') return how
   const towns = [a.city, b.city].filter(Boolean).join(' '), na = venueBuildingName(a.name, towns), nb = venueBuildingName(b.name, towns)
   if (na === nb || !(COMMON_NAME.test(na) || COMMON_NAME.test(nb))) return how

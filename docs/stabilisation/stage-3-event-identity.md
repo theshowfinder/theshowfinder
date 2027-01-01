@@ -112,13 +112,13 @@ URLs: the rules keep the stored row, so its address stays. New addresses appear 
 | | See Tickets | Gigsberg | StubHub |
 |---|---|---|---|
 | Rows read | 12,363 | 3,725 | 3,444 |
-| Before: link on another performance or day | 201 | 37 | 58 |
-| Before: link on a cancelled page | 15 | 11 | 5 |
-| Links kept as they are | 11,363 | 3,514 | 3,163 |
-| of those, times differ and nothing says which is the doors | 121 | 43 | 21 |
-| Attached to a page we have | 23 | 26 | 65 |
-| Missing sessions, would get a page | 392 | 79 | 75 |
-| Sent to a person | 585 | 106 | 141 |
+| Before: link on another performance or day | 202 | 37 | 59 |
+| Before: link on a cancelled page | 15 | 11 | 6 |
+| Links kept as they are | 11,349 | 3,507 | 3,151 |
+| of those, times differ and nothing says which is the doors | 124 | 43 | 27 |
+| Attached to a page we have | 23 | 27 | 69 |
+| Missing sessions, would get a page | 392 | 78 | 71 |
+| Sent to a person | 599 | 112 | 151 |
 | After: pages with two offers from this seller | 0 | 0 | 0 |
 | After: cancelled shows listed again | 0 | 0 | 0 |
 | Changes on a second run | 0 | 0 | 0 |
@@ -140,17 +140,18 @@ Nothing here has been applied **or approved**. The full list, one line per repai
 
 | Order | Candidate | See Tickets | Gigsberg | StubHub | Councils | Ticketmaster | Theatres | Total |
 |---|---|---|---|---|---|---|---|---|
+| 1 | **Take off a resale copy of a cancelled show** | | | 4 | | | | 4 |
 | 1 | Show again (grouped under a dead page) | 3 | | | 2 | 14 | 3 | 22 |
 | 1 | Separate two performances wrongly joined | | 1 | | 5 | 6 | | 12 |
 | 2 | **Check a cancellation with its source** | | | | 208 | 89 | 120 | 417 |
 | 3 | Move a link to the right performance | 5 | 2 | | | | | 7 |
-| 3 | Attach a link that is on no page | 14 | 25 | 50 | | | | 89 |
+| 3 | Attach a link that is on no page | 14 | 25 | 53 | | | | 92 |
 | 4, 5 | Join copies of one performance | 9 | 4 | 1 | 71 | 9 | | 94 |
-| 6 | Add a missing session | 384 | 55 | 87 | | | | 526 |
-| 7 | Second offer for a session being added | 3 | 11 | 2 | | | | 16 |
-| 7 | **A person decides** (one row is a hand-made page) | 309 | 162 | 189 | 402 | 157 | 5 | 1,225 |
+| 6 | Add a missing session | 384 | 53 | 87 | | | | 524 |
+| 7 | Second offer for a session being added | 3 | 12 | 2 | | | | 17 |
+| 7 | **A person decides** (one row is a hand-made page) | 309 | 163 | 186 | 402 | 158 | 5 | 1,224 |
 
-2,408 lines, on a snapshot taken at midday on 31 December. The plan and the replay count sessions differently: the replay takes one seller at a time and does not hold back late starts.
+2,413 lines, on a snapshot taken at midday on 31 December. The plan and the replay count sessions differently: the replay takes one seller at a time and does not hold back late starts.
 
 **What the CSV review changed**
 
@@ -159,7 +160,7 @@ Nothing here has been applied **or approved**. The full list, one line per repai
 | Cancelled, postponed, unlisted and hidden rows | Searched before anything is added. Found there: a question, "do not add" (7 lines) | Thy Art Is Murder, Gigsberg 311238 and row 56f5f5bb |
 | Transport, parking, camping | Never a session, never taken out of the show they are folded into | Ronan Keating bus, 7677508f |
 | Joins | Settled as a group. One page is kept only when every page is the same performance as every other; otherwise one question. No page is told to go two ways | Art History's Funniest Bits, ca916c52 and its two HOME pages |
-| Duplicates inside the additions | One page, the others listed as second offers (16) | The Vaselines, The Devout, EGG LDN |
+| Duplicates inside the additions | One page, the others listed as second offers (17) | The Vaselines, The Devout, EGG LDN |
 | No-time joins | The page kept always has its own stated time. None is made up | 31 checked, below |
 | Late and missing starts | Added only when the feed's text, or the club's other nights, back up 11pm | 21 checked, below |
 | Before applying | `mayApply` refuses a line unless a person approved that line, every row is exactly as it was when planned, and its source was asked within 24 hours and says "live". `undoOf` keeps the old values. Nothing calls either yet | unit tests |
@@ -168,8 +169,14 @@ Nothing here has been applied **or approved**. The full list, one line per repai
 - **The 31 no-time joins.** 23 could be checked with the theatre itself (HOME, Nottingham Playhouse): 22 confirmed as the only performance that day, at the time on the page. *Dragged to the Musicals* has two (18:00 and 19:30) and is now a question. Five more (Connexin Live, Queen Margaret Union, Royal Concert Hall, SLAY, AO Arena) rest on one seller's stated time. *Professor Elemental* would have moved a stated 12:05 into a page with no time and is a question. The last two lines were the two competing instructions for Art History.
 - **The 21 late starts.** The feed states 23:00 in full, it is not a filler. The EGG LDN nights are confirmed by "11PM - 6AM" in the feed's own text. Of the 21, 4 are still added, 1 is a second offer, and 16 are questions: 11 EGG LDN nights that may be rooms or allocations of the same night, and 5 times that nothing backs up (The Intersphere, Beave, One Direction VS 5 Seconds of Summer, Devil's House, 1-800 Girls).
 
+**Acceptance test: Hear'Say & Liberty X (reported 1 January 2027).** The promoters cancelled the whole 2027 tour. Ticketmaster's rows are cancelled, but StubHub's own copies of Brighton, Cardiff, Glasgow and London stayed on sale. The plan had missed them: it looked for copies of a cancelled show only among council listings, and it took "The O2" and "The O2 Arena" for two buildings.
+- **New rule:** a copy of a performance follows a higher source's cancellation recorded on another page. It keeps its page, its link and the record of who cancelled it. It comes back only if that source puts the show back. Resale copies of shows that are on are untouched, and so is a copy when Ticketmaster has relisted the night under a new id.
+- **On all 50,114 future events the plan finds exactly these four.** It also asks about Newcastle (4 May), where Ticketmaster's separate premium tickets are still on sale for the cancelled show.
+- StubHub dropped all five of its dates from its feed on 4 December. Nothing acted on that. 3C has to.
+- The same tour is run through the real feed import. It fails today (BL-03a, BL-21) and must pass before 3C is released.
+
 Read before approving:
-- The 1,225 questions still need sorting; many repeat one pattern (tour names, doors times). About 150 are new: pairs of pages from one seller with the same start, which the old plan did not mention.
+- The 1,224 questions still need sorting; many repeat one pattern (tour names, doors times). About 150 are new: pairs of pages from one seller with the same start, which the old plan did not mention.
 - **The 415 rows stored as cancelled without a reason are candidates, nothing more.** A vanished page, a failed read and a real cancellation were all stored the same way, so the stored status is not evidence either way. Each needs its source asked again. Two more are on sale here while the seller's row is stored as cancelled. Sister Act's 7 are among the 415.
 - About 325 Twist Museum rows stored at 23:00 need their dates read again from Ticketmaster. The cause (a wrong time zone in `dateTime`) is inferred, not confirmed against its API.
 - The "add" list includes ordinary club nights. They pass the current import rules; whether to list them all is a business choice.
@@ -177,7 +184,7 @@ Read before approving:
 ## 6. Tests that block a release
 
 `npm run release:check` runs all of these, in GitHub and in every Vercel build.
-- 106 unit tests on the rules: every example in the brief, the cases from the independent review, repeated, reordered and interrupted imports (stopped after each single write), partial, empty and broken feeds.
+- 115 unit tests on the rules: every example in the brief, the cases from the independent review, repeated, reordered and interrupted imports (stopped after each single write), partial, empty and broken feeds.
 - `tests/release/event-identity.test.ts` runs the **real** importers, matchers and merge job. Faults that still exist are marked as known; the check goes red when one is fixed until it is turned into a permanent test.
 
 | Id | Fault still live |
@@ -190,6 +197,7 @@ Read before approving:
 | BL-17 | A vanished council page cancels the event |
 | BL-18 | 7pm is made up when Ticketmaster gives no time |
 | BL-19 | A wrong-zone start moves the day |
+| BL-21 | A resale copy already on sale stays on sale after Ticketmaster cancels the show |
 | BL-20 | The live merge treats any theatre in a town as "Derby Theatre" (no test yet; fixed in the shared rules) |
 
 Still open from before: BL-03, BL-04, BL-05, BL-06, BL-09 (no test of the SQL rules) and BL-11.
@@ -203,7 +211,7 @@ Each step is its own branch: independent review, GitHub check, your approval, th
 | 3A (this branch) | Rules, planner, tests | none |
 | 3B | **Stop new harm.** Theatres and councils: silence no longer cancels, a cancellation holds, theatres keyed on the performance id, failed reads and writes reported. BL-03b, 04, 13, 14, 17. Branch `data/theatre-council-failure-safety` | none; imports write fewer cancellations |
 | 3B-2 | An explicit "unlisted" status, read the same way by booking, discovery, sitemap and markup. Branch `data/unlisted-status` | one additive migration, reviewed on its own |
-| 3C | Feed import and the three matchers use the shared rules. BL-03a, 05, 15, 16 | new sessions, capped per run, first run report-only |
+| 3C | Feed import and the three matchers use the shared rules. BL-03a, 05, 15, 16, 21 | new sessions, capped per run, first run report-only |
 | 3D | Merge job and facts check use the shared rules; canonical SQL fixed and tested on a real Postgres. BL-06, 09, 11, 12 | one function migration |
 | 3E | Ticketmaster dates. BL-18, 19 | dates corrected as rows sync |
 | 3F | Offer table (below), filled beside the current columns, then read from | additive migration |

@@ -175,3 +175,8 @@ test('two pages of one site for one night are one performance; two ids of one se
   const at = (provider: 'council' | 'see_tickets', id: string) => ({ title: 'Cinderella', start: londonToUtcIso('2027-03-01', '19:30'), venue: { name: id === 'a' ? 'Derby Theatre' : 'Derby Theatre, Derby', city: 'Derby' }, ref: { provider, source: provider, id } })
   assert.equal(comparePerformance(at('council', 'a'), at('council', 'b')).verdict, 'same'); assert.equal(comparePerformance(at('see_tickets', 'a'), at('see_tickets', 'b')).verdict, 'uncertain')
 })
+test('"The O2" and "The O2 Arena" are one building; the other O2 venues are not', () => {
+  const b = (x: string, y: string) => sameBuilding({ name: x, city: 'London' }, { name: y, city: 'London' })
+  assert.equal(b('The O2', 'The O2 Arena'), 'name'); assert.equal(b('The O2 Arena', 'The O2'), 'name')
+  for (const [x, y] of [['The O2', 'O2 Academy Brixton'], ['The O2', 'indigo at The O2']]) assert.equal(b(x, y), null, `${x} / ${y}`)
+})

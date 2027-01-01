@@ -215,3 +215,52 @@ test('a read too small to believe is a failed run: its rows are not used either'
   assert.deepEqual([rec.read, rec.outcome], ['failed', 'failed'])
   assert.equal(recordRun({ ...read, rows: many }, plan({ ...read, rows: many }, held), { written: 0, failed: [] }).outcome, 'ok')
 })
+
+// Cancelled as a whole by its promoters. On 1 Jan 2027 Ticketmaster's rows were cancelled, and StubHub's own copies of
+// these four dates were still on sale (Glasgow under another name for the Hydro).
+describe("acceptance: Hear'Say & Liberty X, the cancelled 2027 tour", () => {
+  const tour: Array<[day: string, time: string, tmTitle: string, tmVenue: string, city: string, shId: string, shVenue: string]> = [
+    ['2027-04-25', '18:30', "Hear'Say / Liberty X - Popstars: The Originals", 'The Brighton Centre', 'Brighton', '107672147', 'The Brighton Centre'],
+    ['2027-04-28', '18:30', "Hear'Say/Liberty X - Popstars: The Originals", 'Utilita Arena Cardiff', 'Cardiff', '107672148', 'Utilita Arena Cardiff'],
+    ['2027-05-05', '18:30', "Hear'Say / Liberty X: Popstars: The Originals", 'OVO Hydro', 'Glasgow', '107674046', 'OVO Hydro Arena Glasgow'],
+    ['2027-05-07', '18:00', "Hear'say & Liberty X - Popstars: the Originals", 'The O2', 'London', '107672151', 'The O2 Arena'],
+  ]
+  const tm = tour.map(([d, t, title, v, c], i) => row('ticketmaster', `TM${i}`, title, d, t, v, c))
+  const copy = (p: Provider) => tour.map(([d, t, , , c, id, v]) => row(p, p === 'stubhub' ? id : `${p}${id}`, p === 'stubhub' ? "Hear'Say & Liberty X" : `Hear'Say & Liberty X ${c}`, d, t, v, c))
+  const other = row('ticketmaster', 'OTHER', 'Another Act', '2027-05-05', '21:30', 'OVO Hydro', 'Glasgow')
+  const on = (h: HeldPerformance[]) => h.filter(x => !['cancelled', 'postponed', 'unlisted'].includes(x.status)).map(x => x.title)
+  const go = (held: HeldPerformance[], p: Provider, rows: FeedRow[], at: string, via: 'feed' | 'direct' = 'feed') => applyChanges(held, reconcileFeed(p, feed(rows), held).changes, at, via)
+  const cancel = (held: HeldPerformance[]) => go(held, 'ticketmaster', [...tm.map(r => ({ ...r, said: 'cancelled' as const })), other], '2026-12-20')
+  const both = () => [...tm, other, ...copy('stubhub')].map(r => page(r))   // the state found on the live site: two pages a date
+
+  test('copies already on sale go off with the show, keep their page and link, and stay off', () => {
+    let held = go(cancel(both()), 'stubhub', copy('stubhub'), '2026-12-21')
+    assert.deepEqual(on(held), ['Another Act']); assert.equal(held.length, 9, 'no page is removed or added')
+    for (const r of copy('stubhub')) assert.ok(held.some(h => h.id === `page:${refKey(r.ref)}` && h.status === 'cancelled' && h.offers[0].url === r.url && h.claims!.some(c => c.source === 'ticketmaster' && c.said === 'cancelled')), 'who cancelled it is kept')
+    for (let day = 22; day < 27; day++) for (const p of ['gigsberg', 'stubhub', 'council'] as Provider[]) { held = go(held, p, copy(p), `2026-12-${day}`); assert.deepEqual(on(held), ['Another Act'], `${p}, ${day} Dec`); assert.equal(held.length, 9) }
+    assert.deepEqual(reconcileFeed('stubhub', feed(copy('stubhub')), held).changes, [], 'nothing more to do')
+  })
+  test('with no copy held, none is made', () => {
+    for (const p of ['stubhub', 'gigsberg', 'council'] as Provider[]) { const held = cancel([...tm, other].map(r => page(r))), plan = reconcileFeed(p, feed(copy(p)), held); assert.deepEqual(kinds(plan), ['review', 'review', 'review', 'review'], p); assert.deepEqual(on(applyChanges(held, plan.changes, '2026-12-22')), ['Another Act']) }
+  })
+  test('stopped after any single change and run again: the same end', () => {
+    const held = cancel(both()), plan = reconcileFeed('stubhub', feed(copy('stubhub')), held), whole = look(applyChanges(held, plan.changes, '2026-12-21'))
+    assert.deepEqual(kinds(plan), Array(4).fill('follow'))
+    for (let n = 0; n <= plan.changes.length; n++) assert.deepEqual(look(go(applyChanges(held, plan.changes.slice(0, n), '2026-12-21'), 'stubhub', copy('stubhub'), '2026-12-22')), whole, `after ${n}`)
+  })
+  test('resale is not removed in general: the same copies stay on sale while the tour is on', () => {
+    const held = go(both(), 'stubhub', copy('stubhub'), '2026-12-21'); assert.equal(on(held).length, 9)
+  })
+  test('if Ticketmaster itself puts a date back, its copy comes back too', () => {
+    const off = go(cancel(both()), 'stubhub', copy('stubhub'), '2026-12-21'), back = go(off, 'ticketmaster', [...tm, other], '2027-01-05', 'direct')
+    assert.equal(on(go(back, 'stubhub', copy('stubhub'), '2027-01-06')).length, 9)
+  })
+  test('relisted by Ticketmaster under a new id for the same night: the show is on, and its copy stays', () => {
+    const held = [...cancel(both()), page({ ...tm[2], ref: { ...tm[2].ref, id: 'NEW' }, url: 'https://ticketmaster.example/NEW' })]
+    assert.ok(go(held, 'stubhub', copy('stubhub'), '2026-12-21').find(h => h.id === 'page:' + refKey(copy('stubhub')[2].ref))!.status === 'live')
+  })
+  test('a cancellation nobody is on record as saying is a question, not a reason to take the copy off', () => {
+    const held = both().map(h => h.ref!.provider === 'ticketmaster' && h.title !== 'Another Act' ? { ...h, status: 'cancelled' as const, claims: [] } : h)
+    assert.deepEqual(kinds(reconcileFeed('stubhub', feed(copy('stubhub')), held)), Array(4).fill('review'))
+  })
+})

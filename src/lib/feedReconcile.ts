@@ -3,7 +3,7 @@
 // insert; one offer belongs to exactly one performance; a read speaks only for the source and productions it really
 // covered; and running it again, or again after stopping half-way, changes nothing more.
 import { comparePerformance, isFixture, londonDay, londonStartMinutes, NEAR_DUPLICATE_MINUTES, placeOn, refKey, sameBuilding, saysTwoShows, titleRelation, type Listing, type Provider, type ProviderRef } from './performanceIdentity.ts'
-import { decideStatus, type Said, type StatusClaim } from './sourceAuthority.ts'
+import { AUTHORITY, decideStatus, type Said, type StatusClaim } from './sourceAuthority.ts'
 
 type Stated = 'live' | 'sold_out' | 'cancelled' | 'postponed'
 /** production: the source's own id for the show or run, so one show's failed read is not mistaken for an empty one. */
@@ -27,6 +27,8 @@ export type Change =
   | { kind: 'attach'; id: string; row: FeedRow; why: string }
   | { kind: 'create'; row: FeedRow }
   | { kind: 'review'; row: FeedRow; ids: string[]; why: string }
+  /** Another page holds the same performance, and a higher source spoke about it there: this copy takes that over. */
+  | { kind: 'follow'; id: string; of: string; claim: StatusClaim; why: string }
   | { kind: 'say'; id: string; ref: ProviderRef; said: Stated | 'absent'; sourceAt?: string }
 export interface FeedPlan {
   changes: Change[]
@@ -81,6 +83,7 @@ export function applyChanges(held: HeldPerformance[], changes: Change[], at: str
   }
   for (const c of changes) {
     if (c.kind === 'review') continue
+    if (c.kind === 'follow') { const h = out.get(c.id)!; h.claims.push(c.claim); const d = decideStatus(h.claims); h.status = d.status; h.review = d.review; continue }
     if (c.kind === 'say') { says(c.id, c.ref, c.said, c.sourceAt); continue }
     const offer: Offer = { ref: c.row.ref, url: c.row.url, ...(c.row.production ? { production: c.row.production } : {}) }
     if (c.kind === 'create') {
@@ -104,6 +107,29 @@ function tooSmall(read: FeedRead, own: FeedRow[], held: HeldPerformance[], mineO
   const due = held.flatMap(h => h.offers).filter(o => mineOnly(o.ref) && (!covered || (!!o.production && covered.has(o.production))))
   const present = due.filter(o => got.has(refKey(o.ref))).length
   return due.length > 20 && present < due.length * MIN_FEED_SHARE ? `only ${present} of ${due.length} held offers are in the read` : null
+}
+
+const isOff = (s: string) => s === 'cancelled' || s === 'postponed'
+/**
+ * The same performance on another of our pages, cancelled there by a higher source (or put back after that). A resale
+ * feed that still carries the show is no reason for its own copy to stay on sale: Hear'Say & Liberty X, 2027, was
+ * cancelled by Ticketmaster on every date while four StubHub copies went on selling.
+ */
+function sister(mine: HeldPerformance, sameDay: HeldPerformance[]): { change?: Change; ask?: { ids: string[]; why: string } } {
+  const same = sameDay.filter(h => h !== mine && comparePerformance({ ...h, ref: null }, { ...mine, ref: null }, { several: false }).verdict === 'same')
+  const rank = Math.max(0, ...mine.offers.map(o => AUTHORITY[o.ref.provider]))
+  const last = (h: HeldPerformance) => (h.claims ?? []).filter(c => c.said !== 'unknown' && c.said !== 'absent' && AUTHORITY[c.source] > rank).sort((a, b) => a.since.localeCompare(b.since)).at(-1)
+  for (const h of same) {
+    const c = last(h), had = (mine.claims ?? []).filter(x => x.from === c?.from).at(-1)
+    if (c && had && had.said !== c.said && h.status === (isOff(c.said) ? c.said : h.status)) return { change: { kind: 'follow', id: mine.id, of: h.id, claim: c, why: `its other page now says ${c.said}` } }
+  }
+  if (isOff(mine.status)) return {}
+  const off = same.find(h => isOff(h.status))
+  // A seller sometimes cancels one listing and opens another for the same night: then the show is on.
+  if (!off || same.some(h => !isOff(h.status) && h.offers.some(o => AUTHORITY[o.ref.provider] > rank))) return {}
+  const c = last(off)
+  return c && isOff(c.said) ? { change: { kind: 'follow', id: mine.id, of: off.id, claim: c, why: `${c.source} ${c.said} this performance on another page` } }
+    : { ask: { ids: [mine.id, off.id], why: `another page holds this performance as ${off.status}, with no record of who said so` } }
 }
 
 export function reconcileFeed(read: FeedRead, held: HeldPerformance[]): FeedPlan {
@@ -143,6 +169,9 @@ export function reconcileFeed(read: FeedRead, held: HeldPerformance[]): FeedPlan
     if (conflicting(row)) { plan.changes.push({ kind: 'review', row, ids: pages.map(p => p.id), why: 'the source gives this id twice, with different details' }); continue }
     if (pages.length > 1) { plan.changes.push({ kind: 'review', row, ids: pages.map(p => p.id).sort(), why: `one seller id is on ${pages.length} of our pages` }); continue }
     if (mine) {
+      const other = said === 'live' || said === 'sold_out' ? sister(mine, byDay.get(londonDay(mine.start)) ?? []) : {}
+      if (other.change) plan.changes.push(other.change)
+      if (other.ask) { plan.changes.push({ kind: 'review', row, ...other.ask }); continue }
       const news = (lastSaid(mine, row.ref) ?? 'live') !== said
       if (news) plan.changes.push({ kind: 'say', id: mine.id, ref: row.ref, said, ...(row.sourceAt ? { sourceAt: row.sourceAt } : {}) })
       if (said === 'cancelled') { if (!news) plan.unchanged++; continue }
@@ -156,7 +185,7 @@ export function reconcileFeed(read: FeedRead, held: HeldPerformance[]): FeedPlan
         if (/^another (day|performance)|say two shows/.test(v.why)) { plan.changes.push({ kind: 'review', row, ids: [mine.id], why: `on a page it does not fit: ${v.why}` }); continue }
         if (/nothing says one is the doors/.test(v.why)) plan.unproven++
       }
-      if (fields.length) plan.changes.push({ kind: 'update', id: mine.id, row, fields }); else if (!news) plan.unchanged++
+      if (fields.length) plan.changes.push({ kind: 'update', id: mine.id, row, fields }); else if (!news && !other.change) plan.unchanged++
       continue
     }
     if (said === 'cancelled') { plan.unchanged++; continue }   // never held, and off: nothing to list
