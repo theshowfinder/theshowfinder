@@ -193,7 +193,7 @@ export interface Listing {
 }
 /** A match between two sides. It has one start that day, so two times mean it moved. */
 export const isFixture = (title: string) => /\S\s+(?:v|vs|versus)\.?\s+[^\s\-–—:|,(]/i.test(title) && !NOT_A_MATCH.test(title)
-const NOT_A_MATCH = /\b(music|songs?|tribute|candlelight|concert|orchestra|tour|dj|party|rave|comedy|musical|seconds)\b/i   // "The Music of Zimmer vs Williams"; and "Murder Trial Tonight V - Death..." is a five
+const NOT_A_MATCH = /\b(music|songs?|tribute|candlelight|concert|orchestra|tour|dj|party|rave|comedy|musical|seconds|matin[eé]e)\b/i   // "Derek V Derek: Matinee" is a play; "The Music of Zimmer vs Williams"; and "Murder Trial Tonight V - Death..." is a five
 const ODD_HOUR_MINUTES = 9 * 60
 /** Closer than this, one seller's two ids are more likely one show entered twice (19:45 / 19:46) than two starts. */
 export const NEAR_DUPLICATE_MINUTES = 5

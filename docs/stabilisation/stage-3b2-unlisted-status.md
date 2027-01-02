@@ -1,6 +1,6 @@
 # Stage 3B-2: an explicit "unlisted" status
 
-Branch `data/stage-3b-combined`, together with 3B. **The migration is prepared, not applied**, and nothing writes the new status.
+**Current branch: `data/stage-3-final-review`; newest counts and release order: `stage-3-final-review.md`.** First built on `data/stage-3b-combined`, together with 3B. **The migration is prepared, not applied**, and nothing writes the new status.
 
 Unlisted means every source that had the show was read in full and no longer lists it, and nobody said it was cancelled. It is not on sale and it is not cancelled.
 

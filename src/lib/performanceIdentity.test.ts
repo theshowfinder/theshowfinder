@@ -125,7 +125,7 @@ describe('Twist Museum: products and times', () => {
 test('a hospitality package is not the show', () => assert.equal(says(at('Oasis - VIP Hospitality Package', '2027-05-28', '17:00', 'Celtic Park', 'Glasgow'), at('Oasis', '2027-05-28', '17:00', 'Celtic Park', 'Glasgow')), 'different'))
 test('what counts as a match', () => {
   for (const t of ['Wales v England', 'Fulham FC vs Sunderland AFC', 'Moses Itauma vs Arslanbek Makhmudov']) assert.ok(isFixture(t), t)
-  for (const t of ['Murder Trial Tonight V - Death in the Family', 'The Music of Zimmer vs Williams', 'Vivaldi']) assert.ok(!isFixture(t), t)
+  for (const t of ['Murder Trial Tonight V - Death in the Family', 'The Music of Zimmer vs Williams', 'Vivaldi', 'Derek V Derek: Matinee at Matthews Hall, Topsham']) assert.ok(!isFixture(t), t)
 })
 
 describe('an id belongs to one source, and is kept exactly', () => {

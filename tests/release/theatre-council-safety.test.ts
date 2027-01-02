@@ -265,6 +265,47 @@ describe('council and tourism sites', () => {
       const s = await run(); assert.equal(s.sellerCancelled, 1); assert.equal(events().length, 1); assert.ok(s.notes[0].includes(tm.id))
     }
   })
+  describe('a council moves a show to a new page (Exeter does this weekly: Melanie Baker, Allie Bailey)', () => {
+    const on = () => ld('The Fixture Players', ukTime(60, '19:30')), tm = (o: any) => event({ slug: 'tm', title: 'The Fixture Players', venue_id: derby.id, start_date: ukTime(60, '19:30'), ticketmaster_id: 'T1', details: null, ...o })
+    test('still on here: the same row and address on our site, with the new page\'s link', async () => {
+      const old = mine('old'); fx.db.tables.events = [old]; site({ new: [on()] })
+      const s = await run(); assert.equal(s.moved, 1)
+      assert.deepEqual(events().map(e => [e.id, e.slug, e.status, e.source_url]), [[old.id, old.slug, 'upcoming', at('new')]])
+      await run(); assert.equal(events().length, 1, 'nothing more on the next run')
+      fx.db.tables.events = [mine('old')]; site({ new: [on()] }); redirects.set(at('old'), at('new')); await run(); assert.deepEqual(events().map(e => e.source_url), [at('new')], 'the old address leads to the new one')
+    })
+    test('stored as cancelled only because its page went: the new page is listed, the old row is not touched', async () => {
+      const old = mine('old', { status: 'cancelled' }); fx.db.tables.events = [old]; site({ new: [on()] })
+      const s = await run(); assert.equal(s.relisted, 1); assert.deepEqual(events().map(e => [e.source_url, e.status]), [[at('old'), 'cancelled'], [at('new'), 'upcoming']])
+      await run(); assert.equal(events().length, 2)
+    })
+    test('a confirmed cancellation is not undone by a new page: said by the council, by a seller, or still on the old page', async () => {
+      const said = { status_said: { said: 'cancelled', by: 'council/derby_council|derby', at: '2026-12-30T10:00:00Z' } }
+      for (const [name, rows] of Object.entries({ council: [mine('old', { status: 'cancelled', details: said })], seller: [tm({ status: 'cancelled' })], 'seller and an old row': [tm({ status: 'cancelled' }), mine('old', { status: 'cancelled' })], 'a seller sells from the old row': [mine('old', { status: 'cancelled', see_tickets_affiliate_url: 'https://s.example/1' })] })) {
+        outside.clear(); fx.db.tables.events = rows; site({ new: [on()] }); await run()
+        assert.ok(events().length === rows.length && events().every(e => e.status === 'cancelled'), name)
+      }
+      outside.clear(); fx.db.tables.events = [mine('old', { status: 'cancelled' })]; site({ new: [on()] })
+      outside.set(at('old'), { status: 200, body: `<html><script type="application/ld+json">${JSON.stringify([ld('The Fixture Players', ukTime(60, '19:30'), { status: 'EventCancelled' })])}</script></html>` })
+      await run(); assert.equal(events().length, 1, 'the old page is still there')
+    })
+    test('the old page cannot be read: nothing is decided, and the new page is read again next time', async () => {
+      const old = mine('old', { status: 'cancelled' }); fx.db.tables.events = [old]; site({ new: [on()] }); outside.set(at('old'), { status: 503, body: '' })
+      const s = await run(); assert.equal(events().length, 1); assert.equal(s.outcome, 'partial'); assert.ok(!fx.db.tables.local_event_urls.some((r: any) => r.url === at('new')))
+    })
+    test('a page already recorded as gone is not asked again; one still in the site\'s list waits for its own turn', async () => {
+      fx.db.tables.events = [mine('old')]; site({ new: [on()] }); outside.set(at('old'), { status: 503, body: '' })
+      fx.db.tables.local_event_urls = [{ url: at('old'), source_key: 'derby', state: 'gone', checked_at: '2026-12-01T00:00:00Z', start_date: null }]
+      await council.syncCouncilEvents({ key: 'derby', budgetMs: 20_000 }); noGaps(); assert.equal(events()[0].source_url, at('new'))
+      fx.db.tables.events = [mine('old')]; outside.clear(); site({ old: 404, new: [on()] })
+      assert.equal((await run()).duplicates, 1); assert.equal(events()[0].source_url, at('old'))
+    })
+    test('two pages that both stay up, and a matinee with a page of its own, change no row', async () => {
+      fx.db.tables.events = [mine('old')]; site({ old: [on()], new: [on()] }); await run(); assert.deepEqual(events().map(e => e.source_url), [at('old')])
+      fx.db.tables.events = [mine('old')]; outside.clear(); site({ new: [ld('The Fixture Players', ukTime(60, '14:30'))] }); await run()
+      assert.deepEqual(events().map(e => [e.source_url, e.status]), [[at('old'), 'upcoming'], [at('new'), 'upcoming']])
+    })
+  })
   test('copies are judged by building, start and title', async () => {
     const other = venue({ id: '00000000-0000-4000-8000-0000000000e9', name: 'Guildhall Theatre', slug: 'guildhall-derby', city: 'Derby', postcode: 'DE1 3AH', lat: 52.99, lng: -1.6 }); fx.db.tables.venues.push(other)
     const at19 = ukTime(60, '19:30'), elsewhere = { ...ld('Cinderella', at19), location: { '@type': 'Place', name: other.name, address: { '@type': 'PostalAddress', streetAddress: 'Market Place', addressLocality: 'Derby', postalCode: 'DE1 3AH' } } }
@@ -277,6 +318,8 @@ describe('council and tourism sites', () => {
     fx.db.tables.events = [event({ slug: 'tm', title: 'Cinderella', venue_id: derby.id, start_date: ukTime(60, '19:00'), ticketmaster_id: 'T1', details: null })]
     site({ x: [ld('Cinderella', at19)] }); const q = await run()
     assert.equal(events().length, 1); assert.equal(q.needsReview, 1); assert.match(q.notes[0], /nothing says one is the doors/)
+    fx.db.tables.events = []; site({ m: [ld('Derek V Derek: Matinee', ukTime(60, '15:00'))], e: [ld('Derek V Derek: Evening', at19)] }); await run()
+    assert.equal(events().length, 2, 'a play with a V in its name is not a match, which is played once')
   })
   test('failed reads and records are never "ok": the ledger, the re-check, robots.txt, and pages left over', async () => {
     fx.db.tables.events = [mine('a')]; site({ a: [ld('The Fixture Players', ukTime(60, '19:30'))], b: [ld('B', ukTime(61, '19:30'))], c: [ld('C', ukTime(62, '19:30'))] })

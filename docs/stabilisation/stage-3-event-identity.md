@@ -1,6 +1,6 @@
 # Stage 3: event identity, imports and reconciliation
 
-Branch `data/event-identity-foundation`, from the live Stage 2B release `566cd0e`. Measured on 31 December 2026, read-only.
+**Current branch: `data/stage-3-final-review`; newest counts and release order: `stage-3-final-review.md`.** First built on `data/event-identity-foundation`, from the live Stage 2B release `566cd0e`. Measured on 31 December 2026, read-only.
 
 **This branch changes nothing on the site.** It adds shared rules, a planner that only reports, tests and this document. No importer, job or page uses the new rules yet. No migration is included and no live row was changed.
 

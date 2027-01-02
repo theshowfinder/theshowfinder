@@ -107,6 +107,8 @@ export interface SourceStats {
   plan?: CouncilAction[]  // report-only runs: everything a live run would write
   heldOff?: number        // what the page says conflicts with a status we hold, which stands. For a person
   sellerCancelled?: number // not added: its seller has cancelled it
+  moved?: number          // the site gave a show we hold a new page: same row, new link
+  relisted?: number       // the same, for a row stored as cancelled with no reason: listed from its new page, the old row left
   outOfArea?: number      // listed here before, now too far from every city we cover: left as it is, for a person
   goneTitles: string[]
   performances?: number   // performances read from pages that list several (one row each)
@@ -347,6 +349,24 @@ function decideRowStatus(row: HeldRow, says: string, source: LocalEventSource, s
 }
 
 const SELLER_LINKS = ['tickets_url', 'see_tickets_affiliate_url', 'gigsberg_affiliate_url', 'stubhub_url', 'ttd_url'] as const
+/** Stored as off, nobody is on record as saying so, and no seller sells from it: what this import did until now when a page went. */
+const offWithoutReason = (row: HeldRow) => row.status === 'cancelled' && !row.details?.status_said && !SELLER_LINKS.some(k => row[k])
+
+/**
+ * A page lists a performance we already hold from another page of the same site. Exeter, Brighton and Aberdeen give a show a
+ * new page every week: 68 shows from 29 November to 1 January. Only the old page being gone, or leading to the new one, says
+ * it moved. A page that does not answer says nothing.
+ */
+async function pageMoved(row: HeldRow, to: string, ledger: Map<string, LedgerRow>, listed: Set<string>, pause: number): Promise<'yes' | 'no' | 'unread'> {
+  const page = row.source_url.split('#')[0], path = (u: string) => u.split(/[#?]/)[0].replace(/\/+$/, '')
+  if (ledger.get(page)?.state === 'gone') return 'yes'
+  if (listed.has(page)) return 'no'   // still in the site's list: it is read on its own turn
+  await sleep(pause)
+  const res = await fetchWithStatus(page)
+  if (res.status === 404 || res.status === 410) return 'yes'
+  if (!res.body) return 'unread'
+  return res.finalUrl && path(res.finalUrl) !== path(page) && path(res.finalUrl) === path(to) ? 'yes' : 'no'
+}
 const ROW_COLUMNS = `id, title, status, source_url, start_date, doors_time, details, description, category, venue_id, image_url, own_ticket_url, ${SELLER_LINKS.join(', ')}`
 type HeldRow = { id: string; title: string; status: string; source_url: string; start_date: string; doors_time: string | null; details: Record<string, unknown> | null; description: string | null; category: string; venue_id: string | null; image_url: string | null; own_ticket_url: string | null } & Record<(typeof SELLER_LINKS)[number], string | null>
 
@@ -390,11 +410,13 @@ async function writeLocalEvent(db: DbClient, ev: ScrapedLocalEvent, source: Loca
     image_url: ev.imageUrl,
     own_ticket_url: cleanThirdPartyLink(ev.ticketUrl),
     last_synced_at: now,
+    ...(row && row.source_url !== ev.sourceUrl ? { source_url: ev.sourceUrl } : {}),   // its page moved (pageMoved)
   }
   const at = { title: ev.title, start: ev.startDate, venue: `${ev.venueName}, ${city}`, url: ev.sourceUrl }
   if (row) {
     const status = decideRowStatus(row, ev.status, source, stats, settings, now), times = keptTimes(row, ev.startDate, stats)
     const changed = (['title', 'description', 'category', 'venue_id', 'image_url', 'own_ticket_url'] as const).filter(k => (row[k] ?? null) !== (fields[k] ?? null)) as string[]
+    if (fields.source_url) changed.push(`source_url ${row.source_url} to ${fields.source_url}`)
     if (Date.parse(row.start_date) !== Date.parse(times.start_date)) changed.push(`start_date ${whenUk(row.start_date)} to ${whenUk(times.start_date)}`)
     if (!changed.length && !status) stats.unchanged = (stats.unchanged ?? 0) + 1
     if (dry) {
@@ -593,12 +615,19 @@ async function refreshSource(db: DbClient, source: LocalEventSource, settings: S
         const inRun = row ? { kind: 'new' as const } : findCopy(me, seen.filter(x => ukDate(x.start) === ukDate(ev.startDate)), sameDay(ev))
         seen.push({ ...me, id: ev.sourceUrl, status: isStatedOff(ev.status) ? ev.status : 'upcoming', label: `${ev.title} | ${ev.venueName} | ${whenUk(ev.startDate)} | ${ev.sourceUrl}` })
         try {
+          let into = row
           const copy: CopyAnswer = row ? { kind: 'new' } : inRun.kind !== 'new' ? inRun : await heldCopy(db, ev, source, city, sameDay(ev))
           const what = `${ev.title} | ${ev.venueName} | ${whenUk(ev.startDate)} | ${ev.sourceUrl}`
-          if (copy.kind === 'listed') { stats.duplicates++; continue }
-          if (copy.kind === 'off') { stats.sellerCancelled = (stats.sellerCancelled ?? 0) + 1; note(stats, `not added, ${copy.why}: ${what} (${copy.copy.label})`); continue }
+          const old = copy.kind === 'listed' || copy.kind === 'off' ? [...held.values()].find(r => r.id === copy.copy.id) : undefined
+          const gone = old && (copy.kind === 'listed' || offWithoutReason(old)) ? await pageMoved(old, ev.sourceUrl, ledger, discovered, pause) : 'no'
+          if (gone !== 'no') refreshed.add(old!.source_url)   // asked, or settled: not asked again below
+          if (gone === 'unread') { failed = true; stats.unclear = (stats.unclear ?? 0) + 1; note(stats, `not decided, the old page could not be read: ${what} (${old!.source_url})`); continue }
+          if (gone === 'yes' && copy.kind === 'listed') { into = old; stats.moved = (stats.moved ?? 0) + 1; note(stats, `new page for a show we hold: ${what} (${old!.id}, was ${old!.source_url})`) }
+          else if (gone === 'yes') { stats.relisted = (stats.relisted ?? 0) + 1; note(stats, `listed from its new page: ${what} (${old!.id} was stored as ${old!.status} with no reason; its page is gone)`) }
+          else if (copy.kind === 'listed') { stats.duplicates++; continue }
+          else if (copy.kind === 'off') { stats.sellerCancelled = (stats.sellerCancelled ?? 0) + 1; note(stats, `not added, ${copy.why}: ${what} (${copy.copy.label})`); continue }
           if (copy.kind === 'review') { stats.needsReview = (stats.needsReview ?? 0) + 1; note(stats, `not added, ${copy.why}: ${what} (${copy.copies.slice(0, 3).map(c => c.label).join(' / ')})`); continue }
-          const did = await writeLocalEvent(db, ev, source, city, row, stats, settings)
+          const did = await writeLocalEvent(db, ev, source, city, into, stats, settings)
           if (did === 'written') { stats.events++; refreshed.add(ev.sourceUrl) } else if (did === 'error') failed = true
         } catch (e) {
           failed = true; stats.writeErrors = (stats.writeErrors ?? 0) + 1
@@ -637,7 +666,7 @@ async function refreshSource(db: DbClient, source: LocalEventSource, settings: S
     const dropped = ((rows ?? []) as HeldRow[]).filter(r => !listed.has(r.source_url) && !listed.has(r.source_url.split('#')[0]) && !refreshed.has(r.source_url) && !goneLately(r.source_url))
     const check = dropped.slice(0, Math.min(MAX_VERIFY_PER_SOURCE, maxPages))
     const result = await verifyEvents(source, loose, check, stats, settings, deadline, pause)
-    stats.unclear = result.unclear
+    stats.unclear = (stats.unclear ?? 0) + result.unclear
     stats.notAttempted += dropped.length - result.checked
   }
   return stats
