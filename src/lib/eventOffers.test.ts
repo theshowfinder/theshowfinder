@@ -45,4 +45,20 @@ describe('buildSiblingOffers keeps every separate ticket link', () => {
     assert.deepEqual(buildSiblingOffers(page, [sib(twin)]).map(o => o.label), ['Another Ticketmaster listing'])
     for (const other of [{ start_date: '2026-11-21T19:30:00Z' }, { title: 'Candlelight: Adele' }, { merged_into: 'z' }, { is_package: true }]) assert.deepEqual(buildSiblingOffers(page, [sib({ ...twin, ...other })]), [])
   })
+  test('every booking slot is offered; a listing at the page\'s own doors time is not called a session', () => {
+    const slots = Array.from({ length: 30 }, (_, i) => sib({ id: `s${i}`, slug: `s${i}`, title: 'Museum PEAK', start_date: new Date(Date.UTC(2026, 10, 20, 10, i * 15)).toISOString(), tickets_url: `https://tm/s${i}` }))
+    assert.equal(buildSiblingOffers(none, slots).length, 30)
+    assert.deepEqual(buildSiblingOffers({ ...none, start_date: '2026-11-20T19:30:00Z', doors_time: '2026-11-20T18:30:00Z' }, [sib({ tickets_url: 'https://tm/d', start_date: '2026-11-20T18:30:00Z' })]).map(o => o.label), ['Another Ticketmaster listing'])
+  })
+  test('a hotel bundle joined to its show is still offered there', () => {
+    const page = { ...none, id: 'c', title: 'Madness', start_date: '2026-11-20T19:30:00Z' }, bundle = { merged_into: 'c', title: 'Madness - Official Ticket and Hotel Bundle', start_date: '2026-11-20T19:31:00Z', tickets_url: 'https://tm/hotel' }
+    assert.deepEqual(buildSiblingOffers(page, [sib(bundle)]).map(o => [o.label, o.url]), [['Official Ticket and Hotel Bundle', 'https://tm/hotel']])
+    assert.deepEqual(buildSiblingOffers({ ...page, title: 'Airbag' }, [sib(bundle)]), [])
+  })
+  test('two listings of one seller for the very same performance are both offered', () => {
+    const page = { ...none, start_date: '2026-11-20T19:45:00Z', doors_time: '2026-11-20T19:00:00Z', see_tickets_affiliate_url: 'https://st/1' }
+    assert.deepEqual(buildSiblingOffers(page, [sib({ start_date: '2026-11-20T19:00:00Z', see_tickets_affiliate_url: 'https://st/2' })]).map(o => [o.label, o.url]), [['Another See Tickets listing', 'https://st/2']])
+    assert.equal(buildSiblingOffers({ ...page, start_date: '2026-11-20T19:00:00Z', doors_time: null }, [sib({ start_date: '2026-11-20T19:45:00Z', doors_time: '2026-11-20T19:00:00Z', see_tickets_affiliate_url: 'https://st/2' })]).length, 1)
+    assert.deepEqual(buildSiblingOffers(page, [sib({ start_date: '2026-11-20T19:00:00Z', see_tickets_affiliate_url: 'https://st/1' })]), [])
+  })
 })

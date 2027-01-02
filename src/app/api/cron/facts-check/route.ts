@@ -3,7 +3,7 @@ import { refreshPage, refreshSitemap } from '@/lib/refreshPage'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { withJobRun } from '@/lib/jobRuns'
 import { cancelledByTitle, postponedByTitle } from '@/lib/ticketmasterStatus'
-import { groupMultiDay, pickDayKeeper, type DayRow } from '@/lib/multiDay'
+import { planFestivals, type DayRow } from '@/lib/multiDay'
 import { listingFacts } from '@/lib/listingFacts'
 import { decideEventTime, type TimeClaim } from '@/lib/timeResolve'
 import { matchFixtures, type PlFixture, type PlTeam, type ShowRow } from '@/lib/plFixtures'
@@ -17,7 +17,7 @@ import { parseRobots, robotsAllows } from '@/lib/localEventParsing'
 import { cancelledBySeller, type CancelRow } from '@/lib/sellerCancellations'
 import { statusChange } from '@/lib/statusHold'
 import { sameBuilding } from '@/lib/performanceIdentity'
-import { foldPage, mergeWritesOn } from '@/lib/eventMerge'
+import { foldFestival, foldPage, mergeWritesOn } from '@/lib/eventMerge'
 import { everyRow } from '@/lib/everyRow'
 import { LIVE_EVENT_STATUSES } from '@/lib/listedEvents'
 
@@ -53,7 +53,7 @@ async function handleGet(request: Request) {
   const now = new Date().toISOString()
   // What joins pages or takes one off sale waits for the same switch as the merge job; the rest of the check is as before.
   const identityWrites = mergeWritesOn() && !dry
-  const out = { reportOnly: false, statusFixed: 0, headlinesDropped: 0, daysFolded: 0, factsAdded: 0, timesResolved: 0, timesPending: 0, timeReports: 0, kickoffsSet: 0, fixturesFolded: 0, fixturesToCheck: 0, kickoffsChecked: 0, descriptionsDropped: 0, bookingTimesSet: 0, bookingTimesChecked: 0, venuesFixed: 0, councilCancelledBySeller: 0, pairsClosed: 0, samples: [] as string[] }
+  const out = { reportOnly: false, statusFixed: 0, headlinesDropped: 0, daysFolded: 0, daysReopened: 0, daysToCheck: 0, factsAdded: 0, timesResolved: 0, timesPending: 0, timeReports: 0, kickoffsSet: 0, fixturesFolded: 0, fixturesToCheck: 0, kickoffsChecked: 0, descriptionsDropped: 0, bookingTimesSet: 0, bookingTimesChecked: 0, venuesFixed: 0, councilCancelledBySeller: 0, pairsClosed: 0, samples: [] as string[] }
   out.reportOnly = !identityWrites
   // ?steps=6,8 runs only those steps (the 3-hourly freshness run); default is every step.
   const stepsParam = new URL(request.url).searchParams.get('steps')
@@ -93,18 +93,24 @@ async function handleGet(request: Request) {
         }
       }
       const byId = new Map(shows.map(s => [s.id, s]))
-      for (const m of matchFixtures(boot.teams ?? [], fixtures, shows)) {
+      const hidden = new Set((await everyRow<{ event_id: string }>(db, 'listing_hides', 'event_id', 'hidden pages', undefined, 'event_id')).map(h => h.event_id))
+      for (const m of matchFixtures(boot.teams ?? [], fixtures, shows.filter(s => !hidden.has(s.id)))) {
         out.kickoffsChecked++
         kickoffLocked.add(m.keep.id)
         if (m.move) { out.kickoffsSet++; if (out.samples.length < 60) out.samples.push(`kick-off: ${m.keep.title} ${m.keep.start_date} -> ${m.kickoff} (Premier League)`) }
         // The league says it is one match; both pages must still be at one ground.
         const ground = byId.get(m.keep.id)?.venue
-        const fold = m.fold.filter(f => { const v = byId.get(f.id)?.venue, yes = !!v && !!ground && ['venue', 'name', 'postcode'].includes(sameBuilding(ground, v) ?? ''); if (!yes) out.fixturesToCheck++; if (out.samples.length < 60) out.samples.push(`fixture ${yes ? 'fold' : 'to check, another ground'}: ${f.title} ${f.start_date} -> ${m.keep.title} ${m.kickoff}`); return yes })
-        out.fixturesFolded += fold.length
+        const fold = m.fold.filter(f => { const v = byId.get(f.id)?.venue, yes = !!v && !!ground && ['venue', 'name', 'postcode'].includes(sameBuilding(ground, v) ?? ''); if (!yes) { out.fixturesToCheck++; if (out.samples.length < 60) out.samples.push(`fixture to check, another ground: ${f.title} ${f.start_date} -> ${m.keep.title} ${m.kickoff}`) } return yes })
+        if (!identityWrites) for (const f of fold) { out.fixturesFolded++; if (out.samples.length < 60) out.samples.push(`fixture, report only: ${f.title} ${f.start_date} -> ${m.keep.title} ${m.kickoff}`) }
         if (dry) continue
         const details = { ...(byId.get(m.keep.id)?.details ?? {}), kickoff_source: 'premier-league', kickoff_fixture: m.fixtureId, kickoff_checked_at: now }
         await db.from('events').update({ ...(m.move ? { start_date: m.kickoff, doors_time: null } : {}), details, updated_at: now }).eq('id', m.keep.id)
-        if (identityWrites) for (const f of fold) await foldPage(db, m.keep.id, f.id)
+        if (identityWrites) for (const f of fold) {
+          const as = (x: ShowRow, start: string) => ({ id: x.id, title: x.title, start_date: start, venue_id: byId.get(x.id)?.venue?.id ?? null })
+          const why = await foldPage(db, as(m.keep, m.kickoff), as(f, f.start_date))
+          if (why) out.fixturesToCheck++; else out.fixturesFolded++
+          if (out.samples.length < 60) out.samples.push(`fixture ${why ? `left alone, ${why}` : 'fold'}: ${f.title} ${f.start_date} -> ${m.keep.title} ${m.kickoff}`)
+        }
       }
     } catch (err) {
       out.samples.push(`kick-offs: skipped (${(err as Error).message})`)
@@ -140,35 +146,20 @@ async function handleGet(request: Request) {
   }
 
   if (want(4)) {
-  // 4. Multi-day events. Rows merged into something outside their own group (a duplicate merge) are left alone.
+  // 4. Multi-day events: the explicit rule of multiDay.ts, apart from the merge job's. It writes only when EVENT_MERGE is live,
+  //    like every other join; until then it says what it would do. Hidden pages and a person's decisions are left alone.
   {
-    // Paged: the database returns at most 1,000 rows a request (the first version stopped at 1,000 of ~2,400).
-    const rows: DayRow[] = []
-    for (let from = 0; from < 20000; from += 1000) {
-      const { data: cand } = await db.from('events').select('id, title, venue_id, start_date, merged_into')
-        .gt('start_date', now).in('status', ['upcoming', 'on_sale', 'sold_out'])
-        .or('title.ilike.%day %,title.ilike.%day,title.ilike.%night %,title.ilike.%night,title.ilike.%pass%,title.ilike.%ticket%')
-        .order('id').range(from, from + 999)
-      rows.push(...((cand ?? []) as DayRow[]))
-      if ((cand ?? []).length < 1000) break
-    }
+    const since = new Date(Date.now() - 21 * 86_400_000).toISOString()
+    const rows = await everyRow<DayRow>(db, 'events', 'id, title, venue_id, start_date, merged_into, status', 'festival days', q => q.gt('start_date', since)
+      .or('title.ilike.%day %,title.ilike.%day,title.ilike.%night %,title.ilike.%night,title.ilike.%pass%,title.ilike.%ticket%'))
     const hidden = new Set((await everyRow<{ event_id: string }>(db, 'listing_hides', 'event_id', 'hidden pages', undefined, 'event_id')).map(h => h.event_id))
-    for (const group of groupMultiDay(rows.filter(r => !hidden.has(r.id)))) {
-      const ids = new Set(group.map(g => g.id))
-      const members = group.filter(g => !g.merged_into || ids.has(g.merged_into))
-      if (members.length < 2) continue
-      const keeper = pickDayKeeper(members)
-      if (!keeper) continue
-      if (keeper.merged_into) {
-        if (out.samples.length < 50) out.samples.push(`days: ${keeper.title} is the page now`)
-        if (!dry) await db.from('events').update({ merged_into: null, updated_at: now }).eq('id', keeper.id)
-      }
-      for (const m of members) {
-        if (m.id === keeper.id || m.merged_into === keeper.id) continue
-        out.daysFolded++
-        if (out.samples.length < 50) out.samples.push(`days: ${m.title} -> ${keeper.title}`)
-        if (!dry) await db.from('events').update({ merged_into: keeper.id, updated_at: now }).eq('id', m.id)
-      }
+    const settled = new Set((await everyRow<{ id: string; event_ids: string[] }>(db, 'event_merge_reviews', 'id, event_ids', 'earlier decisions', q => q.eq('status', 'merged'))).flatMap(r => r.event_ids))
+    for (const plan of planFestivals(rows.filter(r => !hidden.has(r.id)), settled)) {
+      const why = identityWrites ? await foldFestival(db, plan) : null
+      if (why) { out.daysToCheck++; if (out.samples.length < 50) out.samples.push(`days left alone, ${why}: ${plan.keep.title}`); continue }
+      out.daysFolded += plan.fold.length
+      if (plan.keep.merged_into) out.daysReopened++
+      if (out.samples.length < 50) out.samples.push(`${identityWrites ? 'days' : 'days, report only'}: ${plan.fold.map(f => f.title).join(', ') || 'nothing'} -> ${plan.keep.title}${plan.keep.merged_into ? ' (its page opens again)' : ''}`)
     }
   }
   }
@@ -386,7 +377,7 @@ async function handleGet(request: Request) {
   }
   }
 
-  if (!dry && (out.councilCancelledBySeller && identityWrites || out.statusFixed || out.headlinesDropped || out.daysFolded || out.factsAdded || out.timesResolved || out.kickoffsSet || out.descriptionsDropped || out.bookingTimesSet || out.venuesFixed)) {
+  if (!dry && (out.councilCancelledBySeller && identityWrites || out.statusFixed || out.headlinesDropped || identityWrites && (out.daysFolded || out.daysReopened) || out.factsAdded || out.timesResolved || out.kickoffsSet || out.descriptionsDropped || out.bookingTimesSet || out.venuesFixed)) {
     refreshPage('/events/[slug]', 'page')
     refreshPage('/cities/[city]', 'page')
     refreshPage('/')

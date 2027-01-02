@@ -7,6 +7,7 @@
 // ticket options built here. Pure functions: the page wraps each URL in the
 // matching affiliate link (src/lib/affiliate.ts) exactly as it does for the
 // canonical event's own links.
+import { isExtraTitle } from './eventTitles.ts'
 import { titleRelation } from './performanceIdentity.ts'
 
 export interface SiblingEvent {
@@ -20,6 +21,7 @@ export interface SiblingEvent {
   gigsberg_affiliate_url: string | null
   stubhub_url?: string | null
   ttd_url?: string | null
+  doors_time?: string | null
   is_package: boolean
   /** A page joined into this one. Its links moved here then, except a second Ticketmaster listing of the same start. */
   merged_into?: string | null
@@ -35,6 +37,7 @@ export interface CanonicalHas {
   id?: string
   title?: string
   start_date?: string
+  doors_time?: string | null
 }
 
 export type SiblingOfferKind = 'ticketmaster' | 'see_tickets' | 'gigsberg' | 'stubhub' | 'theatre_tickets_direct'
@@ -56,6 +59,8 @@ export interface SiblingOffer {
 }
 
 const MAX_OFFERS = 8
+/** Every booking slot of a timed entry has to be reachable from its one place in the lists. */
+const MAX_SLOTS = 100
 
 /** "Jimmy Carr - VIP Package" -> "VIP Package". Falls back to "Package". */
 export function packageLabel(title: string): string {
@@ -68,6 +73,10 @@ function londonTime(iso: string): string {
   return new Date(iso).toLocaleTimeString('en-GB', { timeZone: 'Europe/London', hour: '2-digit', minute: '2-digit' })
 }
 
+/** The same performance, by its start or by the doors time either page gives. */
+const at = (a?: string | null, b?: string | null) => !!a && !!b && Date.parse(a) === Date.parse(b)
+const sameStart = (s: SiblingEvent, c: CanonicalHas) => at(s.start_date, c.start_date) || at(s.start_date, c.doors_time) || at(s.doors_time, c.start_date)
+
 export function buildSiblingOffers(canonical: CanonicalHas, siblings: SiblingEvent[]): SiblingOffer[] {
   const out: SiblingOffer[] = []
   const seen = new Set<string>()
@@ -75,7 +84,7 @@ export function buildSiblingOffers(canonical: CanonicalHas, siblings: SiblingEve
   const has = new Set<SiblingOfferKind>(SELLER_LINKS.filter(([col]) => canonical[col]).map(([, kind]) => kind))
 
   const push = (o: SiblingOffer) => {
-    if (seen.has(o.url) || out.length >= MAX_OFFERS) return
+    if (seen.has(o.url) || out.length >= (/ session$/.test(o.label) ? MAX_SLOTS : MAX_OFFERS)) return
     seen.add(o.url)
     out.push(o)
   }
@@ -85,14 +94,17 @@ export function buildSiblingOffers(canonical: CanonicalHas, siblings: SiblingEve
     if (s.merged_into) {
       // Only the very same show: an old join may have been a wrong one.
       const twin = s.merged_into === canonical.id && !s.is_package && canonical.title && canonical.start_date && Date.parse(s.start_date) === Date.parse(canonical.start_date) && titleRelation(s.title, canonical.title) === 'equal'
-      if (twin && s.tickets_url) push({ key: `tm-${s.id}`, kind: 'ticketmaster', label: 'Another Ticketmaster listing', url: s.tickets_url, fromSlug: s.slug })
+      // A hotel or merchandise bundle joined to its show still sells what it is.
+      const act = s.title.split(/\s*[-–—|]\s+|:\s+/)[0], bundle = s.merged_into === canonical.id && isExtraTitle(s.title) && canonical.title && ['equal', 'contained'].includes(titleRelation(act, canonical.title))
+      if (bundle && s.tickets_url) push({ key: `tm-${s.id}`, kind: 'ticketmaster', label: packageLabel(s.title), url: s.tickets_url, fromSlug: s.slug })
+      else if (twin && s.tickets_url) push({ key: `tm-${s.id}`, kind: 'ticketmaster', label: 'Another Ticketmaster listing', url: s.tickets_url, fromSlug: s.slug })
       continue
     }
     if (s.tickets_url) {
       push({
         key: `tm-${s.id}`,
         kind: 'ticketmaster',
-        label: s.is_package ? packageLabel(s.title) : `${londonTime(s.start_date)} session`,
+        label: s.is_package ? packageLabel(s.title) : sameStart(s, canonical) ? 'Another Ticketmaster listing' : `${londonTime(s.start_date)} session`,
         url: s.tickets_url,
         fromSlug: s.slug,
       })
@@ -100,7 +112,12 @@ export function buildSiblingOffers(canonical: CanonicalHas, siblings: SiblingEve
     for (const [col, kind, k] of SELLER_LINKS) {
       const url = s[col]
       // A package is named as what it is, and does not stand in for that seller's ordinary tickets.
-      if (!url || !s.is_package && has.has(kind)) continue
+      if (!url) continue
+      if (!s.is_package && has.has(kind)) {
+        // The same performance under a second listing of that seller: both are real, so both are offered.
+        if (url !== canonical[col] && sameStart(s, canonical)) push({ key: `${k}-${s.id}`, kind, label: `Another ${OFFER_SELLER[kind].name} listing`, url, fromSlug: s.slug })
+        continue
+      }
       if (!s.is_package) has.add(kind)
       push({ key: `${k}-${s.id}`, kind, label: s.is_package ? packageLabel(s.title) : OFFER_SELLER[kind].name, url, fromSlug: s.slug })
     }

@@ -36,7 +36,7 @@ export function multiDayLabel(title: string): string {
 
 const key = (stem: string) => stem.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
 
-export interface DayRow { id: string; title: string; venue_id: string | null; start_date: string; merged_into?: string | null }
+export interface DayRow { id: string; title: string; venue_id: string | null; start_date: string; merged_into?: string | null; status?: string }
 
 /** Days of one event: same name, same venue, all within 14 days. Two or more rows. */
 export function groupMultiDay<T extends DayRow>(rows: T[]): T[][] {
@@ -89,4 +89,20 @@ export function pickDayKeeper<T extends DayRow>(rows: T[], now = Date.now()): T 
 /** Order the day options on the page: by date, then day number, passes last. */
 export function sortDayOptions<T extends Pick<DayRow, 'start_date' | 'title'>>(rows: T[]): T[] {
   return [...rows].sort((a, b) => Number(isPass(a.title)) - Number(isPass(b.title)) || a.start_date.localeCompare(b.start_date) || dayNumber(a.title) - dayNumber(b.title))
+}
+
+export interface FestivalPlan<T extends DayRow> { keep: T; fold: T[] }
+/**
+ * What the festival rule would change tonight. `settled`: pages a person merged, which stay where they were put. A page that
+ * leads somewhere outside its own group is no part of it either.
+ * Give it the days just gone and the ones called off as well: a day still to come that leads to one of those is the page now.
+ * (Before 2 Jan 2027 they were left out, and the remaining days stayed behind the first one when it was over.)
+ */
+export function planFestivals<T extends DayRow>(rows: T[], settled: Set<string> = new Set(), now = Date.now()): FestivalPlan<T>[] {
+  return groupMultiDay(rows.filter(r => !(r.merged_into && settled.has(r.id)))).flatMap(group => {
+    const ids = new Set(group.map(g => g.id)), members = group.filter(g => !g.merged_into || ids.has(g.merged_into)), open = members.filter(m => Date.parse(m.start_date) > now && (!m.status || ['upcoming', 'on_sale', 'sold_out'].includes(m.status))), keep = pickDayKeeper(open, now)
+    if (!keep) return []
+    const fold = open.filter(m => m.id !== keep.id && m.merged_into !== keep.id)
+    return fold.length || keep.merged_into ? [{ keep, fold }] : []
+  })
 }

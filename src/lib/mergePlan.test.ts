@@ -52,9 +52,49 @@ describe('extras go with their show only when there is one it can be', () => {
   test('a festival\'s tent does not go into another of its tickets', () => assert.deepEqual(folds([ev('b', 'Camp Fixture 2027 - Backstage BYO'), ev('x', 'Camp Fixture 2027 - Luxury Yurt')]), []))
 })
 
-describe('a cancelled page leads to the new one only when its own source, or a better one, lists it again', () => {
-  const off = (o = {}) => ev('off', 'Act', { status: 'cancelled', ...o })
-  test('Ticketmaster lists it again', () => assert.deepEqual(folds([off(), ev('new', 'Act')]), ['off>new']))
-  test('a resale or tourism copy is no sign of that', () => { for (const source of ['stubhub', 'gigsberg', 'derby_council']) assert.deepEqual(folds([off(), ev('new', 'Act', { source })]), [], source) })
-  test('a person\'s cancellation stands', () => assert.deepEqual(folds([off({ said: { by: 'person/chris' } }), ev('new', 'Act')]), []))
+describe('two legitimate ticket options are never reduced to one by the job', () => {
+  const two = (a: object, b: object, source = 'derby_council') => plan([ev('a', 'Act', { links: { source: null, ...a } }), ev('b', 'Act', { source, links: { source, ...b } })])
+  test('different links of one seller, or different booking pages: both pages stay and a person is asked', () => {
+    for (const [a, b] of [[{ tickets_url: 'https://tm/1' }, { tickets_url: 'https://tm/2' }], [{ stubhub_url: 'https://sh/1' }, { stubhub_url: 'https://sh/2' }], [{ viagogo_url: 'https://v/1' }, { viagogo_url: 'https://v/2' }], [{ own_ticket_url: 'https://a.example/x' }, { own_ticket_url: 'https://b.example/x' }]]) {
+      const p = two(a, b); assert.deepEqual(p.folds, []); assert.match(p.questions[0].why, /two different .* which one stays/)
+    }
+  })
+  test('the same address written differently, or links of different sellers, do not stand in the way', () => {
+    assert.equal(two({ tickets_url: 'https://tm/1?utm_source=x' }, { tickets_url: 'https://www.tm/1/' }).folds.length, 1)
+    assert.equal(two({ tickets_url: 'https://tm/1' }, { see_tickets_affiliate_url: 'https://st/1' }).folds.length, 1)
+  })
+  test('three pages: the clash is between the two that would both go', () => {
+    const p = plan([ev('a', 'Act'), ev('b', 'Act', { source: 'see_tickets', links: { gigsberg_affiliate_url: 'https://gb/1' } }), ev('c', 'Act', { source: 'gigsberg', links: { gigsberg_affiliate_url: 'https://gb/2' } })])
+    assert.deepEqual([p.folds.length, p.questions.length], [0, 1])
+  })
+})
+
+describe('a page that sells tickets itself', () => {
+  test('takes no part in any join, on either side, and the double is asked about', () => {
+    for (const d of ['a', 'b']) {
+      const p = plan([ev('a', 'Act', { direct: d === 'a' }), ev('b', 'Act', { source: 'derby_council', direct: d === 'b' })])
+      assert.deepEqual(p.folds, []); assert.match(p.questions[0].why, /sells tickets itself/)
+    }
+    assert.deepEqual(folds([ev('m', 'Madness', { direct: true }), ev('x', 'Madness - Official Ticket and Hotel Bundle')]), [])
+  })
+})
+
+describe('a cancelled page and a live one for the same performance', () => {
+  const off = (o = {}) => ev('off', 'Act', { status: 'cancelled', ...o }), said = (by: string, o = {}) => ({ said: 'cancelled' as const, by, at: '2026-12-01T00:00:00Z', ...o })
+  const office = (o = {}) => ev('new', 'Act', { source: 'derby_theatre', source_url: 'https://derbytheatre.co.uk/event/act/#90201AKQVRLDCKCRTGTNG', created_at: '2026-12-10T00:00:00Z', ...o })
+  test('equal rank is no proof: Ticketmaster or the same council listing it again is a question', () => {
+    for (const source of [null, 'derby_council']) for (const s of [null, said(source ? 'council/derby' : 'ticketmaster')]) {
+      const p = plan([off({ source, said: s }), ev('new', 'Act', { source, created_at: '2026-12-10T00:00:00Z' })]); assert.deepEqual(p.folds, []); assert.match(p.questions[0].why, /nothing proves/)
+    }
+  })
+  test('a resale or tourism copy beside a cancelled show proves nothing and asks nothing', () => { for (const source of ['stubhub', 'gigsberg', 'derby_council']) { const p = plan([off(), ev('new', 'Act', { source })]); assert.deepEqual([p.folds, p.questions], [[], []], source) } })
+  test('proof: the box office\'s own system lists it after the cancellation it, or a lower source, made', () => {
+    for (const by of ['spektrix/derby_theatre', 'ticketmaster', 'council/derby']) assert.deepEqual(folds([off({ source: 'derby_theatre', source_url: 'https://x.example/#1', said: said(by) }), office()]), ['off>new'], by)
+  })
+  test('not when it was there before the cancellation, when nobody recorded who cancelled, or when a person did', () => {
+    const was = { source: 'derby_theatre', source_url: 'https://x.example/#1' }
+    assert.deepEqual(folds([off({ ...was, said: said('spektrix/derby_theatre') }), office({ created_at: '2026-11-01T00:00:00Z' })]), [])
+    assert.deepEqual(folds([off(was), office()]), []); assert.deepEqual(folds([off({ ...was, said: said('spektrix/derby_theatre', { confirms: true }) }), office()]), [])
+    assert.deepEqual(folds([off({ ...was, said: said('person/chris') }), office()]), [])
+  })
 })

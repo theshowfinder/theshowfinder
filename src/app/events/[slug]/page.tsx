@@ -233,13 +233,13 @@ const getCanonicalInfo = cache((eventId: string, own: CanonicalHas) =>
       .select('id, is_package')
       .eq('canonical_id', eventId)
       .neq('id', eventId)
-      .limit(40) as unknown as { data: { id: string; is_package: boolean }[] | null }
+      .limit(150) as unknown as { data: { id: string; is_package: boolean }[] | null }
     const ids = (members ?? []).map(r => r.id)
     if (!ids.length) return none
     const pkg = new Map((members ?? []).map(r => [r.id, r.is_package]))
     const { data: rows } = await supabase
       .from('events')
-      .select('id, slug, title, start_date, source, tickets_url, see_tickets_affiliate_url, gigsberg_affiliate_url, stubhub_url, ttd_url, merged_into')
+      .select('id, slug, title, start_date, source, tickets_url, see_tickets_affiliate_url, gigsberg_affiliate_url, stubhub_url, ttd_url, doors_time, merged_into')
       .in('id', ids)
       .in('status', LIVE_EVENT_STATUSES)
       .gte('start_date', new Date().toISOString())

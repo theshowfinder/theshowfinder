@@ -38,7 +38,7 @@ after(async () => { globalThis.fetch = realFetch; await fx.close() })
 beforeEach(() => {
   process.env.EVENT_MERGE = 'live'; outside.clear()
   fx.db.fail.clear(); fx.db.writes.length = 0; fx.db.unsupported.length = 0; fx.db.rpcCalls.length = 0
-  fx.db.tables = { venues: [hall, baltic, arena].map(v => ({ ...v })), events: [], event_artists: [], listing_hides: [], event_canonical_map: [], event_merge_reviews: [], see_tickets_catalogue_events: [], stubhub_catalogue_events: [], gigsberg_catalogue_events: [], ttd_catalogue: [], gigsberg_event_links: [], user_favorites: [], event_reminders: [], news_stories: [], listing_quality_issues: [], job_runs: [] }
+  fx.db.tables = { venues: [hall, baltic, arena].map(v => ({ ...v })), events: [], event_artists: [], listing_hides: [], event_canonical_map: [], event_merge_reviews: [], see_tickets_catalogue_events: [], stubhub_catalogue_events: [], gigsberg_catalogue_events: [], ttd_catalogue: [], gigsberg_event_links: [], user_favorites: [], event_reminders: [], news_stories: [], listing_quality_issues: [], ticket_types: [], ticket_orders: [], tickets: [], discount_codes: [], job_runs: [] }
 })
 
 /** One show on five pages, with everything that hangs on them, and one real question. */
@@ -126,15 +126,38 @@ describe('what must stay apart', () => {
     T().events = [co('show'), tm('parking', { title: 'The Fixture Players - Official Ticket and Hotel Bundle' })]
     await run(); assert.equal(row('parking').merged_into, row('show').id); assert.equal(row('show').tickets_url, null)
   })
-  test('two different links of one seller: both are kept and a person is asked', async () => {
-    T().events = [tm('tm', { see_tickets_affiliate_url: 'https://www.awin1.com/cread.php?ued=first' }), st('st')]
-    const r = await run(); assert.equal(r.linkClashes, 1); assert.match(row('tm').see_tickets_affiliate_url, /first$/); assert.match(row('st').see_tickets_affiliate_url, /st$/)
-    assert.equal(T().event_merge_reviews[0].kind, 'link_clash')
+  test('two different links of one seller, Ticketmaster\'s own included: both pages stay as they are and a person is asked', async () => {
+    for (const [a, b] of [[tm('tm', { see_tickets_affiliate_url: 'https://www.awin1.com/cread.php?ued=first' }), st('st')], [tm('tm'), tm('tm2')]]) {
+      T().events = [a, b]; T().event_merge_reviews = []; const before = JSON.stringify(T().events), r = await run()
+      assert.deepEqual([r.merged, r.questionsAsked], [0, 1]); assert.equal(JSON.stringify(T().events), before); assert.match(T().event_merge_reviews[0].reasons[0], /two different .* links/)
+    }
   })
-  test('a page changed since the plan was made is left alone', async () => {
-    T().events = [tm('tm'), st('st')]; const real = globalThis.fetch; let reads = 0
-    globalThis.fetch = async (i: any, n?: any) => { const u = String(i?.url ?? i); if (u.includes('/events?') && u.includes('id=in.') && ++reads === 1) row('st').status = 'cancelled'; return real(i, n) }
-    const r = await run(); globalThis.fetch = real; assert.deepEqual([r.merged, r.skipped, row('st').merged_into], [0, 1, null])
+  /** Something happens after the plan was made and before the first page is written. */
+  const meanwhile = async (what: () => void, go: () => Promise<any>) => {
+    const real = globalThis.fetch; let first = true
+    globalThis.fetch = async (i: any, n?: any) => { const u = String(i?.url ?? i); if (first && u.includes('/events?') && u.includes('id=in.')) { first = false; what() } return real(i, n) }
+    try { return await go() } finally { globalThis.fetch = real }
+  }
+  const changes: Array<[string, () => void]> = [
+    ['cancelled', () => { row('st').status = 'cancelled' }], ['moved to another time', () => { row('st').start_date = ukTime(40, '14:30') }], ['hidden', () => { T().listing_hides.push({ event_id: row('st').id, reason: 'x' }) }],
+    ['the kept page hidden', () => { T().listing_hides.push({ event_id: row('tm').id, reason: 'x' }) }],
+    ['ruled out by a person', () => { T().event_merge_reviews.push({ id: 9, kind: 'duplicate_group', group_key: 'k', event_ids: [row('tm').id, row('st').id, 'other'], status: 'not_duplicate' }) }],
+    ['given another link', () => { row('st').tickets_url = 'https://www.ticketmaster.co.uk/event/other' }], ['given a checkout', () => { T().ticket_types.push({ id: 't', event_id: row('st').id }) }], ['booked with us', () => { T().ticket_orders.push({ id: 'o', event_id: row('tm').id }) }],
+  ]
+  for (const [what, change] of changes) test(`checked again right before the join: ${what}`, async () => {
+    T().events = [tm('tm'), st('st')]; fx.db.writes.length = 0
+    const r = await meanwhile(change, run); assert.deepEqual([r.merged, r.skipped, row('st').merged_into, row('tm').see_tickets_affiliate_url], [0, 1, null, null]); assert.equal(fx.db.writes.length, 0)
+  })
+  const kick = ukTime(40, '15:00'), league = () => {
+    outside.set('https://fantasy.premierleague.com/api/bootstrap-static/', { teams: [{ id: 1, name: 'Everton' }, { id: 2, name: 'Fulham' }] }); outside.set('https://fantasy.premierleague.com/api/fixtures/?future=1', [{ id: 9, team_h: 1, team_a: 2, kickoff_time: kick, provisional_start_time: false }])
+    T().events = [tm('tm', { title: 'Everton vs Fulham', start_date: kick, category: 'sports' }), st('st', { title: 'Everton v Fulham', start_date: ukTime(41, '15:00'), category: 'sports' })]
+  }
+  for (const [what, change] of changes) test(`the league's fixtures too: ${what}`, async () => {
+    league(); const r = await meanwhile(change, () => check('0')); assert.deepEqual([r.fixturesFolded, r.fixturesToCheck, row('st').merged_into, row('tm').see_tickets_affiliate_url], [0, 1, null, null])
+  })
+  test('the league\'s fixtures: a page hidden before is not touched, and with the switch off nothing is joined', async () => {
+    league(); T().listing_hides = [{ event_id: row('st').id, reason: 'x' }]; assert.equal((await check('0')).fixturesFolded, 0); assert.equal(row('st').merged_into, null)
+    league(); T().listing_hides = []; process.env.EVENT_MERGE = ''; const r = await check('0'); assert.deepEqual([r.reportOnly, r.fixturesFolded, row('st').merged_into], [true, 1, null])
   })
 })
 
@@ -143,6 +166,29 @@ test('the listings check at 05:30 and the merge at 05:35: a show listed twice st
   T().events = [tm('tm', { price_from: 20 }), st('st')]
   const r = await (await import('@/lib/listingCheckRun')).runListingCheck(); noGaps(); assert.equal(r.scanned, 2); assert.equal(T().listing_hides.length, 0)
   await run(); assert.deepEqual(live(), ['tm']); assert.ok(row('tm').see_tickets_affiliate_url); assert.equal((await (await import('@/lib/listingCheckRun')).runListingCheck()).scanned, 1)
+})
+
+describe('tickets sold by us or by an organiser', () => {
+  const hangs: Array<[string, () => void]> = [
+    ['an organiser\'s page', () => { row('own').organiser_id = 'org' }], ['a page an organiser sent in', () => { row('own').source = 'organiser' }],
+    ['ticket types', () => { T().ticket_types = [{ id: 't', event_id: row('own').id, price_pence: 1000 }] }], ['a booking', () => { T().ticket_orders = [{ id: 'o', event_id: row('own').id, status: 'confirmed' }] }],
+    ['an issued ticket', () => { T().tickets = [{ id: 'k', event_id: row('own').id, code: 'A' }] }], ['a discount code', () => { T().discount_codes = [{ id: 'd', event_id: row('own').id, code: 'X' }] }],
+  ]
+  for (const [what, hang] of hangs) test(`${what}: no job joins it, and neither page nor booking is touched`, async () => {
+    for (const other of [tm('other'), co('other')]) {
+      T().events = [co('own', { own_ticket_url: null }), other]; for (const t of ['ticket_types', 'ticket_orders', 'tickets', 'discount_codes']) T()[t] = []; T().event_merge_reviews = []
+      hang(); const before = JSON.stringify([T().events, T().ticket_types, T().ticket_orders, T().tickets, T().discount_codes]), r = await run()
+      assert.deepEqual([r.merged, live()], [0, ['other', 'own']]); assert.equal(JSON.stringify([T().events, T().ticket_types, T().ticket_orders, T().tickets, T().discount_codes]), before); assert.equal(r.questionsAsked, 1)
+    }
+  })
+  test('a person cannot make such a page lead elsewhere either, but can keep it and join the other', async () => {
+    T().events = [tm('tm'), co('own', { organiser_id: 'org' })]
+    await assert.rejects(merge.mergeEventsInto(row('tm').id, [row('own').id]), /sells tickets on its own page/); assert.equal(row('own').merged_into, null)
+    await merge.mergeEventsInto(row('own').id, [row('tm').id]); assert.equal(row('tm').merged_into, row('own').id); assert.ok(row('own').tickets_url)
+  })
+  test('if our own orders cannot be read, nothing is joined', async () => {
+    scene(); fx.db.fail.add('ticket_orders'); await assert.rejects(merge.mergeDuplicatePages()); fx.db.fail.clear(); assert.equal(live().length, 7)
+  })
 })
 
 describe('the facts check no longer has rules of its own', () => {
@@ -163,10 +209,32 @@ describe('the facts check no longer has rules of its own', () => {
     scene2(); process.env.EVENT_MERGE = 'live'; await check('12'); assert.deepEqual([row('co-mat').status, row('co-eve').status, row('co-mat').details.status_said.by], ['cancelled', 'upcoming', 'ticketmaster'])
     fx.db.writes.length = 0; await check('12'); assert.equal(fx.db.writes.filter((w: any) => w.table !== 'job_runs').length, 0)
   })
-  test('a hidden page is never made the page of a festival\'s days', async () => {
-    T().events = [1, 2, 3].map(d => tm(`d${d}`, { title: `Fixture Festival - Day ${d}`, start_date: ukTime(40 + d, '12:00') })); T().listing_hides = [{ event_id: row('d1').id, reason: 'x' }]
-    await check('4'); assert.deepEqual(live(), ['d1', 'd2']); assert.equal(row('d3').merged_into, row('d2').id)
-    await run(); assert.deepEqual(live(), ['d1', 'd2'], 'and the merge job leaves the days as they are')
+  const fest = (from = 41, o: object[] = [{}, {}, {}]) => { T().events = o.map((x, i) => tm(`d${i + 1}`, { title: `Fixture Festival - Day ${i + 1}`, start_date: ukTime(from + i + (from < 0 && i ? 1 : 0), '12:00'), ...x })) }
+  const leads = () => T().events.map((e: any) => T().events.find((k: any) => k.id === e.merged_into)?.slug ?? null)
+  test('festival days: with the switch off they are only reported, neither joined nor opened again', async () => {
+    fest(); process.env.EVENT_MERGE = ''; let before = JSON.stringify(T().events), r = await check('4')
+    assert.equal(JSON.stringify(T().events), before); assert.deepEqual([r.reportOnly, r.daysFolded], [true, 2]); assert.match(r.samples[0], /report only/)
+    fest(-1); row('d2').merged_into = row('d3').merged_into = row('d1').id; before = JSON.stringify(T().events); r = await check('4')
+    assert.equal(JSON.stringify(T().events), before); assert.equal(r.daysReopened, 1)
+  })
+  test('festival days, switched on: one page, the next day\'s when the first is over; again changes nothing; the merge job leaves them', async () => {
+    fest(); await check('4'); assert.deepEqual(leads(), [null, 'd1', 'd1']); await run(); assert.deepEqual(leads(), [null, 'd1', 'd1'])
+    fx.db.writes.length = 0; await check('4'); assert.equal(fx.db.writes.filter((w: any) => w.table === 'events').length, 0)
+    for (const [d, n] of [['d1', -1], ['d2', 1], ['d3', 2]] as const) row(d).start_date = ukTime(n, '12:00'); await check('4'); assert.deepEqual(leads(), [null, null, 'd2'])
+  })
+  test('festival days: cut short after any write, the next run finishes', async () => {
+    for (let n = 0; n < 3; n++) {
+      fest(-1); row('d2').merged_into = row('d3').merged_into = row('d1').id; fx.db.fail.add(`events:write=${n}`)
+      await asRoute(() => facts.GET(KEY.request('/api/cron/facts-check?steps=4'))).catch(() => null); fx.db.fail.clear(); await check('4'); assert.deepEqual(leads(), [null, null, 'd2'], `after ${n}`)
+    }
+  })
+  test('festival days: hidden, ruled out, joined by a person, or sold by us: left alone', async () => {
+    fest(); T().listing_hides = [{ event_id: row('d1').id, reason: 'x' }]; await check('4'); assert.deepEqual(leads(), [null, null, 'd2'])
+    const same = async (setUp: () => void, left: unknown[]) => { fest(); T().listing_hides = []; T().event_merge_reviews = []; T().ticket_types = []; setUp(); await check('4'); assert.deepEqual(leads(), left) }
+    await same(() => { T().event_merge_reviews = [{ id: 1, event_ids: [row('d1').id, row('d3').id], status: 'not_duplicate' }] }, [null, null, null])
+    await same(() => { T().ticket_types = [{ id: 't', event_id: row('d2').id }] }, [null, null, null])
+    await same(() => { row('d2').organiser_id = 'org' }, [null, null, null])
+    await same(() => { row('d1').merged_into = row('d2').id; T().event_merge_reviews = [{ id: 1, event_ids: [row('d1').id, row('d2').id], status: 'merged' }] }, ['d2', null, 'd2'])
   })
   test('a league match on two pages: joined with its links at one ground, not at two', async () => {
     const kick = ukTime(40, '15:00'); outside.set('https://fantasy.premierleague.com/api/bootstrap-static/', { teams: [{ id: 1, name: 'Everton' }, { id: 2, name: 'Fulham' }] }); outside.set('https://fantasy.premierleague.com/api/fixtures/?future=1', [{ id: 9, team_h: 1, team_a: 2, kickoff_time: kick, provisional_start_time: false }])

@@ -1,6 +1,6 @@
-import { test } from 'node:test'
+import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { multiDayStem, multiDayLabel, groupMultiDay, pickDayKeeper, datesConfirmed, sortDayOptions } from './multiDay.ts'
+import { planFestivals, multiDayStem, multiDayLabel, groupMultiDay, pickDayKeeper, datesConfirmed, sortDayOptions } from './multiDay.ts'
 
 test('stems and labels', () => {
   assert.equal(multiDayStem('Continental Cup Day 1'), 'Continental Cup')
@@ -48,4 +48,18 @@ test('keeper is the first day still to come; dates confirmed only when days diff
   assert.equal(pickDayKeeper(ascot, Date.parse('2027-06-15T12:00:00Z'))?.id, 'a2')   // day 1 over: day 2 is kept
   assert.equal(pickDayKeeper(ascot, Date.parse('2027-07-01T00:00:00Z')), null)
   assert.deepEqual(sortDayOptions(cc).map(x => x.id), ['1', '2', 'p'])
+})
+
+describe('planFestivals', () => {
+  const now = Date.parse('2027-06-02T00:00:00Z'), d = (n: number, o: object = {}) => ({ id: `d${n}`, title: `Fixture Fest - Day ${n}`, venue_id: 'v', start_date: `2027-06-0${n}T12:00:00Z`, merged_into: null, status: 'upcoming', ...o })
+  const say = (rows: Parameters<typeof planFestivals>[0], settled?: Set<string>) => planFestivals(rows, settled, now).map(p => [p.keep.id, p.keep.merged_into, p.fold.map(f => f.id)])
+  test('the first day is over: the next one opens again and the rest lead to it', () => {
+    assert.deepEqual(say([d(1), d(2, { merged_into: 'd1' }), d(3, { merged_into: 'd1' })]), [['d2', 'd1', ['d3']]])
+    assert.deepEqual(say([d(1), d(2, { status: 'cancelled' }), d(3, { merged_into: 'd1' })]), [['d3', 'd1', []]])
+  })
+  test('nothing left to do, or a page a person merged, or one that leads elsewhere', () => {
+    assert.deepEqual(say([d(2), d(3, { merged_into: 'd2' })]), [])
+    assert.deepEqual(say([d(1), d(2, { merged_into: 'd1' })], new Set(['d1', 'd2'])), [])
+    assert.deepEqual(say([d(2, { merged_into: 'z' }), d(3)]), [])
+  })
 })
