@@ -83,6 +83,8 @@ export function showType(ev: SpektrixEvent): string {
 export interface SpektrixInstance { id: string; start: string; startUtc?: string | null; cancelled?: boolean; isOnSale?: boolean; attribute_SchoolsPerformance?: boolean | null }
 
 export interface PlannedPerformance {
+  /** The theatre's own id for this performance, in full. This, not the page address, is what identifies it. */
+  instanceId: string
   title: string
   startUtc: string
   sourceUrl: string
@@ -185,6 +187,7 @@ export function planShow(cfg: SpektrixVenueConfig, ev: SpektrixEvent, instances:
     if (!startUtc || Date.parse(startUtc) < now || seen.has(startUtc)) continue
     seen.add(startUtc)
     performances.push({
+      instanceId: i.id,
       ...(cfg.bookingUrl
         ? (() => { const u = cfg.bookingUrl!(i.id.match(/^\d+/)?.[0] ?? i.id); return { sourceUrl: u, pageUrl: u } })()
         : { sourceUrl: `${page}#${i.id}`, pageUrl: page as string }),
@@ -196,8 +199,8 @@ export function planShow(cfg: SpektrixVenueConfig, ev: SpektrixEvent, instances:
   return performances.length ? { name, performances } : { name, reason: 'no future performances', performances }
 }
 
-/** A performance already listed by a ticket seller: same venue, start within 10 minutes. */
-export function alreadyListed(startUtc: string, existing: Array<{ start_date: string; source: string | null }>, ownSource: string): boolean {
-  const t = Date.parse(startUtc)
-  return existing.some(r => r.source !== ownSource && Math.abs(Date.parse(r.start_date) - t) <= 10 * 60_000)
+/** The performance id inside an address we stored: the full id after #, or for HOME the number its booking link holds. */
+export function storedInstance(sourceUrl: string | null | undefined): { full: string | null; number: string | null } {
+  const full = /#(\d+[A-Z]+)$/.exec(sourceUrl ?? '')?.[1] ?? null
+  return { full, number: full?.match(/^\d+/)?.[0] ?? /[?&]EventInstanceId=(\d+)/i.exec(sourceUrl ?? '')?.[1] ?? null }
 }

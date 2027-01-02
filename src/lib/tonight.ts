@@ -7,6 +7,7 @@
 // re-deriving Europe/London day-boundary arithmetic a second time — one
 // definition of "today" for the whole admin + public site.
 
+import { isOffStatus } from './listingState.ts'
 import { londonDayWindow, type DateWindow } from './intelligence.ts'
 
 export { londonDayWindow }
@@ -15,7 +16,6 @@ export type { DateWindow }
 // Only cancelled/postponed are excluded here — a sold-out show is still
 // genuinely happening tonight (EventCard already shows a "Sold Out" badge
 // for it elsewhere on the site), so it stays in the list.
-const EXCLUDED_STATUSES = new Set(['cancelled', 'postponed'])
 
 export interface TonightCheckEvent {
   start_date: string
@@ -42,7 +42,7 @@ export function isTonightEvent(
   now: number,
   window: DateWindow,
 ): boolean {
-  if (EXCLUDED_STATUSES.has(event.status)) return false
+  if (isOffStatus(event.status)) return false
   const start = new Date(event.start_date).getTime()
   if (start < new Date(window.startISO).getTime()) return false
   if (start >= new Date(window.endISO).getTime()) return false

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { SPEKTRIX_VENUES, alreadyListed, categoryFor, cleanShowName, instanceStartUtc, pageForShow, planShow } from './spektrixVenues.ts'
+import { SPEKTRIX_VENUES, categoryFor, cleanShowName, instanceStartUtc, pageForShow, planShow } from './spektrixVenues.ts'
 
 const cfg = SPEKTRIX_VENUES[0]
 const pages = ['https://derbytheatre.co.uk/event/the-railway-children/', 'https://derbytheatre.co.uk/event/bouncers/', 'https://derbytheatre.co.uk/event/count-arthur-strong-in-and-its-goodnight-from-me/']
@@ -53,10 +53,7 @@ test('summer-time starts convert correctly; startUtc wins when given', () => {
   assert.equal(instanceStartUtc({ id: 'b', start: '2027-06-10T19:30:00', startUtc: '2027-06-10T18:30:00' }), '2027-06-10T18:30:00.000Z')
 })
 
-test('a performance a ticket seller already lists is not added twice; categories', () => {
-  assert.ok(alreadyListed('2027-02-25T20:00:00.000Z', [{ start_date: '2027-02-25T20:05:00+00:00', source: null }], 'derby_theatre'))
-  assert.ok(!alreadyListed('2027-02-25T20:00:00.000Z', [{ start_date: '2027-02-25T14:30:00+00:00', source: null }], 'derby_theatre'))
-  assert.ok(!alreadyListed('2027-02-25T20:00:00.000Z', [{ start_date: '2027-02-25T20:00:00+00:00', source: 'derby_theatre' }], 'derby_theatre'))
+test('categories', () => {
   assert.equal(categoryFor('Comedian'), 'comedy')
   assert.equal(categoryFor('Family 5+'), 'family')
   assert.equal(categoryFor('Musical'), 'theatre')

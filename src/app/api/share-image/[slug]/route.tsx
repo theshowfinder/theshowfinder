@@ -54,7 +54,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ slug: s
   const where = event.venue ? cardSafeText(`${event.venue.name}, ${event.venue.city}`) || null : null
   const title = cardSafeText(event.title) || 'Live event'
   const titleSize = title.length <= 28 ? 84 : title.length <= 50 ? 66 : 52
-  const badge = event.status === 'sold_out' ? 'SOLD OUT' : event.status === 'cancelled' ? 'CANCELLED' : event.status === 'postponed' ? 'POSTPONED' : null
+  const badge = event.status === 'sold_out' ? 'SOLD OUT' : event.status === 'cancelled' ? 'CANCELLED' : event.status === 'postponed' ? 'POSTPONED' : event.status === 'unlisted' ? 'NO LONGER LISTED' : null
 
   return new ImageResponse(
     (

@@ -2,6 +2,7 @@ import Link from 'next/link'
 import { displayTitle, londonTimeSuffix, venueLabel } from '@/lib/displayTitle'
 import type { EventWithVenue } from '@/lib/types/database'
 import { ticketPurchaseDisabledStatus } from '@/lib/eventPools'
+import { isOffStatus } from '@/lib/listingState'
 import { eventImageUrl, cardImageUrl } from '@/lib/eventImages'
 import SaveButton from '@/components/SaveButton'
 
@@ -20,6 +21,7 @@ const statusConfig: Record<string, { label: string; colour: string }> = {
   sold_out:  { label: 'Sold Out',    colour: 'bg-red-600     text-white' },
   cancelled: { label: 'Cancelled',   colour: 'bg-red-600     text-white' },
   postponed: { label: 'Postponed',   colour: 'bg-orange-500  text-white' },
+  unlisted:  { label: 'No longer listed', colour: 'bg-slate-600 text-white' },
 }
 
 const categoryEmoji: Record<string, string> = {
@@ -145,7 +147,7 @@ export default function EventCard({ event, run, onNowUntil }: Props) {
         </div>
 
         {/* Gigsberg has tickets listed: say so on the card, so a sold-out or not-yet-on-sale show still has a way in. */}
-        {event.gigsberg_inventory_status === 'available' && (
+        {event.gigsberg_inventory_status === 'available' && !isOffStatus(event.status) && (
           <span className="self-start text-xs font-bold px-2.5 py-1 rounded-full text-white" style={{ backgroundColor: '#1a1f6e' }}>
             Resale{event.resale_from ? ` from £${Number(event.resale_from).toFixed(Number(event.resale_from) % 1 ? 2 : 0)}` : ' tickets listed'}
           </span>
@@ -161,7 +163,7 @@ export default function EventCard({ event, run, onNowUntil }: Props) {
 
         {isSoldOut && event.status !== 'sold_out' ? (
           <div className="w-full bg-slate-200 text-slate-500 font-bold py-3 rounded-xl text-center text-sm cursor-not-allowed">
-            {event.status === 'cancelled' ? 'Cancelled' : 'Postponed'}
+            {event.status === 'cancelled' ? 'Cancelled' : event.status === 'postponed' ? 'Postponed' : 'No longer listed'}
           </div>
         ) : (
           <Link

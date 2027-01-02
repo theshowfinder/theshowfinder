@@ -66,7 +66,7 @@ async function structuredData() {
   for (const [k, status] of [['cancelled', 'EventCancelled'], ['postponed', 'EventPostponed']]) await check(`${k} show: ${status}, nothing to buy, no invented organiser`, async () => {
     const m = await of(k); expect(m?.eventStatus === S + status && !m.offers && !m.organizer, JSON.stringify(m))
   })
-  await check('a show that only vanished from its seller claims neither "cancelled" nor "going ahead"', async () => expect(await of('vanished') === null, 'it has Event markup'))
+  await check('a show that only vanished from its seller claims neither "cancelled" nor "going ahead"', async () => { for (const k of ['vanished', 'unlisted']) expect(await of(k) === null, `${k} has Event markup`) })
   await check('sold out: SoldOut. Sale not open: its date, not "in stock"', async () => {
     const a = await of('soldOut0'), b = await of('notOnSale')
     expect(a?.offers?.availability === S + 'SoldOut' && b?.offers && !b.offers.availability && b.offers.validFrom === EVENTS.notOnSale.onsale_date, JSON.stringify([a?.offers, b?.offers]))
@@ -157,10 +157,15 @@ async function pages() {
   await check('other spellings of a city address redirect permanently', async () => {
     for (const [from, to] of [['/cities/derby', '/cities/Derby'], ['/cities/derby/this-week', '/cities/Derby/this-week'], ['/cities/leeds/comedy', '/cities/Leeds/comedy']]) { const r = await open(from); expect(r.status === 308 && r.location?.endsWith(to), `${from}: ${r.status} to ${r.location}`) }
   })
-  for (const k of ['cancelled', 'past']) await check(`${k} show opens, is noindex and has no ticket button`, async () => {
+  await check('an unlisted show says "No longer listed", never "cancelled" or "coming soon"', async () => {
+    const { html } = await open(eventPath(EVENTS.unlisted)), text = html.replace(/<script[\s\S]*?<\/script>/g, '')
+    expect(/No Longer Listed/i.test(text) && !/Event Cancelled|has been cancelled|Coming Soon/i.test(text), 'wrong wording')
+  })
+  for (const k of ['cancelled', 'unlisted', 'past']) await check(`${k} show opens, is noindex and has no ticket button`, async () => {
     const r = await open(eventPath(EVENTS[k]))
     expect(r.status === 200 && r.noindex, `status ${r.status}, noindex ${r.noindex}`)
     expect(!/href="\/out\/(tm|st|gb|sh|vg|vs)\?/.test(r.html), 'a ticket button is still shown')
+    expect(!/Tickets available via Gigsberg|tickets listed now|still available on/i.test(r.html.replace(/<script[\s\S]*?<\/script>/g, '')), 'it says tickets are available')
   })
 
   console.log('\nGenuine 404s')
@@ -196,7 +201,7 @@ async function crawlerFiles() {
     expect(urls.every(u => u.startsWith(LIVE)), 'an address on another domain')
   })
   await check('sitemap leaves out cancelled, postponed, past, merged, hidden and duplicate shows', async () => {
-    for (const k of ['cancelled', 'postponed', 'vanished', 'past', 'merged', 'copyMain', 'chainOld', 'hiddenTwin', 'hiddenAlone', 'duplicate']) expect(!urls.includes(LIVE + eventPath(EVENTS[k])), `${k} show is listed`)
+    for (const k of ['cancelled', 'postponed', 'vanished', 'unlisted', 'past', 'merged', 'copyMain', 'chainOld', 'hiddenTwin', 'hiddenAlone', 'duplicate']) expect(!urls.includes(LIVE + eventPath(EVENTS[k])), `${k} show is listed`)
   })
   await check('sitemap leaves out add-ons (car park, merch) whose pages answer 404 (BL-07)', async () => {
     expect(!urls.includes(LIVE + eventPath(EVENTS.parking)), 'the car park add-on is listed but its page is a 404')

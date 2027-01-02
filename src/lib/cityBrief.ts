@@ -2,6 +2,7 @@
 // with what is on sale this week (the freshest, most actionable thing), then live presales, then the
 // city's top events. It is deliberately NOT a "what's happening this week" list. Built only from our
 // own event data, so it is as fresh as the sync. No '@/' imports so it runs under `node --test`.
+import { isOffStatus } from './listingState.ts'
 import { isPackageOrClassTitle, seriesKey } from './eventTitles.ts'
 import { isAttraction } from './eventMix.ts'
 
@@ -74,7 +75,7 @@ function whenLabel(event: EditionEvent, now: Date): string {
   return t === '00:00' || t === '24:00' ? londonDayWithYear(event.start_date, now) : `${londonDayWithYear(event.start_date, now)} · ${t}`
 }
 
-const isLive = (e: EditionEvent) => e.status !== 'cancelled' && e.status !== 'postponed'
+const isLive = (e: EditionEvent) => !isOffStatus(e.status)
 
 /**
  * Pick the tiles. Order: shows going on sale today, then this week's on-sales, then live presales, then

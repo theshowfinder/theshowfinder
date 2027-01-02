@@ -137,6 +137,9 @@ export async function startFixtureDb({ tables, views = {}, rpc = {}, port = 0 })
       // Replies copied from the live database (29 Dec 2026).
       if (db.fail.has(`${name}:schema`)) return send(406, { code: 'PGRST106', details: null, hint: 'Only the following schemas are exposed: public, graphql_public', message: 'Invalid schema: nope' })
       if (db.fail.has(`${name}:range`)) return send(416, { code: 'PGRST103', details: 'Limit should be greater than or equal to zero.', hint: null, message: 'Requested range not satisfiable' })
+      // "events:write=3": the first 3 writes work, the rest fail (a run cut short).
+      const cut = [...db.fail].find(f => f.startsWith(`${name}:write=`))
+      if (cut && ['POST', 'PATCH', 'DELETE'].includes(req.method)) { const left = Number(cut.split('=')[1]); if (left <= 0) return send(500, { code: '57014', message: 'fixture: write refused' }); db.fail.delete(cut); db.fail.add(`${name}:write=${left - 1}`) }
       if (db.fail.has(name) || db.fail.has('*')) return send(500, { code: '57014', message: 'canceling statement due to statement timeout (fixture failure)' })
       if (m[1]) {
         const args = raw ? JSON.parse(raw) : Object.fromEntries(url.searchParams)
@@ -186,7 +189,7 @@ export async function startFixtureDb({ tables, views = {}, rpc = {}, port = 0 })
           const keys = conflict ?? []
           const hit = keys.length ? table.find(t => keys.every(k => t[k] === row[k])) : null
           if (hit) { if (/merge-duplicates/.test(prefer)) { Object.assign(hit, row); out.push(hit) } continue }
-          for (const u of name === 'events' ? ['slug', 'source_url', 'ticketmaster_id'] : name === 'venues' || name === 'artists' ? ['slug'] : []) {
+          for (const u of name === 'events' ? ['slug', 'source_url', 'ticketmaster_id'] : name === 'venues' || name === 'artists' ? ['slug'] : name === 'listing_hides' ? ['event_id'] : []) {
             if (row[u] != null && table.some(t => t[u] === row[u])) return send(409, { code: '23505', message: `duplicate key value violates unique constraint "${name}_${u}_key"` })
           }
           const made = { id: randomUUID(), created_at: now, ...row }; table.push(made); out.push(made)

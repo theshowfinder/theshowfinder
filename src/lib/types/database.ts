@@ -1,6 +1,7 @@
 export type EventCategory = 'concert' | 'theatre' | 'comedy' | 'sports' | 'family' | 'local'
 export type LocalBusinessCategory = 'restaurant' | 'bar' | 'cafe' | 'hotel' | 'transport' | 'parking' | 'beauty' | 'shop' | 'attraction' | 'other'
-export type EventStatus = 'upcoming' | 'on_sale' | 'sold_out' | 'cancelled' | 'postponed'
+/** 'unlisted' (migration 157): no source lists it any more and nobody said cancelled. Meaning: src/lib/listingState.ts. */
+export type EventStatus = 'upcoming' | 'on_sale' | 'sold_out' | 'cancelled' | 'postponed' | 'unlisted'
 
 // News Intelligence Inbox (Phase 1) — see supabase/migration_026_news_candidates.sql
 export type NewsScopeType = 'national' | 'city'

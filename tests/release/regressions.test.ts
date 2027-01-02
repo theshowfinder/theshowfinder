@@ -131,7 +131,25 @@ describe('a cancelled show listed again by a secondary feed', () => {
     assert.equal(live().length, 0, 'the import only knows live shows, so a cancelled one looks new and gets a fresh "upcoming" page')
   })
 
-  knownFailure('BL-03b', 'a tourism site does not switch our cancelled copy back to upcoming', async () => {
+  // Acceptance for step 3C, through the real import: the tour Ticketmaster cancelled while StubHub copies stayed on sale.
+  const tourDates = [['Brighton', 'Brighton Centre', '107672147'], ['Cardiff', 'Utilita Arena Cardiff', '107672148'], ['Glasgow', 'OVO Hydro', '107674046'], ['London', 'The O2', '107672151']]
+  const tour = (copies: boolean) => {
+    fx.db.tables.venues = tourDates.map(([city, name], i) => venue({ id: `00000000-0000-4000-8000-0000000000b${i}`, name, city }))
+    const at = (i: number) => ukTime(110 + i, '18:30')
+    fx.db.tables.events = tourDates.flatMap(([city, , id], i) => [
+      event({ slug: `hearsay-tm-${i}`, title: "Hear'Say / Liberty X - Popstars: The Originals", venue_id: fx.db.tables.venues[i].id, start_date: at(i), ticketmaster_id: `HS${i}`, status: 'cancelled' }),
+      ...(copies ? [event({ slug: `hear-say-liberty-x-${city}-sh${id}`, title: "Hear'Say & Liberty X", venue_id: fx.db.tables.venues[i].id, start_date: at(i), source: 'stubhub', source_url: `https://www.stubhub.co.uk/hear-say-${city}/event/${id}/`, status: 'on_sale' })] : []),
+    ])
+    fx.db.tables.stubhub_catalogue_events = tourDates.map(([city, name, id], i) => stubRow({ id, name: `Hear'Say & Liberty X ${city}`, parent_name: "Hear'Say", venue: name, city, event_date: ukDay(at(i)), event_time: '18:30', url: `https://www.stubhub.co.uk/hear-say-${city}/event/${id}/` }))
+  }
+  knownFailure('BL-03a', "Hear'Say & Liberty X: StubHub does not bring back a tour Ticketmaster cancelled", async () => {
+    tour(false); const r = await runImport(); assert.equal(r.stubhub.errors, 0); assert.equal(live().length, 0, `${live().length} of 4 cancelled dates are on sale again`)
+  })
+  knownFailure('BL-21', "Hear'Say & Liberty X: StubHub copies already on sale go off with the tour", async () => {
+    tour(true); await runImport(); assert.equal(live().length, 0, `${live().length} of 4 copies are still on sale`)
+  })
+
+  test('BL-03b: a tourism site does not switch our cancelled copy back to upcoming', async () => {
     fx.db.tables.events = [{ ...cancelled }, event({ slug: 'players-council', title: 'The Fixture Players', venue_id: hall.id, start_date: start, source: 'derby_council', source_url: page, status: 'cancelled' })]
     councilSite()
     const r = await council.syncCouncilEvents({ key: 'derby', budgetMs: 20_000 })
@@ -147,7 +165,7 @@ describe('a cancelled show listed again by a secondary feed', () => {
     assert.equal(live().length, 0)
   })
 
-  knownFailure('BL-04', 'when most pages of a tourism site vanish at once, nothing is cancelled', async () => {
+  test('BL-04: when most pages of a tourism site vanish at once, nothing is cancelled', async () => {
     const urls = Array.from({ length: 14 }, (_, i) => `https://council.example/events/show-${i}`)
     fx.db.tables.events = urls.map((source_url, i) => event({ slug: `show-${i}`, title: `Fixture Act ${i}`, venue_id: hall.id, start_date: ukTime(30 + i, '19:30'), source: 'derby_council', source_url }))
     const r = await council.syncCouncilEvents({ key: 'derby', action: 'clean', budgetMs: 20_000 })   // every page answers 404
