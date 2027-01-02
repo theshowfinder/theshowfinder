@@ -9,7 +9,7 @@ import { views } from './support/site-fixtures.mjs'
 /* eslint-disable @typescript-eslint/no-explicit-any */
 let fx: any, spektrix: any, council: any
 const outside = new Map<string, { status: number; body: string }>()
-const realFetch = globalThis.fetch, redirects = new Map<string, string>()
+const asked: string[] = [], realFetch = globalThis.fetch, redirects = new Map<string, string>()
 const events = () => fx.db.tables.events as any[]
 const noGaps = () => assert.deepEqual(fx.db.unsupported, [], 'the fixture database did not understand a query')
 const theatre = (n: number, name: string, city: string) => venue({ id: `00000000-0000-4000-8000-0000000000e${n}`, name, slug: `${name} ${city}`.toLowerCase().replace(/ /g, '-'), city })
@@ -20,6 +20,7 @@ before(async () => {
   globalThis.fetch = async (input: any, init?: any) => {
     const url = String(input?.url ?? input)
     if (url.startsWith(fx.url)) return realFetch(input, init)
+    asked.push(url)
     const to = redirects.get(url), page = outside.get(to ?? url), res = new Response(page?.body ?? 'not found', { status: page?.status ?? 404 })
     return Object.defineProperty(res, 'url', { value: to ?? url })
   }
@@ -98,6 +99,15 @@ describe('theatres (Spektrix)', () => {
     assert.equal((await run('derbytheatre')).written, 0, 'said again, nothing to write')
     on('derbytheatre', { 'Sister Act': [night(1, 100), night(2, 101)] }); await run('derbytheatre')
     assert.equal(off.status, 'upcoming'); assert.equal(off.details.status_said, undefined)
+  })
+  test('cancelled here with no record, and the theatre says cancelled: recorded, not counted as a new cancellation; live again: a person decides', async () => {
+    on('derbytheatre', { 'Sister Act': [night(1, 100), night(2, 101)] }); await run('derbytheatre')
+    const [row] = events(); row.status = 'cancelled'
+    on('derbytheatre', { 'Sister Act': [night(1, 100, { cancelled: true }), night(2, 101)] }); const r = await run('derbytheatre')
+    assert.deepEqual([r.cancelled, r.written, row.status, row.details.status_said.by, row.details.status_said.confirms], [0, 1, 'cancelled', 'spektrix/derby_theatre', true])
+    assert.equal((await run('derbytheatre')).written, 0)
+    on('derbytheatre', { 'Sister Act': [night(1, 100), night(2, 101)] }); const back = await run('derbytheatre')
+    assert.equal(row.status, 'cancelled'); assert.match(back.onAtSourceButHeldOff[0], /who decided it first is not known/)
   })
   test('cancelled here with no record of why: not brought back, reported for a person', async () => {
     on('derbytheatre', { 'Sister Act': [night(1, 100)] }); await run('derbytheatre')
@@ -274,10 +284,24 @@ describe('council and tourism sites', () => {
       await run(); assert.equal(events().length, 1, 'nothing more on the next run')
       fx.db.tables.events = [mine('old')]; site({ new: [on()] }); redirects.set(at('old'), at('new')); await run(); assert.deepEqual(events().map(e => e.source_url), [at('new')], 'the old address leads to the new one')
     })
-    test('stored as cancelled only because its page went: the new page is listed, the old row is not touched', async () => {
-      const old = mine('old', { status: 'cancelled' }); fx.db.tables.events = [old]; site({ new: [on()] })
-      const s = await run(); assert.equal(s.relisted, 1); assert.deepEqual(events().map(e => [e.source_url, e.status]), [[at('old'), 'cancelled'], [at('new'), 'upcoming']])
-      await run(); assert.equal(events().length, 2)
+    test('stored as cancelled with no reason on record: the old page being gone does not prove the show is on. Reported, not listed', async () => {
+      for (const ledger of [[], [{ url: at('old'), source_key: 'derby', state: 'gone', checked_at: '2026-12-16T13:18:09Z', start_date: null }]]) {
+        outside.clear(); const old = mine('old', { status: 'cancelled', last_synced_at: '2026-12-16T13:18:08Z' }); fx.db.tables.events = [old]; fx.db.tables.local_event_urls = ledger; site({ new: [on()] })
+        for (const again of [false, true]) {
+          const s = (await council.syncCouncilEvents({ key: 'derby', budgetMs: 20_000 })).sources[0]; noGaps()
+          assert.deepEqual(events().map(e => [e.source_url, e.status]), [[at('old'), 'cancelled']])
+          if (!again) { assert.equal(s.needsReview, 1); assert.match(s.notes[0], /no reason on record.*another page/); assert.ok(s.notes[0].includes(old.id)) }
+        }
+      }
+    })
+    test('the council confirms a cancellation we had no reason for, then gives the show a new page: on record, and still off', async () => {
+      const old = mine('old', { status: 'cancelled' }); fx.db.tables.events = [old]; fx.db.tables.council_sync_state[0].max_removals_per_run = 0
+      site({ old: [ld('The Fixture Players', ukTime(60, '19:30'), { status: 'EventCancelled' })] }); const s = await run()
+      assert.deepEqual([s.confirmed, s.cancelled, s.capHeld], [1, 0, undefined], 'nothing is taken off, so no limit applies')
+      assert.deepEqual({ ...events()[0].details.status_said, at: 0 }, { said: 'cancelled', by: 'council/derby_council|derby', at: 0, confirms: true })
+      const kept = JSON.stringify(events()[0].details); await run(); assert.equal(JSON.stringify(events()[0].details), kept, 'recorded once')
+      outside.clear(); site({ new: [on()] }); const n = await run()
+      assert.equal(events().length, 1); assert.equal(events()[0].status, 'cancelled'); assert.equal(n.sellerCancelled, 1)
     })
     test('a confirmed cancellation is not undone by a new page: said by the council, by a seller, or still on the old page', async () => {
       const said = { status_said: { said: 'cancelled', by: 'council/derby_council|derby', at: '2026-12-30T10:00:00Z' } }
@@ -289,16 +313,41 @@ describe('council and tourism sites', () => {
       outside.set(at('old'), { status: 200, body: `<html><script type="application/ld+json">${JSON.stringify([ld('The Fixture Players', ukTime(60, '19:30'), { status: 'EventCancelled' })])}</script></html>` })
       await run(); assert.equal(events().length, 1, 'the old page is still there')
     })
-    test('the old page cannot be read: nothing is decided, and the new page is read again next time', async () => {
-      const old = mine('old', { status: 'cancelled' }); fx.db.tables.events = [old]; site({ new: [on()] }); outside.set(at('old'), { status: 503, body: '' })
-      const s = await run(); assert.equal(events().length, 1); assert.equal(s.outcome, 'partial'); assert.ok(!fx.db.tables.local_event_urls.some((r: any) => r.url === at('new')))
+    const ledgerSays = (p: string, state: string) => ({ url: at(p), source_key: 'derby', state, checked_at: '2026-12-01T00:00:00Z', start_date: null })
+    const keep = async (o: any = {}) => { const r = await council.syncCouncilEvents({ key: 'derby', budgetMs: 20_000, ...o }); noGaps(); return r.sources[0] }   // the page record stays between runs
+    test('the old page cannot be read: nothing is decided, whatever was noted about it before, and it is asked again next time', async () => {
+      for (const note of [[], [ledgerSays('old', 'gone')]]) {
+        outside.clear(); fx.db.tables.events = [mine('old')]; fx.db.tables.local_event_urls = note; site({ new: [on()] }); outside.set(at('old'), { status: 503, body: '' })
+        const s = await keep(); assert.deepEqual([events().length, events()[0].source_url, s.outcome, s.unclear], [1, at('old'), 'partial', 1])
+        assert.ok(!fx.db.tables.local_event_urls.some((r: any) => r.url === at('new')), 'not recorded as read')
+        outside.set(at('old'), { status: 404, body: '' }); await keep(); assert.equal(events()[0].source_url, at('new'))
+      }
     })
-    test('a page already recorded as gone is not asked again; one still in the site\'s list waits for its own turn', async () => {
-      fx.db.tables.events = [mine('old')]; site({ new: [on()] }); outside.set(at('old'), { status: 503, body: '' })
-      fx.db.tables.local_event_urls = [{ url: at('old'), source_key: 'derby', state: 'gone', checked_at: '2026-12-01T00:00:00Z', start_date: null }]
-      await council.syncCouncilEvents({ key: 'derby', budgetMs: 20_000 }); noGaps(); assert.equal(events()[0].source_url, at('new'))
-      fx.db.tables.events = [mine('old')]; outside.clear(); site({ old: 404, new: [on()] })
-      assert.equal((await run()).duplicates, 1); assert.equal(events()[0].source_url, at('old'))
+    test('an old page noted as gone that is back, in the list or not, keeps its row', async () => {
+      fx.db.tables.events = [mine('old')]; fx.db.tables.local_event_urls = [ledgerSays('old', 'gone')]; site({ old: [on()], new: [on()] })
+      await keep(); assert.deepEqual(events().map(e => e.source_url), [at('old')], 'listed again')
+      fx.db.tables.events = [mine('old')]; fx.db.tables.local_event_urls = [ledgerSays('old', 'gone')]; outside.clear(); site({ new: [on()] }); outside.set(at('old'), { status: 200, body: `<html><script type="application/ld+json">${JSON.stringify([on()])}</script></html>` })
+      await keep(); assert.deepEqual(events().map(e => e.source_url), [at('old')], 'not in the list, but it answers')
+      fx.db.tables.events = [mine('old')]; fx.db.tables.local_event_urls = []; outside.clear(); site({ old: 404, new: [on()] })
+      assert.equal((await run()).duplicates, 1); assert.equal(events()[0].source_url, at('old'), 'still in the list: its own turn')
+    })
+    test('the look at the old page keeps to robots.txt, the time left and its own limit', async () => {
+      const asks = () => asked.filter(u => u === at('old')).length, start = () => { asked.length = 0; outside.clear(); fx.db.tables.events = [mine('old')]; fx.db.tables.local_event_urls = []; site({ new: [on()] }) }
+      start(); outside.set('https://council.example/robots.txt', { status: 200, body: 'User-agent: *\nDisallow: /events/old' })
+      let s = await keep(); assert.match(s.notes[0], /robots/); assert.equal(events()[0].source_url, at('old')); assert.equal(s.moved, undefined)
+      start(); const names = Array.from({ length: 23 }, (_, i) => `n${i}`)
+      fx.db.tables.events = names.map((n, i) => mine(`old-${n}`, { title: `Act ${n}`, start_date: ukTime(60 + i, '19:30') })); site(Object.fromEntries(names.map((n, i) => [`new-${n}`, [ld(`Act ${n}`, ukTime(60 + i, '19:30'))]])))
+      s = await keep(); assert.deepEqual([s.moved, s.notAttempted >= 3, s.outcome], [20, true, 'partial'], 'the limit')
+      await keep(); assert.ok(events().length === 23 && events().every(e => e.source_url.includes('/new-')), 'the rest next time')
+      start(); outside.set('https://council.example/robots.txt', { status: 200, body: 'User-agent: *\nCrawl-delay: 2' })
+      s = await keep({ budgetMs: 1_500 }); assert.equal(asks(), 0, 'no time left for another request'); assert.equal(events()[0].source_url, at('old')); assert.ok(!fx.db.tables.local_event_urls.some((r: any) => r.url === at('new')))
+    })
+    test('cut short at any write, then run again and again: one row, its address kept, the new link', async () => {
+      for (const fault of ['events:write=0', 'local_event_urls:write=0', 'local_event_sources:write=0']) {
+        const old = mine('old'); outside.clear(); fx.db.tables.events = [old]; fx.db.tables.local_event_urls = []; site({ new: [on()] })
+        fx.db.fail.add(fault); await keep(); fx.db.fail.clear()
+        for (let i = 0; i < 2; i++) { await keep(); assert.deepEqual(events().map(e => [e.id, e.slug, e.status, e.source_url]), [[old.id, old.slug, 'upcoming', at('new')]], fault) }
+      }
     })
     test('two pages that both stay up, and a matinee with a page of its own, change no row', async () => {
       fx.db.tables.events = [mine('old')]; site({ old: [on()], new: [on()] }); await run(); assert.deepEqual(events().map(e => e.source_url), [at('old')])
@@ -318,7 +367,7 @@ describe('council and tourism sites', () => {
     fx.db.tables.events = [event({ slug: 'tm', title: 'Cinderella', venue_id: derby.id, start_date: ukTime(60, '19:00'), ticketmaster_id: 'T1', details: null })]
     site({ x: [ld('Cinderella', at19)] }); const q = await run()
     assert.equal(events().length, 1); assert.equal(q.needsReview, 1); assert.match(q.notes[0], /nothing says one is the doors/)
-    fx.db.tables.events = []; site({ m: [ld('Derek V Derek: Matinee', ukTime(60, '15:00'))], e: [ld('Derek V Derek: Evening', at19)] }); await run()
+    fx.db.tables.events = []; site({ m: [ld('Derek V Derek', ukTime(60, '15:00'))], e: [ld('Derek V Derek', at19)] }); await run()
     assert.equal(events().length, 2, 'a play with a V in its name is not a match, which is played once')
   })
   test('failed reads and records are never "ok": the ledger, the re-check, robots.txt, and pages left over', async () => {

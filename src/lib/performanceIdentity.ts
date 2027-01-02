@@ -190,10 +190,27 @@ export interface Listing {
   ref?: ProviderRef | null
   /** Acts the source names, when it does. */
   acts?: string[]
+  /** The source files it under sport. */
+  sport?: boolean
 }
-/** A match between two sides. It has one start that day, so two times mean it moved. */
-export const isFixture = (title: string) => /\S\s+(?:v|vs|versus)\.?\s+[^\s\-–—:|,(]/i.test(title) && !NOT_A_MATCH.test(title)
-const NOT_A_MATCH = /\b(music|songs?|tribute|candlelight|concert|orchestra|tour|dj|party|rave|comedy|musical|seconds|matin[eé]e)\b/i   // "Derek V Derek: Matinee" is a play; "The Music of Zimmer vs Williams"; and "Murder Trial Tonight V - Death..." is a five
+/**
+ * A match between two sides, which has one start that day, so two times mean it moved. "A v B" alone proves nothing (Derek V
+ * Derek is a play, 90s vs 00s a club night): it also needs the sport or competition named, a team on BOTH sides, or a
+ * source that files it under sport. Without that the ordinary rules for shows apply.
+ */
+export const isFixture = (title: string, sport = false): boolean => {
+  if (!VERSUS.test(title) || NOT_A_MATCH.test(title)) return false
+  if (sport || COMPETITION.test(title)) return true
+  const [home, ...away] = title.split(/\s(?:v|vs|versus)\.?\s/i)
+  return TEAM.test(home) && away.some(t => TEAM.test(t))
+}
+const VERSUS = /\S\s+(?:v|vs|versus)\.?\s+[^\s\-–—:|,(]/i   // not "Murder Trial Tonight V - Death...", which is a five
+const NOT_A_MATCH = /\b(music|songs?|tribute|candlelight|concert|orchestra|tour|dj|party|rave|comedy|musical|seconds|matin[eé]e)\b/i
+const COMPETITION = /\b(?:football|soccer|rugby|cricket|netball|(?:ice )?hockey|basketball|boxing|tennis|snooker|darts|premier league|super league|champions league|europa league|conference league|nations league|isthmian league|league (?:one|two|cup)|championship|premiership|(?:fa|efl|carabao|champions|challenge|european|world|one day) cup|six nations|ashes|test match|(?:i?t20|odi)s?|nba|nfl|nhl|uefa|a?fc|cfc|rl?fc)\b/i
+// Names only teams use in these listings, and the nations. One of them on one side is not enough: "Indie vs Britpop United".
+const TEAM = /\b(?:united|city|town|rovers|wanderers|athletic|albion|hotspur|county|rangers|orient|alexandra|argyle|villa|wednesday|hamlet|dons|north end|nottingham forest|crystal palace|port vale|arsenal|chelsea|liverpool|everton|fulham|brentford|burnley|sunderland|middlesbrough|southampton|portsmouth|millwall|watford|reading|barnsley|blackpool|bournemouth|brighton|gillingham|rochdale|chesterfield|bromley|stevenage|wrexham|walsall|barrow|tottenham|newcastle|leeds|west ham|celtic|hearts|hibernian|aberdeen|kilmarnock|motherwell|falkirk|livingston|st\.? mirren|st\.? johnstone|dundee|saracens|harlequins|trailfinders|loughborough|gloucester|northampton|munster|leinster|ulster|connacht|ospreys|scarlets|edinburgh|bears|sharks|tigers|chiefs|saints|falcons|warriors|giants|steelers|steeldogs|devils|blaze|stars|flyers|clan|flames|storm|panthers|lions|lionesses|foxes|hawks|spitfires|eagles|rapids|lightning|outlaws|steelbacks|thunder|rhinos|riders|phantoms|wildcats|bison|pitbulls|seahawks|knights|raiders|durham|essex|kent|surrey|sussex|middlesex|somerset|glamorgan|[a-z]{4,}shire|england|scotland|wales|ireland|france|italy|spain|germany|portugal|netherlands|belgium|norway|denmark|sweden|australia|new zealand|south africa|pakistan|india|sri lanka|west indies|bangladesh|argentina|brazil|usa)\b/i
+/** Whether a listing is a match, with what its source files it under. */
+export const isMatch = (l: Pick<Listing, 'title' | 'sport'>): boolean => isFixture(l.title, l.sport)
 const ODD_HOUR_MINUTES = 9 * 60
 /** Closer than this, one seller's two ids are more likely one show entered twice (19:45 / 19:46) than two starts. */
 export const NEAR_DUPLICATE_MINUTES = 5
@@ -219,7 +236,7 @@ export function comparePerformance(a: Listing, b: Listing, ctx: { several?: bool
   const ta = londonStartMinutes(a.start), tb = londonStartMinutes(b.start)
   const gap = ta !== null && tb !== null ? Math.abs(ta - tb) : null
   // A match is played once a day, and no show starts at 07:30: there a gap means a moved or mistyped time.
-  const oneOff = isFixture(a.title) && isFixture(b.title), odd = [ta, tb].some(t => t !== null && t < ODD_HOUR_MINUTES)
+  const sport = isMatch(a) || isMatch(b), oneOff = isFixture(a.title, sport) && isFixture(b.title, sport), odd = [ta, tb].some(t => t !== null && t < ODD_HOUR_MINUTES)
   const far = gap !== null && gap > OTHER_PERFORMANCE_MINUTES, sameSeller = !!a.ref && !!b.ref && sameSource(a.ref, b.ref)
   if (far && !oneOff && !odd && (sameSeller || ctx.several !== false)) return different(`another performance (${gap} minutes apart)`)
   const place = [a.venue.city, b.venue.city, a.venue.name, b.venue.name].filter(Boolean).join(' ')

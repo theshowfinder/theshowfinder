@@ -1,6 +1,6 @@
 // Finds what past imports and merges got wrong, and says what would put it right. It only reads: the result is a list
 // for a person to approve (Stage 3, 31 Dec 2026; run with scripts/stage3/plan.ts). Pure module.
-import { londonDay, londonStartMinutes, sameBuilding, comparePerformance, isFixture, NEAR_DUPLICATE_MINUTES, ownRef, placeOn, sameSource, productOf, saysTwoShows, titleRelation, type Listing } from './performanceIdentity.ts'
+import { londonDay, londonStartMinutes, sameBuilding, comparePerformance, isFixture, isMatch, NEAR_DUPLICATE_MINUTES, ownRef, placeOn, sameSource, productOf, saysTwoShows, titleRelation, type Listing } from './performanceIdentity.ts'
 import { hasSeveral } from './feedReconcile.ts'
 import { isNotAShow } from './feedImportRules.ts'
 import { isPackageOrClassTitle } from './eventTitles.ts'
@@ -12,10 +12,13 @@ export interface SnapEvent {
   id: string; title: string; slug: string; source: string | null; source_url: string | null; ticketmaster_id: string | null
   status: string; start_date: string; doors?: string | null; merged_into: string | null; is_addon: boolean; venue: VenueLike
   goneFromTicketmaster: boolean
+  /** Filed under sport here or by its seller. */
+  sport?: boolean
 }
 export interface SnapOffer { provider: 'see_tickets' | 'gigsberg' | 'stubhub'; id: string; name: string; start: string; venue: VenueLike; act: string | null; url: string; eventId: string | null; state: string; inventory?: string | null
   /** The feed's own words back up a start after 10.45pm ("11PM - 6AM"). */
-  lateTimeBacked?: boolean }
+  lateTimeBacked?: boolean
+  sport?: boolean }
 export type RepairKind = 'attach-offer' | 'move-offer' | 'add-session' | 'unmerge' | 'merge' | 'check-cancellation' | 'take-off' | 'show-again' | 'second-offer' | 'review'
 export interface Repair {
   kind: RepairKind; source: string; event?: string; offer?: string; into?: string; why: string; text: string
@@ -25,8 +28,8 @@ export interface Repair {
 
 const LIVE = new Set(['upcoming', 'on_sale', 'sold_out'])
 export const sourceOf = (s: string | null): Source => !s ? 'ticketmaster' : s === 'see_tickets' || s === 'gigsberg' || s === 'stubhub' || s === 'organiser' ? s : /_council$/.test(s) ? 'council' : s === 'import' ? 'person' : 'spektrix'
-const listing = (e: SnapEvent): Listing => ({ title: e.title, start: e.start_date, venue: e.venue, ref: ownRef(e), doors: e.doors ?? null })
-const offerListing = (o: SnapOffer): Listing => ({ title: o.name, start: o.start, venue: o.venue, ref: { provider: o.provider, source: o.provider, id: o.id }, acts: o.act ? [o.act] : [] })
+const listing = (e: SnapEvent): Listing => ({ title: e.title, start: e.start_date, venue: e.venue, ref: ownRef(e), doors: e.doors ?? null, sport: !!e.sport })
+const offerListing = (o: SnapOffer): Listing => ({ title: o.name, start: o.start, venue: o.venue, ref: { provider: o.provider, source: o.provider, id: o.id }, acts: o.act ? [o.act] : [], sport: !!o.sport })
 const hhmm = (iso: string) => { const m = londonStartMinutes(iso); return m === null ? 'no time' : `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}` }
 const say = (e: { title: string; start_date: string; venue: VenueLike }) => `${e.title} | ${e.venue.name} | ${londonDay(e.start_date)} ${hhmm(e.start_date)}`
 
@@ -96,7 +99,7 @@ export function planOffers(offers: SnapOffer[], events: SnapEvent[], hides: Set<
     // A page exists for that day at another time. Only the seller's own two performances (or an hour in the title) prove a
     // second one; two sites giving two times may be doors and start, or a mistake.
     else if (p.verdict === 'none' && now && londonDay(now.start_date) === day && !saysTwoShows(o.name, now.title) && !hasSeveral(row, others.filter(x => x.provider === o.provider).map(offerListing))) out.push({ kind: 'review', source: o.provider, offer: o.id, event: now.id, why: 'another time than the page; this seller lists one performance', text: `${text} -> on ${say(now)}` })
-    else if (p.verdict === 'none' && now && isFixture(o.name) && isFixture(now.title) && !saysTwoShows(o.name, now.title)) out.push({ kind: 'review', source: o.provider, offer: o.id, event: now.id, why: 'a match on another day: it moved, and one of us is out of date', text: `${text} -> on ${say(now)}` })
+    else if (p.verdict === 'none' && now && [offerListing(o), listing(now)].some(isMatch) && isFixture(o.name, true) && isFixture(now.title, true) && !saysTwoShows(o.name, now.title)) out.push({ kind: 'review', source: o.provider, offer: o.id, event: now.id, why: 'a match on another day: it moved, and one of us is out of date', text: `${text} -> on ${say(now)}` })
     else if (p.verdict === 'none' && o.inventory !== 'no_inventory' && !isNotAShow(o) && !isPackageOrClassTitle(o.name) && productOf(o.name) === 'show') {
       const at = londonStartMinutes(o.start), doubt = at === null ? 'the feed gives no start time' : at >= LATE_MINUTES && !o.lateTimeBacked && !lateVenues.has(venueWord(o)) ? 'a start this late, and nothing in the feed\'s text backs it up' : null
       if (doubt) out.push({ kind: 'review', source: o.provider, offer: o.id, event: now?.id, why: `missing session, but ${doubt}`, text })

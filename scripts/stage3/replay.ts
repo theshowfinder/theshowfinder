@@ -18,13 +18,13 @@ const LIVE = ['upcoming', 'on_sale', 'sold_out']
 const root = (id: string | null) => { let e = byId.get(id ?? ''); for (let i = 0; e?.merged_into && i < 5; i++) e = byId.get(e.merged_into); return e }
 const offers = read<SnapOffer[]>('offers').filter(o => o.state !== 'rejected' && o.inventory !== 'no_inventory' && !isNotAShow(o) && productOf(o.name) === 'show')
 const days = offers.filter(o => multiDayStem(o.name)).length   // days of a festival or test match: one page on purpose, folded by multiDay.ts
-const rowOf = (o: SnapOffer): FeedRow => ({ ref: { provider: o.provider, source: o.provider, id: o.id }, url: o.url, title: o.name, start: o.start, venue: o.venue, acts: o.act ? [o.act] : [] })
+const rowOf = (o: SnapOffer): FeedRow => ({ ref: { provider: o.provider, source: o.provider, id: o.id }, url: o.url, title: o.name, start: o.start, venue: o.venue, acts: o.act ? [o.act] : [], sport: !!o.sport })
 let held: HeldPerformance[] = raw.filter(e => !e.merged_into && !e.is_addon).map(e => {
   const status = LIVE.includes(e.status!) ? 'live' as const : e.status === 'postponed' ? 'postponed' as const : 'cancelled' as const
   const own = ownRef({ id: e.id, source: e.source, source_url: e.source_url, ticketmaster_id: e.ticketmaster_id, slug: e.slug })
   // A seller-made page is known to the catalogue by its row, which is attached below: not twice under two ids.
   const seller = own && ['see_tickets', 'gigsberg', 'stubhub'].includes(own.provider)
-  return { id: e.id, title: e.title!, start: e.start_date!, venue: place(e.venue_id), ref: seller ? null : own, status, offers: own && !seller ? [{ ref: own, url: e.source_url ?? '' }] : [], doors: e.doors_time, claims: own && !seller ? [{ source: own.provider, from: refKey(own), said: status, since: '2026-12-30', via: 'feed' as const }] : [] }
+  return { id: e.id, title: e.title!, start: e.start_date!, venue: place(e.venue_id), ref: seller ? null : own, status, offers: own && !seller ? [{ ref: own, url: e.source_url ?? '' }] : [], doors: e.doors_time, sport: e.category === 'sports', claims: own && !seller ? [{ source: own.provider, from: refKey(own), said: status, since: '2026-12-30', via: 'feed' as const }] : [] }
 })
 const page = new Map(held.map(h => [h.id, h]))
 for (const p of ['see_tickets', 'gigsberg', 'stubhub'] as Provider[]) {

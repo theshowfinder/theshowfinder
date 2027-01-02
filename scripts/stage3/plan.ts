@@ -11,7 +11,7 @@ const venues = new Map(read<Array<{ id: string; name: string; city: string; post
 const place = (id: string | null) => { const v = venues.get(id ?? ''); return venues.get(v?.dup ?? '') ?? v ?? { id: null, name: null } }
 const events: SnapEvent[] = read<Raw[]>('events').map(e => ({
   id: e.id, title: e.title!, slug: e.slug!, source: e.source, source_url: e.source_url, ticketmaster_id: e.ticketmaster_id, status: e.status!, start_date: e.start_date!, doors: e.doors_time,
-  merged_into: e.merged_into, is_addon: !!e.is_addon, venue: place(e.venue_id), goneFromTicketmaster: !!e.gone,
+  merged_into: e.merged_into, is_addon: !!e.is_addon, venue: place(e.venue_id), goneFromTicketmaster: !!e.gone, sport: e.category === 'sports',
 }))
 const offers = read<SnapOffer[]>('offers')
 const timed = <T>(name: string, fn: () => T): T => { const t = performance.now(); const r = fn(); console.log(name.padEnd(12), `${Math.round(performance.now() - t)} ms`); return r }

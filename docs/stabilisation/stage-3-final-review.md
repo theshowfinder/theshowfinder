@@ -5,17 +5,16 @@ Branch `data/stage-3-final-review`, 2 January 2027. From the live release `335a6
 ## What is in it
 
 - The merge had no conflicts. Both sides had changed one file, `tests/release/smoke.mjs`, in different places. The sitemap release is in it byte for byte, and its checks run with the Stage 3 ones.
-- Two changes on top of `90ca79c`, both found by running the imports again:
+- Corrections on top of `90ca79c`, the first two found by running the imports again, then tightened after the review of `af13cdf`:
 
-**1. A council that moves a show to a new page.** Exeter, Brighton and Aberdeen do this every week. Today the live import cancels the old row (its page is gone) and adds the new page: 68 shows from 29 November to 1 January came back that way. `90ca79c` would have treated the old row as a cancellation and refused the new page, so the show would have stayed off the site. Now, only when the old page is gone or leads to the new one:
-  - a show still on here keeps its row and address, and takes the new page's link;
-  - a row stored as cancelled **with no reason on record** is left as it is, and the new page is listed;
-  - a cancellation someone stated (the council, a seller, a person), a row a seller sells from, or an old page that still answers: unchanged, the show stays off;
-  - an old page that cannot be read: nothing is decided, and the new page is read again next time.
+**1. A council that moves a show to a new page.** Exeter, Brighton and Aberdeen do this every week. Before, the row kept a dead link.
+  - A show that is **on** here keeps its row and address and takes the new page's link, only if the old page is gone, or leads to the new one, **when asked in that run**. An old note in the page record that it was gone counts for nothing. A page that is back in the site's list, or answers, keeps its row. A page that does not answer decides nothing, and the new page is not recorded as read, so both are looked at again.
+  - The look keeps to robots.txt, the crawl delay, the run's time, and 20 pages a run. What is over the limit makes the run partial and comes first next time.
+  - A row stored as cancelled is **never** brought back or listed again by this. The stored data cannot say why it was cancelled: for both Exeter shows (Melanie Baker, Allie Bailey) the page record said "event", not "gone", when the live import cancelled them. They are reported for a person, by name, with both addresses.
 
-  Checked on the real site: with the data of 31 December, both Exeter shows (Melanie Baker, Allie Bailey) are listed from their new pages. Liverpool had two such moves on 2 January.
+**2. Who cancelled it.** A source that says "cancelled" about a row already stored as cancelled with no reason is now put on record, marked as confirming it. It counts as no new cancellation and uses none of the limit. Who decided it first stays unknown, so that source cannot undo it alone. A higher source that confirms a lower one's cancellation takes over the record; a lower source never touches a higher one's.
 
-**2. A play with a "V" in its name** (*Derek V Derek: Matinee*) was taken for a match, which is played once, so its second performance was refused.
+**3. What counts as a match.** "A v B" alone no longer does. It needs the sport or competition named, a team on both sides, or a source that files it under sport. On the 2,247 real listings with a "v" that the old rule took for matches, it keeps 2,174; the rest are plays, club nights, tribute acts and a few StubHub boxing nights not filed under sport, which follow the ordinary rules. *Derek V Derek* keeps both its performances.
 
 ## Checked again
 
@@ -23,9 +22,9 @@ Branch `data/stage-3-final-review`, 2 January 2027. From the live release `335a6
 |---|---|
 | Shared matching rules | Unit tests and the real importers. No performance id is shared by two events, except four StubHub matches listed under their old and new dates (known) |
 | Failed reads | Theatres and councils: a failed, empty or partial read cancels nothing, and the run says so |
-| Cancellations hold | No import, second run or half feed lists a cancelled show again. The Hear'Say & Liberty X tests pass for the planner; the live feed import still fails them (BL-03a, BL-21), which is Stage 3C |
+| Cancellations hold | No theatre or council import, second run or half feed lists a cancelled show again. The Hear'Say & Liberty X tests pass for the planner; the live feed import still fails them (BL-03a, BL-21), which is Stage 3C |
 | Performance times | Matinee and evening, two theatres, doors and start, no time given, late starts |
-| Migration 157 | 8 tests on a real Postgres. Production's six functions and the view were read again on 2 January: still the ones tested. The value is not there yet |
+| Migration 157 | 8 tests on a real Postgres. The file is now one transaction that first compares the live definitions of six functions and the view with the tested ones, and undoes everything if one differs or the result is wrong. Read again on 2 January, 11:46 UTC: all seven match. The value is not there yet |
 
 ## Imports, report-only, 2 January
 
@@ -50,7 +49,7 @@ The real importers on the real sources, with a copy of today's data in memory. N
 
 The 8 that failed are yorkshire.com (6), Glasgow and the British Library: they do not give their list to this workspace. Glasgow fails in production too.
 
-Most sources ran before the second change above. It affects two events, both in Exeter, which was run again after it.
+All 50 sources and the three theatres were run again with the corrected code: the same proposals, line for line, and nothing written. Two rows had moved pages (Liverpool) and were followed. With the data of 31 December, Exeter's two shows are reported for a person, not listed.
 
 ## Repair plan, 2 January
 
@@ -69,14 +68,16 @@ Most sources ran before the second change above. It affects two events, both in 
 | Second offer | 17 | 15 |
 | A person decides | 1,224 | 1,202 |
 
-Of the 19 cancellations no longer on the list, 17 have passed and 2 came back from a new page (above). The new separation is Brooke Combe's matinee, joined to her evening show by the live merge job since 31 December.
+The corrections after the review changed none of these lines.
+
+Of the 19 cancellations no longer on the list, 17 have passed and 2 were listed again by the live import on 1 January (Exeter, above). The new separation is Brooke Combe's matinee, joined to her evening show by the live merge job since 31 December.
 
 ## Release order
 
 1. Independent review and GitHub check of this branch.
 2. Fast-forward `main` to it. No data changes; the imports begin to follow the new rules on their next run.
 3. Check live: the sitemap, a cancelled, a postponed and a sold-out show, and the first theatre and council runs.
-4. Only then migration 157, by hand, after approval. It is additive, and it stops without changing anything if a definition is not the expected one. Its last line must read `value_added 1`, `true`, `true`, `true`, `0`. Merging cannot apply it: nothing in the release runs it.
+4. Only then migration 157, by hand, after approval, the whole file at once. It checks the fingerprints itself as its first step. Its last line must read `value_added 1`, `true`, `true`, `true`, `0`. Merging cannot apply it: nothing in the release runs it.
 5. Check that free and paid booking still work.
 6. Stage 3C. Nothing writes "unlisted" until steps 4 and 5 are done.
 
@@ -85,7 +86,8 @@ Undo for step 2: Instant Rollback in Vercel to `335a6a6`, before step 4. After s
 ## Remaining risks
 
 - **Fewer cancellations, more stale pages.** A council event whose page is gone stays listed until its date, unless the council gives it a new page. "Unlisted" solves that, in a later branch.
-- **A new page with a changed title, venue or time** is a question, not a move. If the old row was wrongly cancelled, the show stays off until a person looks.
+- **Shows wrongly cancelled before this release stay off until a person looks.** The live import brings some back by accident when the council gives them a new page (68 since 29 November). After release those are reported instead. 191 council rows are in this group, all in the plan under "check a cancellation". New ones no longer arise, because a vanished page no longer cancels.
+- **A new page with a changed title, venue or time** is a question, not a move.
 - **The live merge job, feed import, matchers and facts check still use their own rules** (BL-03a, 05, 06, 12, 15, 16, 18, 19, 21). Until 3C and 3D they can join or relist shows wrongly, as now.
 - **The repair plan ages.** It must be made again just before any repair is approved.
 - The council tests read at most 25 pages a site; the larger sites have thousands due.

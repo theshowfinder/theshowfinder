@@ -16,7 +16,25 @@
 -- fees and who may call them. confirm_paid_order and void_ticket_order do not look at the event, so orders already made are
 -- untouched. Tested on a real Postgres in tests/release/migration-157.test.ts.
 --
--- Applied as edits to the live definitions; refuses to run if they are not the expected ones.
+-- One transaction: run the whole file at once. Its first step compares the live definitions with the ones that were
+-- reviewed and tested (fingerprints below), so nothing can change between the check and the edits. If one differs, or the
+-- result is not what it should be, everything is undone and the message says which.
+begin;
+
+do $$
+declare want jsonb := '{
+  "show_series_key": "66182bac2be5b32ab4cf759a26bbe3f9", "onsale_reissued_ids": "6b0a4040f061645949dd54de55d0a0b8",
+  "claim_free_tickets": "841ae524437fe04a68fe3037bb2f232e", "reserve_paid_tickets": "d3da408cfcc2d3404b7b86462a3c64f4",
+  "confirm_paid_order": "e0b248dacc7eb3ddd4f93dcbc4a7cf0e", "void_ticket_order": "19d71cf581c69503c65b91be21650255"}';
+  r record;
+begin
+  if exists (select 1 from pg_enum e join pg_type t on t.oid = e.enumtypid where t.typname = 'event_status' and e.enumlabel = 'unlisted') then return; end if;   -- already applied
+  for r in select key as name, value as md5, (select string_agg(md5(p.prosrc), ',') from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname = key) as live from jsonb_each_text(want) loop
+    if r.live is distinct from r.md5 then raise exception 'migration 157: % is not the reviewed definition (%); nothing changed', r.name, coalesce(r.live, 'missing'); end if;
+  end loop;
+  if md5(pg_get_viewdef('public.link_venue_targets'::regclass, true)) <> '33fb47f5f914addbf3a567c749eca554' then raise exception 'migration 157: link_venue_targets is not the reviewed definition; nothing changed'; end if;
+end $$;
+
 alter type public.event_status add value if not exists 'unlisted';
 
 do $$
@@ -49,6 +67,17 @@ end $$;
 
 -- Same access as before: the view is read by the server only.
 grant select on public.link_venue_targets to service_role;
+
+do $$
+begin
+  if position('unlisted' in pg_get_viewdef('public.link_venue_targets'::regclass)) = 0
+    or position('unlisted' in pg_get_functiondef('public.onsale_reissued_ids'::regproc)) = 0
+    or (select count(*) from pg_proc where oid in ('public.claim_free_tickets(uuid,text,text,integer)'::regprocedure, 'public.reserve_paid_tickets(uuid,text,text,integer,text)'::regprocedure)
+          and position($r$e.status::text not in ('upcoming', 'on_sale', 'sold_out')$r$ in prosrc) > 0) <> 2
+  then raise exception 'migration 157: the result is not as expected; nothing changed'; end if;
+end $$;
+
+commit;
 
 -- Check: 'unlisted' is there, the definitions are the new ones, and no event uses it.
 select (select count(*) from pg_enum e join pg_type t on t.oid = e.enumtypid where t.typname = 'event_status' and e.enumlabel = 'unlisted') as value_added,

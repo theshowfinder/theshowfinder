@@ -77,7 +77,7 @@ export interface SpektrixVenueReport {
     notStated: string[]     // shows we hold whose permission flag is missing: left as they are
   }
   /** Report-only runs: everything a live run would write, one line each. */
-  plan?: Array<{ action: 'add' | 'update' | 'cancel' | 'back on' | 'hide' | 'remove link' | 'restore'; show: string; id?: string; detail: string }>
+  plan?: Array<{ action: 'add' | 'update' | 'cancel' | 'confirm' | 'back on' | 'hide' | 'remove link' | 'restore'; show: string; id?: string; detail: string }>
   notListed: Array<{ show: string; reason: string }>
   permissionNote?: string
   error?: string
@@ -207,10 +207,10 @@ async function importVenue(db: Loose, cfg: SpektrixVenueConfig, dry: boolean, no
       const c = statusChange(row, 'cancelled', who, stamp)
       if (c.held) { report.sellerConflicts.push(`${line(row)} (${c.why})`); continue }
       if (!c.write) { report.unchanged++; continue }
-      if (cancels >= MAX_CANCEL_PER_RUN) { report.notAttempted++; continue }
-      cancels++
+      if (!c.confirms && cancels >= MAX_CANCEL_PER_RUN) { report.notAttempted++; continue }
+      if (!c.confirms) cancels++
       const { error } = dry ? { error: null } : await db.from('events').update({ ...c.write, last_synced_at: stamp }).eq('id', row.id)
-      if (error) report.writeFailures.push({ show: line(row), why: error.message }); else { would('cancel', line(row), 'the theatre says cancelled', row.id); report.cancelled++; report.written++ }
+      if (error) report.writeFailures.push({ show: line(row), why: error.message }); else { would(c.confirms ? 'confirm' : 'cancel', line(row), 'the theatre says cancelled', row.id); if (!c.confirms) report.cancelled++; report.written++ }
     }
 
     const plan = planShow(cfg, ev, instances, pageUrls, now)
@@ -245,7 +245,7 @@ async function importVenue(db: Loose, cfg: SpektrixVenueConfig, dry: boolean, no
         continue
       }
       const dayStart = startOfUkDayIso(Date.parse(p.startUtc)), label = `${p.title} ${whenUk(p.startUtc)}`
-      const { data: others, error: othersError } = await db.from('events').select('id, title, start_date, doors_time, status, source, source_url, ticketmaster_id, slug')
+      const { data: others, error: othersError } = await db.from('events').select('id, title, start_date, doors_time, category, status, source, source_url, ticketmaster_id, slug')
         .eq('venue_id', venue.id).is('merged_into', null).gte('start_date', dayStart).lt('start_date', new Date(Date.parse(dayStart) + 26 * 3_600_000).toISOString())
       if (othersError) { report.writeFailures.push({ show: label, why: `could not check for a copy: ${othersError.message}` }); continue }
       // The same performance, by the shared rules. Another show in the room at that hour is no reason to leave this one out.

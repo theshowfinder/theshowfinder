@@ -108,14 +108,14 @@ export interface SourceStats {
   heldOff?: number        // what the page says conflicts with a status we hold, which stands. For a person
   sellerCancelled?: number // not added: its seller has cancelled it
   moved?: number          // the site gave a show we hold a new page: same row, new link
-  relisted?: number       // the same, for a row stored as cancelled with no reason: listed from its new page, the old row left
+  confirmed?: number      // already stored as off with no reason: the page says so too, which is now on record
   outOfArea?: number      // listed here before, now too far from every city we cover: left as it is, for a person
   goneTitles: string[]
   performances?: number   // performances read from pages that list several (one row each)
   aliases?: number        // pages reached under a second address and skipped
 }
 
-export interface CouncilAction { action: 'add' | 'update' | 'status' | 'new venue'; title: string; start?: string; venue?: string; url?: string; detail: string }
+export interface CouncilAction { action: 'add' | 'update' | 'status' | 'confirm' | 'new venue'; title: string; start?: string; venue?: string; url?: string; detail: string }
 
 function sleep(ms: number) { return new Promise(r => setTimeout(r, ms)) }
 
@@ -321,7 +321,7 @@ async function heldCopy(db: DbClient, ev: ScrapedLocalEvent, source: LocalEventS
   for (let from = 0; ; from += 1000) {
     const { data, error } = await (db as unknown as Loose)
       .from('events')
-      .select('id, title, slug, start_date, doors_time, source, source_url, ticketmaster_id, status, venue:venues!inner(id, name, city, postcode, lat, lng), artists:event_artists(artist:artists(id, name))')
+      .select('id, title, slug, start_date, doors_time, category, source, source_url, ticketmaster_id, status, venue:venues!inner(id, name, city, postcode, lat, lng), artists:event_artists(artist:artists(id, name))')
       .ilike('venue.city', city).is('merged_into', null).gte('start_date', dayStart).lt('start_date', dayEnd).order('id').range(from, from + 999)
     if (error) throw new Error(`could not check for a copy: ${error.message}`)   // unknown is not "new"
     rows.push(...((data ?? []) as Row[]))
@@ -341,27 +341,32 @@ function mayTakeOff(stats: SourceStats, settings: Settings): boolean {
 const note = (stats: SourceStats, text: string) => { const l = (stats.notes ??= []); if (l.length < (stats.mode === 'live' ? 40 : 2000)) l.push(text.slice(0, 400)) }
 const speaker = (source: LocalEventSource, row: HeldRow): Speaker => ({ source: 'council', by: `council/${source.event_source}|${source.key}`, via: 'feed', sold: SELLER_LINKS.some(k => row[k]) })
 
+/** A change to cancelled or postponed. Recording who confirmed one that is already stored takes nothing off. */
+const takesOff = (row: HeldRow, w: { status: string }) => isStatedOff(w.status) && w.status !== row.status
 /** What the page's status means for the row: a write within the limit, or nothing. Conflicts are noted. */
 function decideRowStatus(row: HeldRow, says: string, source: LocalEventSource, stats: SourceStats, settings: Settings, now: string): StatusChange['write'] {
   const c = statusChange(row, says, speaker(source, row), now)
   if (c.held) { stats.heldOff = (stats.heldOff ?? 0) + 1; note(stats, `status conflict: ${row.title} ${whenUk(row.start_date)} (${row.id}): ${c.why}`); return null }
-  return c.write && isStatedOff(c.write.status) && !mayTakeOff(stats, settings) ? null : c.write
+  if (c.write && takesOff(row, c.write)) return mayTakeOff(stats, settings) ? c.write : null
+  if (c.write && isStatedOff(c.write.status)) stats.confirmed = (stats.confirmed ?? 0) + 1
+  return c.write
 }
 
 const SELLER_LINKS = ['tickets_url', 'see_tickets_affiliate_url', 'gigsberg_affiliate_url', 'stubhub_url', 'ttd_url'] as const
-/** Stored as off, nobody is on record as saying so, and no seller sells from it: what this import did until now when a page went. */
-const offWithoutReason = (row: HeldRow) => row.status === 'cancelled' && !row.details?.status_said && !SELLER_LINKS.some(k => row[k])
-
+const MAX_MOVE_CHECKS = 20   // old pages asked about in one run
 /**
- * A page lists a performance we already hold from another page of the same site. Exeter, Brighton and Aberdeen give a show a
- * new page every week: 68 shows from 29 November to 1 January. Only the old page being gone, or leading to the new one, says
- * it moved. A page that does not answer says nothing.
+ * A page lists a performance that is on here, from another page of the same site. Exeter, Brighton and Aberdeen give shows
+ * new pages every week. It moved only if the old page is gone, or leads to the new one, when asked NOW: an old note that it
+ * was gone proves nothing (pages come back), and neither does a page that does not answer. A page still in the site's list
+ * is read on its own turn. The look keeps to robots.txt, the crawl delay, the run's time and a limit of its own.
  */
-async function pageMoved(row: HeldRow, to: string, ledger: Map<string, LedgerRow>, listed: Set<string>, pause: number): Promise<'yes' | 'no' | 'unread'> {
+async function pageMoved(row: HeldRow, to: string, ask: { listed: Set<string>; robots: RobotsRules; pause: number; deadline: number; left: number }): Promise<'yes' | 'no' | 'unread' | 'barred' | 'later'> {
   const page = row.source_url.split('#')[0], path = (u: string) => u.split(/[#?]/)[0].replace(/\/+$/, '')
-  if (ledger.get(page)?.state === 'gone') return 'yes'
-  if (listed.has(page)) return 'no'   // still in the site's list: it is read on its own turn
-  await sleep(pause)
+  if (ask.listed.has(page)) return 'no'
+  if (!robotsAllows(ask.robots, pathOf(page))) return 'barred'
+  if (ask.left <= 0 || Date.now() + ask.pause > ask.deadline) return 'later'
+  ask.left--
+  await sleep(ask.pause)
   const res = await fetchWithStatus(page)
   if (res.status === 404 || res.status === 410) return 'yes'
   if (!res.body) return 'unread'
@@ -421,12 +426,12 @@ async function writeLocalEvent(db: DbClient, ev: ScrapedLocalEvent, source: Loca
     if (!changed.length && !status) stats.unchanged = (stats.unchanged ?? 0) + 1
     if (dry) {
       if (changed.length) stats.plan?.push({ action: 'update', ...at, detail: `${row.id}: ${changed.join(', ')}` })
-      if (status) stats.plan?.push({ action: 'status', ...at, detail: `${row.id}: ${row.status} to ${status.status}` })
+      if (status) stats.plan?.push({ action: status.status === row.status ? 'confirm' : 'status', ...at, detail: `${row.id}: ${row.status} to ${status.status}` })
       return 'written'
     }
     // The status is written only when it changes: a listing's "on" does not take back a seller's "sold out".
     const { error } = await loose.from('events').update({ ...fields, ...times, ...(status ?? {}) }).eq('id', row.id)
-    if (error && status && isStatedOff(status.status)) stats.cancelled--
+    if (error && status && takesOff(row, status)) stats.cancelled--
     return error ? fail(error.message) : 'written'
   }
   if (dry) { stats.plan?.push({ action: 'add', ...at, detail: source.event_source }); return 'written' }
@@ -549,7 +554,8 @@ async function refreshSource(db: DbClient, source: LocalEventSource, settings: S
   const queued = new Map<string, number>()   // by address: rows written this run, so two pages never write one row
   const refreshed = new Set<string>()   // event rows written this run (not re-checked again below)
   const discovered = new Set(found.entries.map(e => e.url))
-  let knownChecked = 0, knownGone = 0
+  let knownChecked = 0, knownGone = 0, movesLeft = 0
+  const ask = { listed: discovered, robots, pause, deadline, left: Math.min(MAX_MOVE_CHECKS, maxPages) }
   for (let i = 0; i < toFetch.length; i += concurrency) {
     if (Date.now() > deadline) { stats.stoppedEarly = true; break }
     const batch = toFetch.slice(i, i + concurrency)
@@ -618,14 +624,22 @@ async function refreshSource(db: DbClient, source: LocalEventSource, settings: S
           let into = row
           const copy: CopyAnswer = row ? { kind: 'new' } : inRun.kind !== 'new' ? inRun : await heldCopy(db, ev, source, city, sameDay(ev))
           const what = `${ev.title} | ${ev.venueName} | ${whenUk(ev.startDate)} | ${ev.sourceUrl}`
-          const old = copy.kind === 'listed' || copy.kind === 'off' ? [...held.values()].find(r => r.id === copy.copy.id) : undefined
-          const gone = old && (copy.kind === 'listed' || offWithoutReason(old)) ? await pageMoved(old, ev.sourceUrl, ledger, discovered, pause) : 'no'
-          if (gone !== 'no') refreshed.add(old!.source_url)   // asked, or settled: not asked again below
-          if (gone === 'unread') { failed = true; stats.unclear = (stats.unclear ?? 0) + 1; note(stats, `not decided, the old page could not be read: ${what} (${old!.source_url})`); continue }
-          if (gone === 'yes' && copy.kind === 'listed') { into = old; stats.moved = (stats.moved ?? 0) + 1; note(stats, `new page for a show we hold: ${what} (${old!.id}, was ${old!.source_url})`) }
-          else if (gone === 'yes') { stats.relisted = (stats.relisted ?? 0) + 1; note(stats, `listed from its new page: ${what} (${old!.id} was stored as ${old!.status} with no reason; its page is gone)`) }
-          else if (copy.kind === 'listed') { stats.duplicates++; continue }
-          else if (copy.kind === 'off') { stats.sellerCancelled = (stats.sellerCancelled ?? 0) + 1; note(stats, `not added, ${copy.why}: ${what} (${copy.copy.label})`); continue }
+          if (copy.kind === 'listed') {
+            const old = [...held.values()].find(r => r.id === copy.copy.id), moved = old ? await pageMoved(old, ev.sourceUrl, ask) : 'no'
+            if (moved === 'later') { failed = true; movesLeft++; continue }
+            if (moved === 'unread') { failed = true; refreshed.add(old!.source_url); stats.unclear = (stats.unclear ?? 0) + 1; note(stats, `not decided, the old page could not be read: ${what} (${old!.source_url})`); continue }
+            if (moved === 'barred') note(stats, `not decided, robots.txt asks us not to read the old page: ${what} (${old!.source_url})`)
+            if (moved !== 'yes') { stats.duplicates++; continue }
+            into = old; refreshed.add(old!.source_url); stats.moved = (stats.moved ?? 0) + 1
+            note(stats, `new page for a show we hold: ${what} (${old!.id}, was ${old!.source_url})`)
+          }
+          if (copy.kind === 'off') {
+            // Our own row, off with no reason on record: this site's page may have gone, or the show may really be off. The
+            // stored row does not say which, and a listings page is no proof that it is back. A person decides.
+            const own = [...held.values()].find(r => r.id === copy.copy.id)
+            if (own && !own.details?.status_said) { stats.needsReview = (stats.needsReview ?? 0) + 1; note(stats, `not added, stored as ${own.status} with no reason on record, and the site now lists it on another page: ${what} (${own.id}, ${own.source_url})`); continue }
+            stats.sellerCancelled = (stats.sellerCancelled ?? 0) + 1; note(stats, `not added, ${copy.why}: ${what} (${copy.copy.label})`); continue
+          }
           if (copy.kind === 'review') { stats.needsReview = (stats.needsReview ?? 0) + 1; note(stats, `not added, ${copy.why}: ${what} (${copy.copies.slice(0, 3).map(c => c.label).join(' / ')})`); continue }
           const did = await writeLocalEvent(db, ev, source, city, into, stats, settings)
           if (did === 'written') { stats.events++; refreshed.add(ev.sourceUrl) } else if (did === 'error') failed = true
@@ -646,7 +660,7 @@ async function refreshSource(db: DbClient, source: LocalEventSource, settings: S
     await sleep(pause)
   }
 
-  stats.notAttempted = Math.max(0, due - stats.fetched)
+  stats.notAttempted = Math.max(0, due - stats.fetched) + movesLeft
   stats.unseenLeft = found.entries.filter(e => !ledger.has(e.url) && !written.has(e.url)).length
 
   // Events the site no longer lists at all (only trusted when the whole list was read this run).
@@ -726,12 +740,12 @@ async function verifyEvents(
     // A rescheduled event keeps its row; only its date moves (keptTimes says when a time we resolved stays).
     const times: { start_date?: string } = isStatedOff(ev.status) ? {} : keptTimes(row, ev.startDate, stats)
     if (dry) {
-      if (status) stats.plan?.push({ action: 'status', title: row.title, start: row.start_date, url: row.source_url, detail: `${row.id}: ${row.status} to ${status.status}` })
+      if (status) stats.plan?.push({ action: status.status === row.status ? 'confirm' : 'status', title: row.title, start: row.start_date, url: row.source_url, detail: `${row.id}: ${row.status} to ${status.status}` })
       if (times.start_date && Date.parse(times.start_date) !== Date.parse(row.start_date)) stats.plan?.push({ action: 'update', title: row.title, start: row.start_date, url: row.source_url, detail: `${row.id}: start_date ${whenUk(row.start_date)} to ${whenUk(times.start_date)}` })
       continue
     }
     const { error } = await loose.from('events').update({ ...times, ...(status ?? {}), last_synced_at: nowIso }).eq('id', row.id)
-    if (error) { stats.writeErrors = (stats.writeErrors ?? 0) + 1; if (status && isStatedOff(status.status)) stats.cancelled-- }
+    if (error) { stats.writeErrors = (stats.writeErrors ?? 0) + 1; if (status && takesOff(row, status)) stats.cancelled-- }
   }
   return out
 }

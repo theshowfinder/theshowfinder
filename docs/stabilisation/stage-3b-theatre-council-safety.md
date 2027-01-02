@@ -16,7 +16,7 @@
 | A council page lists a show its seller cancelled | Added as a new page | Not added, counted |
 | Another show in the building within ten minutes | This one was left out, whatever its title | Judged by the shared rules: the same show is not repeated, another show is listed, a doubtful one is reported |
 | Two council pages with one title and date | The second was dropped, whatever its venue or time | Compared by building and start: matinee, evening and another theatre are each kept |
-| A council gives a show a new page | Old row cancelled, a second row added | Same row, new link. An old row cancelled with no reason is left, and the new page is listed (2 January) |
+| A council gives a show a new page | Old row cancelled, a second row added | Same row, new link, once the old page is seen to be gone. If the old row is stored as cancelled, nothing is listed and a person is told (2 January) |
 | A page now leads to another page (another date, another show) | The row took that page's date | Left as it is, reported (found in the live test run) |
 | A council page gives a day already gone for a show still to come | The show moved to that day and left the site | Not moved, reported |
 | The source says "cancelled" | Cancelled | Cancelled, with who said it and when (`details.status_said`) |
@@ -104,4 +104,4 @@ The real importers against the real sources, with an in-memory copy of our data 
 
 ## Tests
 
-`tests/release/theatre-council-safety.test.ts` (42), `src/lib/statusHold.test.ts` and `src/lib/copyCheck.test.ts`. BL-03b, 04, 13, 14 and 17 are now ordinary tests that block a release. The interrupted-run test cuts the import after each write in turn and checks the next run ends in the same place. The code was also broken on purpose in 18 places, the planner included, to check that the tests notice. Two were missed at first (the limit on hiding, and one id on two rows); both now have a test.
+`tests/release/theatre-council-safety.test.ts` (46), `src/lib/statusHold.test.ts` and `src/lib/copyCheck.test.ts`. BL-03b, 04, 13, 14 and 17 are now ordinary tests that block a release. The interrupted-run test cuts the import after each write in turn and checks the next run ends in the same place. The code was also broken on purpose in 18 places, the planner included, to check that the tests notice. Two were missed at first (the limit on hiding, and one id on two rows); both now have a test.

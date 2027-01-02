@@ -17,10 +17,23 @@ test('a listings page read again never undoes a cancellation, even its own', () 
   const c = change('cancelled', said(council.by), 'upcoming', council)
   assert.equal(c.write, null); assert.match(c.held ? c.why : '', /without proof/)
 })
-test('cancelled with no record of why: left alone, reported, and given no record by whoever repeats it', () => {
+test('cancelled with no record of why: an explicit "cancelled" is recorded as confirming it, and it still does not come back', () => {
   assert.equal(change('cancelled', null, 'upcoming').held, true)
-  for (const who of [theatre, council]) assert.deepEqual(change('cancelled', null, 'cancelled', who), { write: null, held: false })
+  for (const who of [theatre, council]) {
+    const c = change('cancelled', { promoter: 'X' }, 'cancelled', who)
+    assert.deepEqual(c, { write: { status: 'cancelled', details: { promoter: 'X', status_said: { said: 'cancelled', by: who.by, at, confirms: true } } }, held: false, confirms: true })
+    assert.equal(change('cancelled', c.write!.details, 'cancelled', who).write, null, 'once')
+    const back = change('cancelled', c.write!.details, 'upcoming', who); assert.ok(back.held && /not known/.test(back.why), 'who decided it first is unknown, so nobody undoes it here')
+  }
   assert.equal(change('postponed', null, 'cancelled').held, true)
+})
+test('confirming: a higher source takes over a lower one\'s record, a lower one never touches a higher one\'s', () => {
+  const up = change('cancelled', said(council.by), 'cancelled', theatre)
+  assert.deepEqual([up.write?.details.status_said, 'confirms' in up && up.confirms], [{ said: 'cancelled', by: theatre.by, at }, true])
+  for (const by of ['ticketmaster/ticketmaster', 'person/chris', 'spektrix/derby_theatre', 'something/new']) assert.deepEqual(change('cancelled', said(by), 'cancelled', council), { write: null, held: false }, by)
+  for (const by of ['person/chris', 'something/new']) assert.deepEqual(change('cancelled', said(by), 'cancelled', theatre), { write: null, held: false }, by)
+  const unknown = { status_said: { said: 'cancelled', by: council.by, at, confirms: true } }
+  assert.equal((change('cancelled', unknown, 'cancelled', theatre).write?.details.status_said as { confirms?: true }).confirms, true, 'still unknown who was first')
 })
 test('a listings site does not take off what a seller sells, or overrule a seller or a person', () => {
   assert.equal(change('upcoming', null, 'cancelled', { ...council, sold: true }).held, true)

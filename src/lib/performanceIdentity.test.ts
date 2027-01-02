@@ -99,6 +99,17 @@ describe('Wales v England rugby', () => {
     assert.equal(says(at('Wales v England', '2027-03-06', '16:40', ...S), at('Wales Women v England Women', '2027-04-10', '14:45', ...S)), 'different')
     assert.equal(says(at('Guinness Men\'s Six Nations: Wales v England', '2027-04-10', '14:45', ...S), at('Women\'s Six Nations: Wales v England', '2027-04-10', '14:45', ...S)), 'different')
   })
+  test('a play with a V in its name keeps both its performances; the same titles filed under sport are one match', () => {
+    const ref = (id: string): [Provider, string] => ['see_tickets', id]
+    for (const t of ['Derek V Derek', 'Dr Jekyll vs Mr Hyde']) {
+      const a = at(t, '2027-02-06', '15:00', 'Matthews Hall', 'Topsham', ref('1')), b = at(t, '2027-02-06', '19:00', 'Matthews Hall', 'Topsham', ref('2'))
+      assert.equal(comparePerformance(a, b).verdict, 'different', t)
+      const two = { ...a, start: at(t, '2027-02-06', '19:30', 'Matthews Hall', 'Topsham').start, ref: ref('1') && a.ref }
+      assert.equal(comparePerformance(two, b).verdict, 'different', `${t}: half an hour apart, one seller`)
+      assert.match(comparePerformance({ ...a, sport: true }, b).why, /played once/)
+    }
+    for (const t of ['Sheffield Steelers v Belfast Giants', 'Notts County v Barnsley']) assert.match(comparePerformance(at(t, '2027-02-06', '12:30', 'The Ground', 'Leeds', ref('1')), at(t, '2027-02-06', '17:30', 'The Ground', 'Leeds', ref('2'))).why, /played once/, t)
+  })
   test('one match at 14:45 and 16:45: a match is played once, so the time is in question', () => {
     const v = comparePerformance(at('Women\'s Six Nations: Wales v England', '2027-04-10', '16:45', ...S, ['council', '1']), at('Wales Women v England Women', '2027-04-10', '14:45', ...S, ['ticketmaster', '1']), { several: true })
     assert.equal(v.verdict, 'uncertain'); assert.match(v.why, /played once/)
@@ -124,8 +135,10 @@ describe('Twist Museum: products and times', () => {
 })
 test('a hospitality package is not the show', () => assert.equal(says(at('Oasis - VIP Hospitality Package', '2027-05-28', '17:00', 'Celtic Park', 'Glasgow'), at('Oasis', '2027-05-28', '17:00', 'Celtic Park', 'Glasgow')), 'different'))
 test('what counts as a match', () => {
-  for (const t of ['Wales v England', 'Fulham FC vs Sunderland AFC', 'Moses Itauma vs Arslanbek Makhmudov']) assert.ok(isFixture(t), t)
-  for (const t of ['Murder Trial Tonight V - Death in the Family', 'The Music of Zimmer vs Williams', 'Vivaldi', 'Derek V Derek: Matinee at Matthews Hall, Topsham']) assert.ok(!isFixture(t), t)
+  for (const t of ['Wales v England', 'Fulham FC vs Sunderland AFC', 'Sheffield Steelers v Belfast Giants', 'Notts County v Barnsley', 'Sky Bet League Two: Exeter City vs Gillingham', 'Rugby | Cardiff v Munster', 'Lancashire Lightning v Yorkshire, Roses T20', 'Six Nations - Italy V France']) assert.ok(isFixture(t), t)
+  // Two names prove nothing by themselves: a boxing night is a match when its seller files it under sport.
+  for (const t of ['Moses Itauma vs Arslanbek Makhmudov', 'Dubois V Parker']) { assert.ok(!isFixture(t), t); assert.ok(isFixture(t, true), t) }
+  for (const t of ['Murder Trial Tonight V - Death in the Family', 'The Music of Zimmer vs Williams', 'Vivaldi', 'Derek V Derek: Matinee at Matthews Hall, Topsham', 'Derek vs Derek', 'Dr Jekyll vs Mr Hyde', 'Miss Marple versus 2027', 'Bram Stoker Vs The Book Of Revelations', 'Bollywood vs Ol Skool', 'RNB VS Garage', 'Indie V Britpop - ft All 4 Indie & Britpop United', 'Hear\'Say vs Liberty X']) assert.ok(!isFixture(t), t)
 })
 
 describe('an id belongs to one source, and is kept exactly', () => {

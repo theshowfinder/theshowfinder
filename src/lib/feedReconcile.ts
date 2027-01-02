@@ -2,7 +2,7 @@
 // independent review). Pure module. Every importer is to go through this, so that: the seller's id decides update or
 // insert; one offer belongs to exactly one performance; a read speaks only for the source and productions it really
 // covered; and running it again, or again after stopping half-way, changes nothing more.
-import { comparePerformance, isFixture, londonDay, londonStartMinutes, NEAR_DUPLICATE_MINUTES, placeOn, refKey, sameBuilding, saysTwoShows, titleRelation, type Listing, type Provider, type ProviderRef } from './performanceIdentity.ts'
+import { comparePerformance, isFixture, isMatch, londonDay, londonStartMinutes, NEAR_DUPLICATE_MINUTES, placeOn, refKey, sameBuilding, saysTwoShows, titleRelation, type Listing, type Provider, type ProviderRef } from './performanceIdentity.ts'
 import { AUTHORITY, decideStatus, type Said, type StatusClaim } from './sourceAuthority.ts'
 
 type Stated = 'live' | 'sold_out' | 'cancelled' | 'postponed'
@@ -60,7 +60,7 @@ export function hasSeveral(row: Listing, sameDay: Listing[]): boolean {
 function sameMatchNearby(row: FeedRow, byDay: Map<string, HeldPerformance[]>): HeldPerformance | null {
   for (let d = -5; d <= 5; d++) {
     const day = londonDay(new Date(Date.parse(row.start) + d * 86_400_000).toISOString())
-    const hit = (byDay.get(day) ?? []).find(h => isFixture(h.title) && !saysTwoShows(row.title, h.title) && ['equal', 'contained'].includes(titleRelation(row.title, h.title, `${row.venue.city} ${row.venue.name}`)) && sameBuilding(row.venue, h.venue))
+    const hit = (byDay.get(day) ?? []).find(h => isFixture(h.title, true) && !saysTwoShows(row.title, h.title) && ['equal', 'contained'].includes(titleRelation(row.title, h.title, `${row.venue.city} ${row.venue.name}`)) && sameBuilding(row.venue, h.venue))
     if (hit) return hit
   }
   return null
@@ -199,7 +199,7 @@ export function reconcileFeed(read: FeedRead, held: HeldPerformance[]): FeedPlan
     if (p.page && taken.has(p.page.id)) { ask('this seller already has an offer on that page', [p.page]); continue }
     if (p.page) { taken.add(p.page.id); plan.changes.push({ kind: 'attach', id: p.page.id, row, why: p.why }); continue }
     if (p.verdict === 'uncertain') { ask(p.why, p.ids); continue }
-    const moved = isFixture(row.title) ? sameMatchNearby(row, byDay) : null
+    const moved = isMatch(row) ? sameMatchNearby(row, byDay) : null
     if (moved) { ask(`the same match is listed on ${londonDay(moved.start)}: moved, or another match?`, [moved]); continue }
     plan.changes.push({ kind: 'create', row })
     const day = londonDay(row.start), made: HeldPerformance = { ...row, id: `new:${refKey(row.ref)}`, offers: [{ ref: row.ref, url: row.url }], status: said }

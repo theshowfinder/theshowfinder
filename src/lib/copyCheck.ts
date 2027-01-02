@@ -17,8 +17,8 @@ export type CopyAnswer =
   | { kind: 'review'; copies: HeldCopy[]; why: string }   // could be the same: not added, and named for a person
 
 /** An event row as something to compare with. Its own source's id goes along, so two starts from one seller stay two. */
-export function copyOf(e: EventRefsInput & { title: string; start_date: string; doors_time?: string | null; status: string; venue: VenueLike; acts?: string[] }): HeldCopy {
-  return { id: e.id, title: e.title, start: e.start_date, doors: e.doors_time ?? null, venue: e.venue, acts: e.acts ?? [], ref: ownRef(e), status: e.status, label: `${e.title} | ${e.venue.name ?? ''} | ${whenUk(e.start_date)} | ${e.source ?? 'ticketmaster'} | ${e.status} | ${e.id}` }
+export function copyOf(e: EventRefsInput & { title: string; start_date: string; doors_time?: string | null; category?: string | null; status: string; venue: VenueLike; acts?: string[] }): HeldCopy {
+  return { id: e.id, title: e.title, start: e.start_date, doors: e.doors_time ?? null, venue: e.venue, acts: e.acts ?? [], sport: e.category === 'sports', ref: ownRef(e), status: e.status, label: `${e.title} | ${e.venue.name ?? ''} | ${whenUk(e.start_date)} | ${e.source ?? 'ticketmaster'} | ${e.status} | ${e.id}` }
 }
 
 /** `siblings`: the source's other performances, which show whether the day has more than one. */

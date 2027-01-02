@@ -33,7 +33,7 @@ It adds the value and changes four database objects:
 
 Sold out stays bookable on purpose: it means sold out at the outside seller, and an organiser's own tickets still sell, as now. Sales windows, capacity, limits, discount codes, fees and who may call the functions do not change. `confirm_paid_order` and `void_ticket_order` do not look at the show, so an order already made is still paid, ticketed and refundable.
 
-`tests/release/migration-157.test.ts` (8 tests) runs it on a real Postgres inside the release check, in one transaction, with the definitions production has today (checked by fingerprint). It covers free and paid checkout: success, refusal of unlisted, cancelled and postponed, sales window, capacity, limits, discount, and an order made before the show was unlisted. This needs one new development-only package, `@electric-sql/pglite`; it is not part of the site.
+`tests/release/migration-157.test.ts` (8 tests) runs it on a real Postgres inside the release check, as the one transaction it is, with the definitions production has today (the migration checks their fingerprints itself). It covers free and paid checkout: success, refusal of unlisted, cancelled and postponed, sales window, capacity, limits, discount, and an order made before the show was unlisted. This needs one new development-only package, `@electric-sql/pglite`; it is not part of the site.
 
 **The test found a fault in the version reviewed before:** replacing the view would have dropped its `security_invoker` setting. It is now kept.
 

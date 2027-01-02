@@ -76,7 +76,7 @@ describe('migration 157', () => {
   test('an order made before it is still paid for, ticketed and refundable after its show is unlisted', async () => {
     const t = await ticket('upcoming', { price: 2000 }), o = await paid(t.type), rights = () => one(`select array_agg(proacl::text order by proname) a from pg_proc where proname in ('claim_free_tickets', 'reserve_paid_tickets')`)
     const before = await rights(), view = await one(`select reloptions::text o, relacl::text a from pg_class where relname = 'link_venue_targets'`)
-    const res = await db.transaction(tx => tx.exec(M))   // one transaction, as the SQL editor runs it
+    const res = await db.exec(M)   // the file is one transaction itself
     check(res.at(-1)!.rows[0])
     assert.deepEqual(await rights(), before, 'who may call them is unchanged'); assert.deepEqual(await one(`select reloptions::text o, relacl::text a from pg_class where relname = 'link_venue_targets'`), view, 'the view keeps its options and access')
     await db.query(`update events set status = 'unlisted' where id = $1`, [t.event])
@@ -116,7 +116,15 @@ describe('migration 157', () => {
     const defs = () => one(`select string_agg(md5(prosrc), ',' order by proname) d from pg_proc where pronamespace = 'public'::regnamespace`)
     const a = await defs(); await db.exec(M.replace(/select \(select count[\s\S]*$/, '')); assert.deepEqual(await defs(), a)
     const other = await live(); await other.exec(`create or replace function claim_free_tickets(p_type uuid, p_name text, p_email text, p_qty integer) returns table(order_id uuid, access_token text) language plpgsql as $$ begin return; end $$`)
-    await assert.rejects(other.transaction(tx => tx.exec(M)), /claim_free_tickets.*status line not found/)
-    assert.equal(Number((await other.query<Row>(`select count(*) n from pg_enum where enumlabel = 'unlisted'`)).rows[0].n), 0, 'and leaves nothing half done')
+    const untouched = async (d: PGlite, why: RegExp, sql = M) => {
+      const look = async () => (await d.query<Row>(`select (select count(*) from pg_enum where enumlabel = 'unlisted') n, (select string_agg(md5(prosrc), ',' order by proname) from pg_proc where pronamespace = 'public'::regnamespace) f, md5(pg_get_viewdef('public.link_venue_targets'::regclass)) v`)).rows[0]
+      const was = await look(); assert.equal(Number(was.n), 0)
+      await assert.rejects(d.exec(sql), why); await d.exec('rollback'); assert.deepEqual(await look(), was, 'and leaves nothing half done')
+    }
+    await untouched(other, /claim_free_tickets is not the reviewed definition/)
+    // One it does not edit, but relies on; the view; and a failure at the very end, after every edit.
+    const pays = await live(); await pays.exec(`create or replace function void_ticket_order(p_order uuid, p_status text) returns boolean language sql as $$ select true $$`); await untouched(pays, /void_ticket_order is not the reviewed definition/)
+    const seen = await live(); await seen.exec(`alter view link_venue_targets rename to was; create view link_venue_targets as select * from was limit 5`); await untouched(seen, /link_venue_targets is not the reviewed definition/)
+    await untouched(await live(), /late failure/, M.replace(/\ncommit;/, `\ndo $x$ begin raise exception 'late failure'; end $x$;\ncommit;`))
   })
 })
