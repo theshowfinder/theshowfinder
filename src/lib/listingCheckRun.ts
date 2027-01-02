@@ -1,5 +1,5 @@
 // Server side of the daily listings check (rules in listingQuality.ts).
-// Reads every upcoming listing on the site, hides exact duplicates, records
+// Reads every upcoming listing on the site, records
 // anything doubtful for /admin/listing-check, and emails hello@ only when
 // something NEW needs a look.
 
@@ -11,7 +11,6 @@ import { resend, FROM_EMAIL } from '@/lib/resend'
 
 export interface ListingCheckResult {
   scanned: number
-  autoHidden: number
   openIssues: number
   newIssues: number
   emailed: boolean
@@ -31,21 +30,13 @@ export async function runListingCheck(): Promise<ListingCheckResult> {
 
   const rows = await fetchAllPages<QualityRow>((from, to) => db
     .from('listed_events_with_venue')
-    .select('id, title, start_date, venue_id, venue_name, price_from')
+    .select('id, title, start_date, venue_id, venue_name')
     .gte('start_date', runISO)
     .in('status', LIVE_EVENT_STATUSES)
     .order('id')
     .range(from, to) as unknown as PromiseLike<{ data: QualityRow[] | null; error: { message: string } | null }>)
 
-  const { autoHide, issues } = checkListings(rows)
-
-  for (let i = 0; i < autoHide.length; i += 500) {
-    const { error } = await db.from('listing_hides').upsert(
-      autoHide.slice(i, i + 500).map(h => ({ event_id: h.eventId, reason: h.reason, hidden_by: 'listing-check' })),
-      { onConflict: 'event_id', ignoreDuplicates: true },
-    )
-    if (error) throw new Error(`listing_hides: ${error.message} (has migration 124 been run?)`)
-  }
+  const { issues } = checkListings(rows)
 
   const { count: before } = await db.from('listing_quality_issues').select('id', { count: 'exact', head: true })
   const firstRun = (before ?? 0) === 0
@@ -73,7 +64,6 @@ export async function runListingCheck(): Promise<ListingCheckResult> {
     const lines = newOnes.slice(0, 20).map(n => `- ${KIND_LABEL[n.kind] ?? n.kind}: ${n.events?.title ?? '?'} (${n.events?.start_date?.slice(0, 10) ?? ''})\n  ${n.detail}\n  ${SITE}/events/${n.events?.slug ?? ''}`)
     const text = [
       `The daily listings check found ${newOnes.length} new listing${newOnes.length === 1 ? '' : 's'} that may not belong on the site.`,
-      autoHide.length ? `It also hid ${autoHide.length} exact duplicate${autoHide.length === 1 ? '' : 's'} automatically.` : '',
       '',
       ...lines,
       newOnes.length > 20 ? `\n...and ${newOnes.length - 20} more.` : '',
@@ -88,5 +78,5 @@ export async function runListingCheck(): Promise<ListingCheckResult> {
     else emailed = true
   }
 
-  return { scanned: rows.length, autoHidden: autoHide.length, openIssues: openCount ?? 0, newIssues: newOnes.length, emailed, firstRun }
+  return { scanned: rows.length, openIssues: openCount ?? 0, newIssues: newOnes.length, emailed, firstRun }
 }

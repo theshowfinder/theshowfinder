@@ -8,10 +8,9 @@ import type { HealthIssue } from './jobHealth.ts'
 export interface InvariantRule { key: string; label: string; fixedBy: string; severity: 'high' | 'medium' }
 
 export const INVARIANTS: InvariantRule[] = [
-  { key: 'seller_date_mismatch', label: 'seller listings linked to a show on a different date', fixedBy: 'facts check step 7', severity: 'high' },
-  { key: 'time_pairs_pending', label: 'shows with a seller time and a council time not yet turned into doors + start', fixedBy: 'facts check step 6', severity: 'medium' },
+  { key: 'seller_date_mismatch', label: 'seller listings linked to a show on a different date', fixedBy: 'seller matching (sellerJobs.ts)', severity: 'high' },
   { key: 'merged_in_lists', label: 'folded listings still showing in lists', fixedBy: 'migration 150 (listed_events_with_venue)', severity: 'high' },
-  { key: 'listed_duplicates', label: 'shows listed twice (same venue, time and title)', fixedBy: 'facts check step 1', severity: 'high' },
+  { key: 'listed_duplicates', label: 'shows listed twice (same venue, time and title)', fixedBy: 'merge job, or a question on Decisions', severity: 'high' },
   { key: 'town_venue_with_address', label: 'town-only venues carrying one listing\'s address', fixedBy: 'council importer (townOnlyVenue.ts)', severity: 'high' },
   { key: 'multiday_unfolded', label: 'multi-day events whose days are still on separate pages', fixedBy: 'facts check step 4', severity: 'medium' },
   { key: 'live_but_title_cancelled', label: 'shows whose title says cancelled/postponed but still live', fixedBy: 'facts check step 2', severity: 'high' },

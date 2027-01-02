@@ -4,7 +4,7 @@ import { cookies } from 'next/headers'
 import { redirect } from 'next/navigation'
 import { revalidatePath } from 'next/cache'
 import { createAdminClient } from '@/lib/supabase/admin'
-import { mergeEventsInto } from '@/lib/venueFamilyMerge'
+import { mergeEventsInto } from '@/lib/eventMerge'
 import { revalidateEventPages } from '@/lib/changedPages'
 
 async function checkAuth() {

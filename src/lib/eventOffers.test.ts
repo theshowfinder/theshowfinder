@@ -36,4 +36,13 @@ describe('buildSiblingOffers keeps every separate ticket link', () => {
     assert.ok(!o.some(x => x.url === 'https://tm/0'))
     assert.equal(new Set(o.map(x => x.url)).size, o.length)
   })
+  test('a package\'s link is named as the package and does not stand in for that seller\'s ordinary tickets', () => {
+    const rows = [sib({ id: 'p', slug: 'p', title: 'Jimmy Carr - VIP Package', start_date: '2026-11-20T19:00:00Z', stubhub_url: 'https://sh/vip', is_package: true }), sib({ id: 'n', slug: 'n', stubhub_url: 'https://sh/1', ttd_url: 'https://td/1' })]
+    assert.deepEqual(buildSiblingOffers(none, rows).map(o => [o.kind, o.label]), [['stubhub', 'VIP Package'], ['stubhub', 'StubHub'], ['theatre_tickets_direct', 'Theatre Tickets Direct']])
+  })
+  test('a joined page still offers its own Ticketmaster listing, but only of the very same show', () => {
+    const page = { ...none, id: 'c', title: 'Jimmy Carr', start_date: '2026-11-20T19:30:00Z' }, twin = { merged_into: 'c', tickets_url: 'https://tm/2', gigsberg_affiliate_url: 'https://gb/old' }
+    assert.deepEqual(buildSiblingOffers(page, [sib(twin)]).map(o => o.label), ['Another Ticketmaster listing'])
+    for (const other of [{ start_date: '2026-11-21T19:30:00Z' }, { title: 'Candlelight: Adele' }, { merged_into: 'z' }, { is_package: true }]) assert.deepEqual(buildSiblingOffers(page, [sib({ ...twin, ...other })]), [])
+  })
 })

@@ -7,6 +7,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { fetchAllPages } from '@/lib/pagedFetch'
 import { LIVE_EVENT_STATUSES } from '@/lib/listedEvents'
 import { readOnlyDb } from '@/lib/readOnlyDb'
+import { everyRow } from '@/lib/everyRow'
 import { isOff, type Change, type FeedRow, type HeldPerformance } from '@/lib/feedReconcile'
 import { refKey } from '@/lib/performanceIdentity'
 import { decideWrites, LINK_COLUMN, say, type LinkRow } from '@/lib/sellerLinks'
@@ -27,26 +28,6 @@ const COLUMNS: Record<Seller, string> = {
   stubhub: 'id, name, event_date, event_time, venue, city, url, matched_event_id, match_status, match_reason, last_seen_at, act1:parent_name, kind:category, price:min_price_usd',
 }
 
-/**
- * Every row by id, checked against how many there are. Throws when it cannot all be read: a row we failed to see must not
- * look like no row.
- */
-async function everyRow<T>(db: Loose, table: string, columns: string, what: string, where: (q: Loose) => Loose = q => q, key = 'id'): Promise<T[]> {
-  const { count, error: uncounted } = await where(db.from(table).select(key, { count: 'exact', head: true }))
-  if (uncounted || count === null || count === undefined) throw new Error(`could not count ${what}: ${uncounted?.message ?? 'no answer'}`)
-  const out: T[] = []
-  for (let last: string | null = null; ;) {
-    const q: Loose = where(db.from(table).select(columns)).order(key, { ascending: true }).limit(1000)
-    const { data, error }: { data: T[] | null; error: { message: string } | null } = await (last === null ? q : q.gt(key, last))
-    if (error) throw new Error(`could not read ${what}: ${error.message}`)
-    if (!data?.length) break
-    out.push(...data)
-    last = String((data.at(-1) as Record<string, unknown>)[key])
-  }
-  if (out.length < count) throw new Error(`read only ${out.length} of ${count} rows of ${what}`)
-  return out
-}
-
 export async function loadCatalogue(db: Loose, seller: Seller): Promise<SellerRow[]> {
   type Raw = Omit<SellerRow, 'acts' | 'seen'> & { act1: string | null; act2?: string | null; last_seen_at: string | null }
   const today = ukToday()
@@ -61,9 +42,10 @@ export async function loadCatalogue(db: Loose, seller: Seller): Promise<SellerRo
 const loadGone = (db: Loose, seller: Seller) => everyRow<LinkRow>(db, TABLE[seller], 'id, url, event_time, matched_event_id, match_status, gone_at', `the ${seller} listings that are gone`, q => q.not('gone_at', 'is', null).gte('event_date', ukToday())).then(rows => rows.map(r => ({ ...r, id: String(r.id) })))
 
 export interface SellerSite { site: SiteData; book: VenueBook; catalogues: Record<Seller, SellerRow[]>; pages: Pages; now: string }
-export async function loadSellerSite(db: Loose): Promise<SellerSite> {
+/** `alsoEvents`: more event columns than the seller jobs need (", tickets_url"). */
+export async function loadSellerSite(db: Loose, alsoEvents = ''): Promise<SellerSite> {
   const now = new Date().toISOString(), today = londonToUtcIso(ukToday(), null)   // from the start of today: a show that began an hour ago still has its links
-  const events = everyRow<SiteEvent>(db, 'events', 'id, title, slug, source, source_url, ticketmaster_id, status, start_date, doors_time, merged_into, is_addon, category, venue_id, see_tickets_affiliate_url, gigsberg_affiliate_url, stubhub_url, stubhub_from, gone:details->>removed_from_ticketmaster_at, kick:details->>kickoff_source, said:details->status_said', 'our events', q => q.gte('start_date', today))
+  const events = everyRow<SiteEvent>(db, 'events', `id, title, slug, source, source_url, ticketmaster_id, status, start_date, doors_time, merged_into, is_addon, category, venue_id, see_tickets_affiliate_url, gigsberg_affiliate_url, stubhub_url, stubhub_from, gone:details->>removed_from_ticketmaster_at, kick:details->>kickoff_source, said:details->status_said${alsoEvents}`, 'our events', q => q.gte('start_date', today))
   const venues = everyRow<SiteVenue>(db, 'venues', 'id, name, city, postcode, lat, lng, dup:details->>duplicate_of, aliases:details->aliases', 'our venues')
   const canonical = everyRow<SiteData['canonical'][number]>(db, 'event_canonical_map', 'id, canonical_id, is_canonical', 'which pages are copies', q => q.eq('is_canonical', false))
   const hides = everyRow<{ event_id: string }>(db, 'listing_hides', 'event_id', 'hidden pages', undefined, 'event_id')

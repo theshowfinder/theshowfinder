@@ -5,7 +5,7 @@ import { withJobRun } from '@/lib/jobRuns'
 export const maxDuration = 60
 export const dynamic = 'force-dynamic'
 
-// Daily, after the imports: hide exact duplicate listings and flag anything that
+// Daily, after the imports: flag anything that
 // may not be a show for /admin/listing-check (see listingQuality.ts).
 async function handleGet(request: Request) {
   const cronSecret = process.env.CRON_SECRET

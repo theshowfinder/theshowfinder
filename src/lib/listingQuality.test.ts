@@ -2,13 +2,11 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { checkListings, titleSimilarity, type QualityRow } from './listingQuality.ts'
 
-const row = (id: string, title: string, start: string, venue = 'v1', price: number | null = null): QualityRow =>
-  ({ id, title, start_date: start, venue_id: venue, venue_name: 'Venue', price_from: price })
+const row = (id: string, title: string, start: string, venue = 'v1'): QualityRow =>
+  ({ id, title, start_date: start, venue_id: venue, venue_name: 'Venue' })
 
-test('exact duplicates are hidden, keeping the one with a price', () => {
-  const r = checkListings([row('b', 'Trainspotting the Musical', '2026-12-01T19:30:00Z', 'v1', 30), row('a', 'Trainspotting  The Musical!', '2026-12-01T19:30:00Z')])
-  assert.deepEqual(r.autoHide.map(h => [h.eventId, h.keepId]), [['a', 'b']])
-  assert.equal(r.issues.length, 0)
+test('the same listing twice is the merge job\'s business: nothing is hidden and nobody is asked', () => {
+  assert.deepEqual(checkListings([row('b', 'Trainspotting the Musical', '2026-12-01T19:30:00Z'), row('a', 'Trainspotting  The Musical!', '2026-12-01T19:30:00Z')]), { issues: [] })
 })
 
 test('near duplicates go for review, different shows in two rooms do not', () => {
@@ -21,7 +19,6 @@ test('near duplicates go for review, different shows in two rooms do not', () =>
     row('6', 'Gladiators Live Tour', '2026-11-21T18:00:00Z', 'v3'), // matinee + evening: fine
   ])
   assert.deepEqual(r.issues.map(i => [i.eventId, i.kind]), [['2', 'near_duplicate']])
-  assert.equal(r.autoHide.length, 0)
 })
 
 test('suspect words and 23:59 starts go for review', () => {

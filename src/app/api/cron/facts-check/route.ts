@@ -2,32 +2,34 @@ import { NextResponse } from 'next/server'
 import { refreshPage, refreshSitemap } from '@/lib/refreshPage'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { withJobRun } from '@/lib/jobRuns'
-import { pickKeeper, type DupRow } from '@/lib/factsCheck'
-import { sellerCount } from '@/lib/pageValue'
 import { cancelledByTitle, postponedByTitle } from '@/lib/ticketmasterStatus'
 import { groupMultiDay, pickDayKeeper, type DayRow } from '@/lib/multiDay'
 import { listingFacts } from '@/lib/listingFacts'
-import { doorsAndStart } from '@/lib/timePairs'
 import { decideEventTime, type TimeClaim } from '@/lib/timeResolve'
 import { matchFixtures, type PlFixture, type PlTeam, type ShowRow } from '@/lib/plFixtures'
-import { findActFolds, type ActShow } from '@/lib/actDuplicates'
-import { londonToUtcIso, eveningFix } from '@/lib/feedImportRules'
+import { londonToUtcIso } from '@/lib/feedImportRules'
 import { isTownOnlyVenue, venueFromTitle } from '@/lib/townOnlyVenue'
 import { findSameVenueInCity } from '@/lib/venueAlias'
 import { invariantIssues, beforeAfterLines } from '@/lib/invariants'
 import { alertAdmin } from '@/lib/adminAlert'
 import { quotedSubtitles, staleSubtitle, timeFromBookingPage } from '@/lib/localFacts'
 import { parseRobots, robotsAllows } from '@/lib/localEventParsing'
-import { cancelledBySeller, type ShowRow as CancelRow } from '@/lib/sellerCancellations'
-import { decidePair, type PairRow } from '@/lib/sellerFirst'
+import { cancelledBySeller, type CancelRow } from '@/lib/sellerCancellations'
+import { statusChange } from '@/lib/statusHold'
+import { sameBuilding } from '@/lib/performanceIdentity'
+import { foldPage, mergeWritesOn } from '@/lib/eventMerge'
+import { everyRow } from '@/lib/everyRow'
+import { LIVE_EVENT_STATUSES } from '@/lib/listedEvents'
 
 export const maxDuration = 300
 export const dynamic = 'force-dynamic'
 
 // Nightly facts check (06:40 UTC, after the imports; Chris, 18 Dec 2026: "always factual ... always monitoring").
 // Fixes only what is certain, and reports the rest through the health panel and alert email (factsCheck.ts):
-//  1. A show listed twice (same venue, same title, same start time): the copy with fewer sellers is merged into the
-//     other, and any seller link only the copy had is kept on the main listing.
+//  Which pages are one performance is decided in one place, the merge job (src/lib/mergePlan.ts), since Stage 3D (2 Jan
+//  2027). Steps 1, 6, 7 and 9 and the folding in step 13 had rules of their own (title and time only; "the earlier time is
+//  doors"; the nearest start of the same act; the one with a seller wins) and undid each other. Dates a seller moves are
+//  followed by the seller matchers (src/lib/sellerJobs.ts). The numbers left keep their meaning.
 //  2. A live listing whose own title says CANCELLED or POSTPONED gets that status.
 //  3. A headline news story whose shows are all past, cancelled or gone stops being a headline.
 //  4. Multi-day events (Chris, 21 Dec 2026): the days and passes of one event at one venue are folded onto one page,
@@ -36,19 +38,12 @@ export const dynamic = 'force-dynamic'
 //  5. Facts from the seller's listing (Chris, 21 Dec 2026: raise pages to the bar with real facts): the See Tickets row
 //     matched to a show gives its support act, an age limit and a doors time the show did not have yet
 //     (src/lib/listingFacts.ts). Only fills gaps, never overwrites. Up to 800 shows a night until all are done.
-//  6. Doors and start from two listings (23 Dec 2026, Geoff): a seller's listing and a council listing of the same show
-//     on the same day, 15 minutes to 2 hours apart. The earlier time is doors, the later the start; the council copy is
-//     folded into the seller's (facts_time_pairs, migration 151; src/lib/timePairs.ts). Re-applied every night, so the
-//     2am Ticketmaster sync putting its single time back does not undo it.
-//  7. Seller listings whose date moved (full site check, 23 Dec 2026): See Tickets / Gigsberg / StubHub rows whose date
-//     no longer matches the show they are linked to. A show we made from that feed follows the feed's new date
-//     (rescheduled gigs, football moved for TV: 78 See Tickets and 43 Gigsberg shows had the old date). A link on
-//     another seller's show is taken off and the row goes back to review: it is for a different date.
 //  8. Shows filed under a town-only venue ("Bath", "Sheffield": 544 shows) whose title names a venue we already have
 //     ("... at Komedia Bath", "... at The Mission Theatre") move to that venue. Never creates venues.
 // ?dry=1 reports without changing anything.
 type Loose = any // eslint-disable-line @typescript-eslint/no-explicit-any
-const LINKS = ['tickets_url', 'see_tickets_affiliate_url', 'gigsberg_affiliate_url', 'stubhub_url', 'ttd_url', 'own_ticket_url'] as const
+/** Long id lists in parts: 1,000 ids in one request is too long an address and silently returns nothing. */
+const inChunks = async <T,>(ids: string[], read: (part: string[]) => Promise<T[]>) => { const out: T[] = []; for (let i = 0; i < ids.length; i += 150) out.push(...await read(ids.slice(i, i + 150))); return out }
 
 async function handleGet(request: Request) {
   const cronSecret = process.env.CRON_SECRET
@@ -56,8 +51,11 @@ async function handleGet(request: Request) {
   const dry = new URL(request.url).searchParams.get('dry') === '1'
   const db = createAdminClient() as Loose
   const now = new Date().toISOString()
-  const out = { merged: 0, statusFixed: 0, headlinesDropped: 0, daysFolded: 0, factsAdded: 0, timesFixed: 0, timesResolved: 0, timesPending: 0, timeReports: 0, kickoffsSet: 0, fixturesFolded: 0, kickoffsChecked: 0, actFolded: 0, actToCheck: 0, descriptionsDropped: 0, bookingTimesSet: 0, bookingTimesChecked: 0, datesFollowed: 0, linksUnmatched: 0, venuesFixed: 0, councilCancelledBySeller: 0, pairsFolded: 0, pairsClosed: 0, samples: [] as string[] }
-  // ?steps=6,7 runs only those steps (the 3-hourly freshness run); default is every step.
+  // What joins pages or takes one off sale waits for the same switch as the merge job; the rest of the check is as before.
+  const identityWrites = mergeWritesOn() && !dry
+  const out = { reportOnly: false, statusFixed: 0, headlinesDropped: 0, daysFolded: 0, factsAdded: 0, timesResolved: 0, timesPending: 0, timeReports: 0, kickoffsSet: 0, fixturesFolded: 0, fixturesToCheck: 0, kickoffsChecked: 0, descriptionsDropped: 0, bookingTimesSet: 0, bookingTimesChecked: 0, venuesFixed: 0, councilCancelledBySeller: 0, pairsClosed: 0, samples: [] as string[] }
+  out.reportOnly = !identityWrites
+  // ?steps=6,8 runs only those steps (the 3-hourly freshness run); default is every step.
   const stepsParam = new URL(request.url).searchParams.get('steps')
   const only = stepsParam ? new Set(stepsParam.split(',').map(Number)) : null
   const want = (n: number) => !only || only.has(n)
@@ -79,17 +77,17 @@ async function handleGet(request: Request) {
       const boot = await get('https://fantasy.premierleague.com/api/bootstrap-static/') as { teams: PlTeam[] }
       const fixtures = (await get('https://fantasy.premierleague.com/api/fixtures/?future=1') as PlFixture[])
       const horizon = new Date(Date.now() + 200 * 86_400_000).toISOString()
-      const shows: Array<ShowRow & { details: Loose }> = []
+      const shows: Array<ShowRow & { details: Loose; venue: Loose }> = []
       const seen = new Set<string>()
       for (const pattern of ['% vs %', '% v %']) {
         for (let from = 0; from < 20000; from += 1000) {
-          const { data } = await db.from('events').select('id, title, start_date, source, details, tickets_url, see_tickets_affiliate_url, gigsberg_affiliate_url, stubhub_url')
+          const { data } = await db.from('events').select('id, title, start_date, source, details, tickets_url, see_tickets_affiliate_url, gigsberg_affiliate_url, stubhub_url, venue:venues(id, name, city, postcode, lat, lng)')
             .ilike('title', pattern).gt('start_date', now).lt('start_date', horizon).is('merged_into', null).in('status', ['upcoming', 'on_sale', 'sold_out'])
             .order('id').range(from, from + 999)
           for (const e of (data ?? []) as Loose[]) {
             if (seen.has(e.id)) continue
             seen.add(e.id)
-            shows.push({ id: e.id, title: e.title, start_date: e.start_date, source: e.source, details: e.details, sellers: [e.tickets_url, e.see_tickets_affiliate_url, e.gigsberg_affiliate_url, e.stubhub_url].filter(Boolean).length })
+            shows.push({ id: e.id, title: e.title, start_date: e.start_date, source: e.source, details: e.details, venue: e.venue, sellers: [e.tickets_url, e.see_tickets_affiliate_url, e.gigsberg_affiliate_url, e.stubhub_url].filter(Boolean).length })
           }
           if ((data ?? []).length < 1000) break
         }
@@ -99,37 +97,18 @@ async function handleGet(request: Request) {
         out.kickoffsChecked++
         kickoffLocked.add(m.keep.id)
         if (m.move) { out.kickoffsSet++; if (out.samples.length < 60) out.samples.push(`kick-off: ${m.keep.title} ${m.keep.start_date} -> ${m.kickoff} (Premier League)`) }
-        for (const f of m.fold) { out.fixturesFolded++; if (out.samples.length < 60) out.samples.push(`fixture fold: ${f.title} ${f.start_date} -> ${m.keep.title} ${m.kickoff}`) }
+        // The league says it is one match; both pages must still be at one ground.
+        const ground = byId.get(m.keep.id)?.venue
+        const fold = m.fold.filter(f => { const v = byId.get(f.id)?.venue, yes = !!v && !!ground && ['venue', 'name', 'postcode'].includes(sameBuilding(ground, v) ?? ''); if (!yes) out.fixturesToCheck++; if (out.samples.length < 60) out.samples.push(`fixture ${yes ? 'fold' : 'to check, another ground'}: ${f.title} ${f.start_date} -> ${m.keep.title} ${m.kickoff}`); return yes })
+        out.fixturesFolded += fold.length
         if (dry) continue
         const details = { ...(byId.get(m.keep.id)?.details ?? {}), kickoff_source: 'premier-league', kickoff_fixture: m.fixtureId, kickoff_checked_at: now }
         await db.from('events').update({ ...(m.move ? { start_date: m.kickoff, doors_time: null } : {}), details, updated_at: now }).eq('id', m.keep.id)
-        for (const f of m.fold) await db.from('events').update({ merged_into: m.keep.id, updated_at: now }).eq('id', f.id)
+        if (identityWrites) for (const f of fold) await foldPage(db, m.keep.id, f.id)
       }
     } catch (err) {
       out.samples.push(`kick-offs: skipped (${(err as Error).message})`)
     }
-  }
-
-  if (want(1)) {
-  // 1. Duplicates.
-  const { data: groups, error: gErr } = await db.rpc('facts_duplicate_groups')
-  if (gErr) return NextResponse.json({ success: false, error: `facts_duplicate_groups: ${gErr.message} (run migration 149)` }, { status: 500 })
-  for (const g of (groups ?? []) as Array<{ ids: string[] }>) {
-    const { data: rows } = await db.from('events').select(`id, title, source, created_at, ${LINKS.join(', ')}`).in('id', g.ids).is('merged_into', null)
-    const list = (rows ?? []) as Loose[]
-    if (list.length < 2) continue
-    const keep = pickKeeper(list.map(r => ({ id: r.id, source: r.source, created_at: r.created_at, sellers: sellerCount(r) }) as DupRow))
-    const keeper = list.find(r => r.id === keep.id)
-    for (const r of list.filter(x => x.id !== keep.id)) {
-      const fill: Record<string, string> = {}
-      for (const k of LINKS) if (!keeper[k] && r[k]) { fill[k] = r[k]; keeper[k] = r[k] }
-      if (out.samples.length < 20) out.samples.push(`merge: ${r.title} (${r.source ?? 'tm'}) -> ${keep.source ?? 'tm'}${Object.keys(fill).length ? ` +${Object.keys(fill).join(',')}` : ''}`)
-      out.merged++
-      if (dry) continue
-      if (Object.keys(fill).length) await db.from('events').update({ ...fill, updated_at: now }).eq('id', keep.id)
-      await db.from('events').update({ merged_into: keep.id, updated_at: now }).eq('id', r.id).is('merged_into', null)
-    }
-  }
   }
 
   if (want(2)) {
@@ -173,7 +152,8 @@ async function handleGet(request: Request) {
       rows.push(...((cand ?? []) as DayRow[]))
       if ((cand ?? []).length < 1000) break
     }
-    for (const group of groupMultiDay(rows)) {
+    const hidden = new Set((await everyRow<{ event_id: string }>(db, 'listing_hides', 'event_id', 'hidden pages', undefined, 'event_id')).map(h => h.event_id))
+    for (const group of groupMultiDay(rows.filter(r => !hidden.has(r.id)))) {
       const ids = new Set(group.map(g => g.id))
       const members = group.filter(g => !g.merged_into || ids.has(g.merged_into))
       if (members.length < 2) continue
@@ -236,23 +216,6 @@ async function handleGet(request: Request) {
   }
 
   if (want(6)) {
-  // 6. Doors and start from a seller listing plus a council listing.
-  {
-    const { data: pairs, error: pErr } = await db.rpc('facts_time_pairs')
-    if (pErr) out.samples.push(`times: skipped (${pErr.message}; run migration 151)`)
-    const done = new Set<string>()
-    for (const p of (pairs ?? []) as Array<{ council_id: string; seller_id: string; council_start: string; seller_start: string }>) {
-      if (done.has(p.council_id)) continue
-      done.add(p.council_id)
-      const t = doorsAndStart(p.council_start, p.seller_start)
-      if (!t) continue
-      out.timesFixed++
-      if (out.samples.length < 70) out.samples.push(`times: ${p.seller_id} doors ${t.doors.slice(11, 16)} start ${t.start.slice(11, 16)} UTC`)
-      if (dry) continue
-      await db.from('events').update({ start_date: t.start, doors_time: t.doors, updated_at: now }).eq('id', p.seller_id)
-      await db.from('events').update({ merged_into: p.seller_id, updated_at: now }).eq('id', p.council_id).or(`merged_into.is.null,merged_into.eq.${p.seller_id}`)
-    }
-  }
   // 6b. Every seller's time for the same show, resolved into one doors + start (Chris, 23 Dec 2026: "one import says
   //     6 and one says 6.30"). Rules in src/lib/timeResolve.ts; stable, so a show never flips between two times.
   {
@@ -288,60 +251,6 @@ async function handleGet(request: Request) {
   }
   }
 
-  if (want(7)) {
-  // 7. Seller listings whose date moved.
-  {
-    const londonDay = (iso: string) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/London', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(iso))
-    const feeds = [
-      { table: 'see_tickets_catalogue_events', source: 'see_tickets', link: 'see_tickets_affiliate_url' },
-      { table: 'gigsberg_catalogue_events', source: 'gigsberg', link: 'gigsberg_affiliate_url' },
-      { table: 'stubhub_catalogue_events', source: 'stubhub', link: 'stubhub_url' },
-    ] as const
-    let budget = 400
-    const today = now.slice(0, 10)
-    for (const f of feeds) {
-      const rows: Loose[] = []
-      for (let from = 0; from < 40000; from += 1000) {
-        const { data } = await db.from(f.table).select('id, matched_event_id, event_date, event_time, name, venue, url')
-          .not('matched_event_id', 'is', null).is('gone_at', null).gte('event_date', today).order('id').range(from, from + 999)
-        rows.push(...(data ?? []))
-        if ((data ?? []).length < 1000) break
-      }
-      const perEvent = new Map<string, number>()
-      for (const r of rows) perEvent.set(r.matched_event_id, (perEvent.get(r.matched_event_id) ?? 0) + 1)
-      const ids = [...perEvent.keys()]
-      const events = new Map<string, Loose>()
-      for (let i = 0; i < ids.length; i += 150) {
-        const { data } = await db.from('events').select(`id, title, start_date, source, category, ${f.link}`).in('id', ids.slice(i, i + 150))
-        for (const e of (data ?? []) as Loose[]) events.set(e.id, e)
-      }
-      for (const r of rows) {
-        if (budget <= 0) break
-        const e = events.get(r.matched_event_id)
-        if (!e || !r.event_date || londonDay(e.start_date) === r.event_date) continue
-        if (e.source === f.source && !kickoffLocked.has(e.id)) {
-          if (perEvent.get(e.id) !== 1) continue   // two rows on one show: can't tell which date is right
-          const time = f.source === 'see_tickets' ? eveningFix(r.event_time, { category: e.category, title: e.title, venue: r.venue }) : r.event_time
-          const start = londonToUtcIso(r.event_date, time)
-          budget--; out.datesFollowed++
-          if (out.samples.length < 90) out.samples.push(`date: ${e.title} ${londonDay(e.start_date)} -> ${r.event_date} (${f.source})`)
-          if (!dry) await db.from('events').update({ start_date: start, updated_at: now }).eq('id', e.id)
-        } else {
-          budget--; out.linksUnmatched++
-          if (out.samples.length < 90) out.samples.push(`unlink: ${f.source} ${r.name} ${r.event_date} from ${e.title} ${londonDay(e.start_date)}`)
-          if (dry) continue
-          await db.from(f.table).update({ matched_event_id: null, match_status: 'review', match_reason: `Date ${r.event_date} differs from the linked show (${londonDay(e.start_date)}): facts check`, match_checked_at: now }).eq('id', r.id)
-          const current = e[f.link] as string | null
-          const base = (u: string | null) => (u ?? '').split('?')[0].replace(/\/$/, '')
-          if (current && r.url && (current === r.url || base(current) === base(r.url) || current.includes(encodeURIComponent(base(r.url))))) {
-            await db.from('events').update({ [f.link]: null, updated_at: now }).eq('id', e.id)
-          }
-        }
-      }
-    }
-  }
-  }
-
   if (want(8)) {
   // 8. Town-only venues: move shows to the venue their title names, when we already have it.
   {
@@ -363,53 +272,6 @@ async function handleGet(request: Request) {
         if (out.samples.length < 100) out.samples.push(`venue: ${ev.title} -> ${named}`)
         if (!dry) await db.from('events').update({ venue_id: target, updated_at: now }).eq('id', ev.id)
       }
-    }
-  }
-  }
-
-  if (want(9)) {
-  // 9. One act, one show per performance (Geoff, 23 Dec 2026: Jack Whitehall). A show made from a resale feed with
-  //    the same headline act, town and day as a primary listing is that performance: it folds in and its seller link
-  //    moves across, so no ticket option is lost. A resale show whose date the primary listings don't have (likely a
-  //    rescheduled tour) is only reported. Rules and tests: src/lib/actDuplicates.ts.
-  {
-    const live = ['upcoming', 'on_sale', 'sold_out']
-    const sel = 'id, title, source, start_date, venue_id, gigsberg_affiliate_url, gigsberg_url, stubhub_url, see_tickets_affiliate_url, tickets_url, venue:venues(city, details), event_artists!inner(artist_id, is_headliner)'
-    const resale: Loose[] = []
-    for (let from = 0; from < 10000; from += 1000) {
-      const { data } = await db.from('events').select(sel).in('source', ['gigsberg', 'stubhub']).gt('start_date', now).is('merged_into', null).in('status', live).eq('event_artists.is_headliner', true).order('id').range(from, from + 999)
-      resale.push(...(data ?? []))
-      if ((data ?? []).length < 1000) break
-    }
-    const actIds = [...new Set(resale.flatMap(e => (e.event_artists ?? []).map((a: Loose) => a.artist_id)))]
-    const rows = new Map<string, Loose>()
-    for (let i = 0; i < actIds.length; i += 150) {
-      const { data } = await db.from('events').select(sel).gt('start_date', now).is('merged_into', null).in('status', live).eq('event_artists.is_headliner', true).in('event_artists.artist_id', actIds.slice(i, i + 150)).limit(5000)
-      for (const e of (data ?? []) as Loose[]) rows.set(e.id, e)
-    }
-    for (const e of resale) rows.set(e.id, e)
-    const shows: ActShow[] = []
-    for (const e of rows.values()) for (const a of (e.event_artists ?? []) as Loose[]) {
-      shows.push({ id: e.id, title: e.title, source: e.source, start: e.start_date, venueId: (e.venue?.details?.duplicate_of as string) ?? e.venue_id, city: e.venue?.city ?? '', actId: a.artist_id })
-    }
-    const byId = new Map([...rows.values()].map(e => [e.id, e]))
-    let budget = 300
-    for (const f of findActFolds(shows)) {
-      if (f.why === 'check') {
-        out.actToCheck++
-        if (out.samples.length < 130) out.samples.push(`act to check: ${f.from.title} ${f.from.start.slice(0, 10)} (${f.from.source}) vs ${f.into.title} ${f.into.start.slice(0, 10)}`)
-        continue
-      }
-      if (budget-- <= 0) break
-      out.actFolded++
-      if (out.samples.length < 130) out.samples.push(`act fold: ${f.from.title} ${f.from.start.slice(0, 16)} -> ${f.into.title} ${f.into.start.slice(0, 16)}`)
-      if (dry) continue
-      const from = byId.get(f.from.id), into = byId.get(f.into.id)
-      const links: Record<string, string> = {}
-      for (const k of ['gigsberg_affiliate_url', 'gigsberg_url', 'stubhub_url', 'see_tickets_affiliate_url']) if (from?.[k] && !into?.[k]) links[k] = from[k]
-      await db.from('events').update({ ...links, updated_at: now }).eq('id', f.into.id)
-      await db.from('events').update({ merged_into: f.into.id, updated_at: now }).eq('id', f.from.id)
-      for (const t of ['gigsberg_catalogue_events', 'stubhub_catalogue_events', 'see_tickets_catalogue_events', 'ttd_catalogue']) await db.from(t).update({ matched_event_id: f.into.id }).eq('matched_event_id', f.from.id)
     }
   }
   }
@@ -483,66 +345,48 @@ async function handleGet(request: Request) {
   }
 
   if (want(12)) {
-  // 12. A seller's cancellation beats a tourism listing (26 Dec 2026: Trainspotting the Musical, Theatre Royal
-  //     Nottingham - all 8 Ticketmaster performances cancelled, Visit Nottinghamshire still listing it, our copy live).
-  //     Rules in src/lib/sellerCancellations.ts. Up to 200 a night.
+  // 12. A seller's cancellation reaches the tourism copies of that performance (src/lib/sellerCancellations.ts), and is
+  //     recorded with who said it, so that only they can undo it. Up to 200 a night.
   {
-    const { data: local } = await db.from('events').select('title, venue_id, start_date').like('source', '%\\_council')
-      .gt('start_date', now).is('merged_into', null).in('status', ['upcoming', 'on_sale', 'sold_out']).limit(20000)
-    const venues = [...new Set(((local ?? []) as Loose[]).map(r => r.venue_id).filter(Boolean))]
-    const rows: CancelRow[] = []
-    for (let i = 0; i < venues.length; i += 150) {
-      const { data } = await db.from('events').select('id, title, venue_id, start_date, status, source')
-        .in('venue_id', venues.slice(i, i + 150)).gt('start_date', now).is('merged_into', null).limit(20000)
-      rows.push(...((data ?? []) as CancelRow[]))
-    }
-    const ids = cancelledBySeller(rows).slice(0, 200)
-    for (const id of ids) {
-      const r = rows.find(x => x.id === id)!
+    const cols = 'id, title, slug, source, source_url, ticketmaster_id, status, start_date, doors:doors_time, merged_into, is_addon, category, venue_id, details, tickets_url, see_tickets_affiliate_url'
+    const local: Loose[] = await everyRow(db, 'events', 'id, venue_id', 'live council pages', q => q.like('source', '%\\_council').gt('start_date', now).is('merged_into', null).in('status', LIVE_EVENT_STATUSES))
+    const ids = [...new Set(local.map(r => r.venue_id).filter(Boolean))] as string[], rows: Loose[] = []
+    const places = new Map<string, Loose>((await inChunks(ids, c => everyRow<Loose>(db, 'venues', 'id, name, city, postcode, lat, lng', 'their venues', q => q.in('id', c)))).map(v => [v.id, v]))
+    // Only venues where something is cancelled can matter.
+    const offAt = [...new Set((await inChunks(ids, c => everyRow<Loose>(db, 'events', 'id, venue_id', 'cancelled shows', q => q.in('venue_id', c).gt('start_date', now).is('merged_into', null).eq('status', 'cancelled')))).map(r => r.venue_id as string))]
+    rows.push(...await inChunks(offAt, c => everyRow<Loose>(db, 'events', cols, 'the shows there', q => q.in('venue_id', c).gt('start_date', now).is('merged_into', null))))
+    const byId = new Map(rows.map(r => [r.id as string, r]))
+    for (const c of cancelledBySeller(rows.map(r => ({ ...r, venue: places.get(r.venue_id), is_addon: !!r.is_addon, sport: r.category === 'sports', goneFromTicketmaster: !!r.details?.removed_from_ticketmaster_at, said: r.details?.status_said ?? null }) as CancelRow)).slice(0, 200)) {
+      const r = byId.get(c.id)!
+      const change = statusChange(r, 'cancelled', { source: c.source, by: c.by, via: 'feed', sold: !!(r.tickets_url || r.see_tickets_affiliate_url) }, now)
+      if (!change.write) continue
       out.councilCancelledBySeller++
-      if (out.samples.length < 150) out.samples.push(`cancelled by seller: ${r.title} ${r.start_date.slice(0, 10)}`)
-      if (!dry) await db.from('events').update({ status: 'cancelled', updated_at: now }).eq('id', id)
+      if (out.samples.length < 150) out.samples.push(`cancelled by seller: ${r.title} ${r.start_date.slice(0, 16)} (${c.by})`)
+      if (!identityWrites) continue
+      const { error } = await db.from('events').update({ ...change.write, updated_at: now }).eq('id', c.id).eq('status', r.status)
+      if (error) throw new Error(`cancelled by seller ${c.id}: ${error.message}`)
     }
   }
   }
 
   if (want(13)) {
-  // 13. Seller listings first (Chris, 28 Dec 2026): a possible duplicate in the listings check where one listing has a
-  //     ticket seller's link and the other has none (same venue, same UK day) - the one without folds into the seller's.
-  //     Pairs whose listings are past, folded or cancelled are closed. Rules in src/lib/sellerFirst.ts.
+  // 13. Questions from the listings check that answered themselves: a listing of the pair is past, folded or off sale.
+  //     Whether two pages are one show is the merge job's to decide (mergePlan.ts) or a person's, not this job's.
   {
-    const cols = 'id, venue_id, start_date, merged_into, status, tickets_url, see_tickets_affiliate_url, gigsberg_affiliate_url, stubhub_url, ttd_url, viagogo_url, gigsberg_url'
     const { data: open } = await db.from('listing_quality_issues').select('id, event_id, other_event_id')
       .eq('status', 'open').eq('kind', 'near_duplicate').not('other_event_id', 'is', null).limit(5000)
     const issues = (open ?? []) as Array<{ id: string; event_id: string; other_event_id: string }>
-    const ids = [...new Set(issues.flatMap(i => [i.event_id, i.other_event_id]))]
-    const byId = new Map<string, PairRow>()
-    for (let i = 0; i < ids.length; i += 200) {
-      const { data } = await db.from('events').select(cols).in('id', ids.slice(i, i + 200))
-      for (const r of (data ?? []) as PairRow[]) byId.set(r.id, r)
-    }
-    const nowMs = Date.parse(now)
-    const folded = new Set<string>()
+    const rows = await inChunks([...new Set(issues.flatMap(i => [i.event_id, i.other_event_id]))], c => everyRow<Loose>(db, 'events', 'id, status, start_date, merged_into', 'the pairs to check', q => q.in('id', c)))
+    const open2 = new Set(rows.filter(r => !r.merged_into && LIVE_EVENT_STATUSES.includes(r.status) && r.start_date >= now).map(r => r.id))
     for (const i of issues) {
-      const d = decidePair(byId.get(i.event_id) ?? null, byId.get(i.other_event_id) ?? null, nowMs)
-      if (d.action === 'review') continue
-      if (d.action === 'close') {
-        out.pairsClosed++
-        if (!dry) await db.from('listing_quality_issues').update({ status: 'ok', reviewed_at: now }).eq('id', i.id)
-        continue
-      }
-      if (folded.has(d.keep) || folded.has(d.fold)) continue   // a chain: decided on the next night with fresh rows
-      folded.add(d.fold)
-      out.pairsFolded++
-      if (out.samples.length < 160) out.samples.push(`seller first: folded ${d.fold} into ${d.keep}`)
-      if (dry) continue
-      await db.from('events').update({ merged_into: d.keep, updated_at: now }).eq('id', d.fold).is('merged_into', null)
-      await db.from('listing_quality_issues').update({ status: 'hidden', reviewed_at: now }).eq('id', i.id)
+      if (open2.has(i.event_id) && open2.has(i.other_event_id)) continue
+      out.pairsClosed++
+      if (!dry) await db.from('listing_quality_issues').update({ status: 'ok', reviewed_at: now }).eq('id', i.id)
     }
   }
   }
 
-  if (!dry && (out.pairsFolded || out.councilCancelledBySeller || out.merged || out.statusFixed || out.headlinesDropped || out.daysFolded || out.factsAdded || out.timesFixed || out.timesResolved || out.kickoffsSet || out.fixturesFolded || out.actFolded || out.descriptionsDropped || out.bookingTimesSet || out.datesFollowed || out.linksUnmatched || out.venuesFixed)) {
+  if (!dry && (out.councilCancelledBySeller && identityWrites || out.statusFixed || out.headlinesDropped || out.daysFolded || out.factsAdded || out.timesResolved || out.kickoffsSet || out.descriptionsDropped || out.bookingTimesSet || out.venuesFixed)) {
     refreshPage('/events/[slug]', 'page')
     refreshPage('/cities/[city]', 'page')
     refreshPage('/')

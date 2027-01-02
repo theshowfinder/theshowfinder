@@ -72,7 +72,7 @@ import ClaimTickets from '@/components/tickets/ClaimTickets'
 import OrganiserEventStats from '@/components/OrganiserEventStats'
 import VenueViewBeacon from '@/components/VenueViewBeacon'
 import { loadOrganiserGroup, loadOrganiserEvents } from '@/lib/organiserGroup'
-import { buildSiblingOffers, type SiblingEvent, type SiblingOffer } from '@/lib/eventOffers'
+import { buildSiblingOffers, OFFER_SELLER, type CanonicalHas, type SiblingEvent, type SiblingOffer } from '@/lib/eventOffers'
 import { withDbRetry, throwIfDbFailure } from '@/lib/dbResult'
 import { criticalRead } from '@/lib/criticalRead'
 import { hiddenTwinId, openListing, type ListingRow } from '@/lib/listingTarget'
@@ -213,7 +213,7 @@ const getEvent = cache(async (slug: string): Promise<EventDetail | null> => {
 // treated as its own canonical event.
 // A failed lookup throws (criticalRead): read as "not a duplicate", it would put
 // the copy in the index under its own address for as long as the page is cached.
-const getCanonicalInfo = cache((eventId: string, own: { tickets_url: string | null; see_tickets_affiliate_url: string | null; gigsberg_affiliate_url: string | null }) =>
+const getCanonicalInfo = cache((eventId: string, own: CanonicalHas) =>
   criticalRead(`event grouping ${eventId}`, async supabase => {
     const none = { canonicalSlug: null as string | null, offers: [] as SiblingOffer[] }
     const { data: m, error } = await supabase
@@ -239,9 +239,8 @@ const getCanonicalInfo = cache((eventId: string, own: { tickets_url: string | nu
     const pkg = new Map((members ?? []).map(r => [r.id, r.is_package]))
     const { data: rows } = await supabase
       .from('events')
-      .select('id, slug, title, start_date, source, tickets_url, see_tickets_affiliate_url, gigsberg_affiliate_url')
+      .select('id, slug, title, start_date, source, tickets_url, see_tickets_affiliate_url, gigsberg_affiliate_url, stubhub_url, ttd_url, merged_into')
       .in('id', ids)
-      .is('merged_into', null)   // a merged copy's seller links were already moved onto this event
       .in('status', LIVE_EVENT_STATUSES)
       .gte('start_date', new Date().toISOString())
     const siblings: SiblingEvent[] = ((rows ?? []) as unknown as Omit<SiblingEvent, 'is_package'>[])
@@ -1635,24 +1634,22 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
             {!isCancelledOrPostponed && grouping.offers.length > 0 && (
             <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
               <h3 className="text-xs font-extrabold uppercase tracking-widest text-slate-400 mb-1">Choose Your Ticket Type</h3>
-              <p className="text-xs text-slate-400 mb-4">Standard tickets are above. Premium, lounge and VIP options for this same event:</p>
+              <p className="text-xs text-slate-400 mb-4">Standard tickets are above. Other options for this same event:</p>
               <div className="grid grid-cols-2 gap-3">
                 {grouping.offers.map(o => {
-                  const href = o.kind === 'see_tickets'
-                    ? outLink('st', o.url, `evt-${event.slug}`)
-                    : o.kind === 'gigsberg'
-                      ? outLink('gb', o.url)
-                      : ticketmasterOutLink(o.url, `evt-${o.fromSlug}`)
-                  const bg = o.kind === 'see_tickets' ? '#E4022D' : o.kind === 'gigsberg' ? '#1a1f6e' : '#026CDF'
+                  const href = {
+                    ticketmaster: () => ticketmasterOutLink(o.url, `evt-${o.fromSlug}`), see_tickets: () => outLink('st', o.url, `evt-${event.slug}`),
+                    gigsberg: () => outLink('gb', o.url), stubhub: () => outLink('sh', o.url), theatre_tickets_direct: () => outLink('td', o.url, `evt-${event.slug}`),
+                  }[o.kind]()
                   return (
                     <TrackedTicketLink
                       key={o.key}
                       href={href}
-                      provider={o.kind === 'see_tickets' ? 'See Tickets' : o.kind === 'gigsberg' ? 'Gigsberg' : 'Ticketmaster'}
+                      provider={OFFER_SELLER[o.kind].name}
                       section="more_options"
                       context={event.slug}
                       className="flex items-center justify-center text-center font-bold text-sm text-white rounded-xl px-2 py-3.5 hover:opacity-90 transition-opacity min-h-[48px]"
-                      style={{ backgroundColor: bg }}
+                      style={{ backgroundColor: OFFER_SELLER[o.kind].bg }}
                     >
                       {o.label}
                     </TrackedTicketLink>

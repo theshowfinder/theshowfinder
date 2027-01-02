@@ -34,10 +34,3 @@ export function accuracyIssues(raw: Partial<Record<keyof AccuracyCounts, unknown
   add('stale_resale', 'medium', c.stale_resale, 25, 'Gigsberg "tickets listed now" badges not re-checked in 3 days.')
   return out
 }
-
-/** Which listing to keep when the same show is listed twice: the one with the most ticket sellers, then Ticketmaster's,
- *  then the oldest. */
-export interface DupRow { id: string; source: string | null; created_at: string; sellers: number }
-export function pickKeeper(rows: DupRow[]): DupRow {
-  return [...rows].sort((a, b) => b.sellers - a.sellers || Number(a.source !== null) - Number(b.source !== null) || a.created_at.localeCompare(b.created_at))[0]
-}

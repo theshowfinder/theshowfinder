@@ -102,3 +102,9 @@ describe('report only and partly done are neither done nor failed', () => {
     assert.equal(card(evaluateImports({ runs, modes: live, proof: fresh, now }), 'gigsberg').state, 'failed')
   })
 })
+
+test('the merge job says when it only reported', () => {
+  const body = { reportOnly: true, folds: { 'same performance': 70, extra: 32, relisted: 3 }, questions: 328 }
+  assert.match(describeRun('merge-duplicates', body), /REPORT ONLY, nothing saved .*Would join 105 pages and ask about 328/)
+  assert.equal(describeRun('merge-duplicates', { ...body, reportOnly: false, merged: 104, linksMoved: 19, questionsAsked: 50 }), '104 of 105 pages joined, 19 ticket links moved, 50 new questions')
+})

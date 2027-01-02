@@ -164,19 +164,23 @@ export function planMerges(events: SnapEvent[], offers: SnapOffer[] = []): Repai
  * it. `checked` holds the starts a page's own seller gave that day when asked (London time): if it sells another
  * performance, an untimed copy could be either. Otherwise the whole group is one question (Art History's Funniest Bits: one tourism page, two theatre pages).
  * The page kept is the highest source's that gives a start. A start is never taken from the page that goes, or made up.
+ * `prefer` settles which page stays among equally good sources. `evidence`: sellers' listings that are no pages of ours, which
+ * can show that a day has two performances.
  */
-export function planDuplicates(events: SnapEvent[], checked: Map<string, string[]> = new Map()): Repair[] {
-  const out: Repair[] = []
+export function planDuplicates<E extends SnapEvent>(events: E[], checked: Map<string, string[]> = new Map(), o: { prefer?: (a: E, b: E) => number; evidence?: Listing[] } = {}): Repair[] {
+  const out: Repair[] = [], sellers = new Map<string, Listing[]>()
+  for (const l of o.evidence ?? []) { const k = `${londonDay(l.start)}|${(l.venue.city ?? '').toLowerCase()}`, x = sellers.get(k); if (x) x.push(l); else sellers.set(k, [l]) }
   for (const list of byDay(events).values()) {
     const towns = new Map<string, SnapEvent[]>()
     for (const e of list) { const k = (e.venue.city ?? '').toLowerCase(); const l = towns.get(k); if (l) l.push(e); else towns.set(k, [e]) }
     for (const here of towns.values()) {
+      const sold2 = sellers.get(`${londonDay(here[0].start_date)}|${(here[0].venue.city ?? '').toLowerCase()}`) ?? []
       const pairs = new Map<string, { exact: boolean; why: string }>(), links = new Map<string, Set<string>>()
       const key = (a: SnapEvent, b: SnapEvent) => a.id < b.id ? `${a.id}|${b.id}` : `${b.id}|${a.id}`
       for (let i = 0; i < here.length; i++) for (let j = i + 1; j < here.length; j++) {
         const a = here[i], b = here[j]
         if (titleRelation(a.title, b.title) === 'unrelated' || !sameBuilding(a.venue, b.venue)) continue
-        const v = comparePerformance(listing(a), listing(b), { several: hasSeveral(listing(a), here.filter(e => e !== a).map(listing)) })
+        const v = comparePerformance(listing(a), listing(b), { several: hasSeveral(listing(a), [...here.filter(e => e !== a).map(listing), ...sold2]) })
         const rel = titleRelation(a.title, b.title, `${a.venue.city} ${a.venue.name} ${b.venue.name}`)
         // Not certain, but the names agree and two sources differ only on the time (or one gives none): part of the question.
         const ask = v.verdict === 'uncertain' && (rel === 'equal' || rel === 'contained') && (/minutes apart|no time/.test(v.why) || /two ids/.test(v.why) && Date.parse(a.start_date) === Date.parse(b.start_date) && londonStartMinutes(a.start_date) !== null)
@@ -190,7 +194,7 @@ export function planDuplicates(events: SnapEvent[], checked: Map<string, string[
         const ids = [start]; done.add(start)
         for (let i = 0; i < ids.length; i++) for (const n of links.get(ids[i])!) if (!done.has(n)) { done.add(n); ids.push(n) }
         const all = ids.map(id => byId.get(id)!), timed = (e: SnapEvent) => londonStartMinutes(e.start_date) !== null
-        const [keep, ...rest] = [...all].sort((a, b) => Number(timed(b)) - Number(timed(a)) || AUTHORITY[sourceOf(b.source)] - AUTHORITY[sourceOf(a.source)] || a.id.localeCompare(b.id))
+        const [keep, ...rest] = [...all].sort((a, b) => Number(timed(b)) - Number(timed(a)) || AUTHORITY[sourceOf(b.source)] - AUTHORITY[sourceOf(a.source)] || (o.prefer?.(a as E, b as E) ?? 0) || a.id.localeCompare(b.id))
         const group = `copies:${keep.id}`, whys: string[] = []
         for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) { const p = pairs.get(key(all[i], all[j])); if (!p?.exact) whys.push(p?.why ?? 'not every page is the same performance as every other') }
         // Keeping the timed page may mean keeping the lower source's word for the start: that is a person's call.

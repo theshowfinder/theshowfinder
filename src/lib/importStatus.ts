@@ -239,6 +239,12 @@ export function describeRun(job: string, body: unknown): string {
         if (mode === 'live') return `Gigsberg ${fmt(num(g.imported))} added, See Tickets ${fmt(num(t.imported))} added, StubHub ${fmt(num(h.imported))} added (saved)`
         return `${body.reportOnly ? 'REPORT ONLY' : mode.toUpperCase()}: not saved. Would add ${fmt(num(g.wouldImport))} Gigsberg, ${fmt(num(t.wouldImport))} See Tickets and ${fmt(num(h.wouldImport))} StubHub shows`
       }
+      case 'merge-duplicates': {
+        const f = isRec(body.folds) ? body.folds : {}, would = (num(f['same performance']) ?? 0) + (num(f.extra) ?? 0) + (num(f.relisted) ?? 0)
+        return body.reportOnly ? `REPORT ONLY, nothing saved (EVENT_MERGE is not live). Would join ${fmt(would)} pages and ask about ${fmt(num(body.questions))}` : `${fmt(num(body.merged))} of ${fmt(would)} pages joined, ${fmt(num(body.linksMoved))} ticket links moved, ${fmt(num(body.questionsAsked))} new questions`
+      }
+      case 'facts-check':
+        return `${fmt(num(body.timesResolved))} times settled, ${fmt(num(body.factsAdded))} facts added, ${fmt(num(body.daysFolded))} festival days on one page${body.reportOnly ? '; REPORT ONLY for joining fixtures and cancelled copies' : ''}`
       default:
         return 'Finished OK'
     }

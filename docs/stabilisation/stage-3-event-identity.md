@@ -197,7 +197,7 @@ Read before approving:
 | BL-21 | A resale copy already on sale stays on sale after Ticketmaster cancels the show |
 | BL-20 | The live merge treats any theatre in a town as "Derby Theatre" (no test yet; fixed in the shared rules) |
 
-Fixed in 3B: BL-03b, 04, 13, 14, 17. Still open from before: BL-03a, BL-05, BL-06, BL-09 (no test of the SQL rules) and BL-11.
+Fixed in 3B: BL-03b, 04, 13, 14, 17. Fixed in 3C: BL-03a, 05, 15, 16, 21. Fixed in 3D: BL-06, 09 (canonical SQL), 11, 12, 20. Left for 3E: BL-18, 19.
 
 ## 7. Sequence
 

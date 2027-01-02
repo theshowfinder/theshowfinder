@@ -10,7 +10,7 @@ test('only rules above 0 become issues', () => {
 })
 
 test('before and after', () => {
-  const lines = beforeAfterLines({ seller_date_mismatch: 145, time_pairs_pending: 74 }, { seller_date_mismatch: 3, time_pairs_pending: 0 })
+  const lines = beforeAfterLines({ seller_date_mismatch: 145, merged_in_lists: 74 }, { seller_date_mismatch: 3, merged_in_lists: 0 })
   assert.ok(lines[0].startsWith('IMPROVED, NOT DONE') && lines[0].endsWith('145 -> 3'))
   assert.ok(lines[1].startsWith('OK') && lines[1].endsWith('74 -> 0'))
 })

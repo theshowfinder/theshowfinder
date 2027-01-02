@@ -49,7 +49,7 @@ export default async function ListingCheckPage() {
         <Link href="/admin" className="text-sm font-semibold text-slate-500">← Today</Link>
         <h1 className="text-xl font-extrabold text-slate-900">Listings check</h1>
         <p className="text-sm text-slate-600">
-          Every morning the site checks all upcoming listings. Exact duplicates are hidden automatically ({hiddenCount ?? 0} hidden so far).
+          Every morning the site checks all upcoming listings. Nothing is hidden unless you press Hide ({hiddenCount ?? 0} hidden so far); the same listing twice is joined by the merge job.
           These are the ones it was not sure about. <strong>Looks fine</strong> keeps both listings on the site; each <strong>Hide</strong> button names the one listing it takes off. Each one only ever comes up once.
         </p>
         {error && <p className="rounded-xl border px-4 py-3 text-sm font-semibold bg-red-50 border-red-200 text-red-800">Could not load the check ({error.message}). Has migration 124 been run?</p>}

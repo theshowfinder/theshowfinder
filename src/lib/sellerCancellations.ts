@@ -1,29 +1,36 @@
-// A seller's cancellation beats a tourism listing (26 Dec 2026, Siegfried's Nottingham benchmark): Trainspotting the
-// Musical at Theatre Royal Nottingham was cancelled - all 8 Ticketmaster performances marked cancelled - but Visit
-// Nottinghamshire still lists it, so our copy from that site stayed live. A local (council / tourism) listing is
-// cancelled when the same show at the same venue on the same UK day has seller listings and every one is cancelled.
-// Pure module for node --test.
+// A ticket seller's cancellation reaches the tourism copies of the same performance (26 Dec 2026, Trainspotting the
+// Musical, Theatre Royal Nottingham: all 8 Ticketmaster performances cancelled, Visit Nottinghamshire still listing it).
+// On the shared rules: the very performance, not "the same title that day", and only on a cancellation somebody stated. A
+// listing that merely left Ticketmaster is no statement. Pure module.
+import { hasSeveral } from './feedReconcile.ts'
+import { comparePerformance, londonDay, ownRef, type Listing } from './performanceIdentity.ts'
+import { sourceOf, type SnapEvent } from './repairPlan.ts'
+import { AUTHORITY, sellsTickets, type Source } from './sourceAuthority.ts'
 
-export interface ShowRow { id: string; title: string; venue_id: string | null; start_date: string; status: string; source: string | null }
+export interface CancelRow extends SnapEvent { /** details.status_said */ said?: { said: string; by: string; confirms?: true } | null }
+export interface SellerCancellation { id: string; by: string; source: Source; seller: string }
 
 const LIVE = new Set(['upcoming', 'on_sale', 'sold_out'])
-export const isLocalSource = (s: string | null) => !!s && /_council$/.test(s)
-const norm = (t: string) => t.toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').trim()
-const ukDay = (iso: string) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/London' }).format(new Date(iso))
+const listing = (e: CancelRow): Listing => ({ title: e.title, start: e.start_date, doors: e.doors, venue: e.venue, ref: ownRef(e), sport: !!e.sport })
+/** Who stated that this row is cancelled; null when nobody did in so many words. */
+const statedBy = (e: CancelRow): string | null => e.status !== 'cancelled' ? null
+  : e.said?.said === 'cancelled' && !e.said.confirms ? e.said.by : sourceOf(e.source) === 'ticketmaster' && !e.goneFromTicketmaster ? 'ticketmaster' : null
 
-/** Ids of live local listings whose seller listings (same title, venue, UK day) all exist and are all cancelled. */
-export function cancelledBySeller(rows: ShowRow[]): string[] {
-  const sellers = new Map<string, { live: number; cancelled: number }>()
-  for (const r of rows) {
-    if (isLocalSource(r.source) || !r.venue_id) continue
-    const k = `${r.venue_id}|${norm(r.title)}|${ukDay(r.start_date)}`
-    const c = sellers.get(k) ?? { live: 0, cancelled: 0 }
-    if (r.status === 'cancelled') c.cancelled++
-    else if (LIVE.has(r.status)) c.live++
-    sellers.set(k, c)
+/** Live council and tourism pages whose performance a ticket seller cancelled, while no seller still has it on sale. */
+export function cancelledBySeller(rows: CancelRow[]): SellerCancellation[] {
+  const days = new Map<string, CancelRow[]>()
+  for (const r of rows) if (!r.merged_into) { const k = `${r.venue.id ?? r.venue.name}|${londonDay(r.start_date)}`, d = days.get(k); if (d) d.push(r); else days.set(k, [r]) }
+  const out: SellerCancellation[] = []
+  for (const day of days.values()) for (const c of day) {
+    if (sourceOf(c.source) !== 'council' || !LIVE.has(c.status)) continue
+    const others = day.filter(r => r !== c && sellsTickets(sourceOf(r.source))), several = hasSeveral(listing(c), day.filter(r => r !== c).map(listing))
+    const like = (r: CancelRow) => comparePerformance(listing(c), listing(r), { several }).verdict
+    // Anything still on sale that is, or may be, this performance speaks against it.
+    if (others.some(r => LIVE.has(r.status) && like(r) !== 'different')) continue
+    // No time on our page and every performance of that day cancelled: whichever it is, it is off.
+    const off = others.filter(r => statedBy(r)), sure = off.filter(r => like(r) === 'same'), all = several ? off.filter(r => like(r) === 'uncertain') : []
+    const seller = [...(sure.length ? sure : all)].sort((a, b) => AUTHORITY[sourceOf(b.source)] - AUTHORITY[sourceOf(a.source)] || a.id.localeCompare(b.id))[0]
+    if (seller) out.push({ id: c.id, by: statedBy(seller)!, source: sourceOf(seller.source), seller: seller.id })
   }
-  return rows.filter(r => isLocalSource(r.source) && LIVE.has(r.status) && r.venue_id).filter(r => {
-    const c = sellers.get(`${r.venue_id}|${norm(r.title)}|${ukDay(r.start_date)}`)
-    return !!c && c.cancelled > 0 && c.live === 0
-  }).map(r => r.id)
+  return out
 }

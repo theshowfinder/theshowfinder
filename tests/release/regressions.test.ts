@@ -4,7 +4,6 @@ import assert from 'node:assert/strict'
 import { startFixtureDb } from './support/fixture-db.mjs'
 import { event, venue, ukTime, ukDay } from './support/rows.mjs'
 import { views } from './support/site-fixtures.mjs'
-import { knownFailure } from './support/known-failure.ts'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 let fx: any
@@ -20,7 +19,7 @@ before(async () => {
   process.env.NEXT_PUBLIC_SUPABASE_URL = fx.url
   process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = 'fixture'
   process.env.SUPABASE_SERVICE_ROLE_KEY = 'fixture'
-  process.env.SELLER_IMPORT = 'live'
+  process.env.SELLER_IMPORT = 'live'; process.env.EVENT_MERGE = 'live'
   globalThis.fetch = async (input: any, init?: any) => {
     const url = String(input?.url ?? input)
     if (url.startsWith(fx.url)) return realFetch(input, init)
@@ -29,7 +28,7 @@ before(async () => {
   }
   feed = await import('@/lib/feedEventImport')
   council = await import('@/lib/councilEvents')
-  merge = await import('@/lib/venueFamilyMerge')
+  merge = await import('@/lib/eventMerge')
   news = await import('@/lib/newsStoriesData')
   dbResult = await import('@/lib/dbResult')
   critical = await import('@/lib/criticalRead')
@@ -60,9 +59,9 @@ describe('two genuine performances of one show on one day', () => {
 
   test('the nightly duplicate merge keeps both, each with its own link', async () => {
     fx.db.tables.events = [{ ...matinee }, { ...evening }]
-    const r = await merge.mergeVenueFamilyDuplicates({ dryRun: false })
+    const r = await merge.mergeDuplicatePages()
     noGaps()
-    assert.equal(r.duplicatesMerged, 0)
+    assert.equal(r.merged, 0)
     assert.deepEqual(live().map((e: any) => e.tickets_url).sort(), [matinee.tickets_url, evening.tickets_url])
   })
 
@@ -101,10 +100,10 @@ describe('one show recorded by several sellers', () => {
     assert.deepEqual(offers.map(o => o.url).sort(), [gb.gigsberg_affiliate_url, st.see_tickets_affiliate_url].sort())
   })
 
-  knownFailure('BL-06', 'a duplicate that is only grouped (not merged) still offers its StubHub link', async () => {
+  test('BL-06: a duplicate that is only grouped (not merged) still offers its StubHub link', async () => {
     const { buildSiblingOffers } = await import('@/lib/eventOffers')
     const offers = buildSiblingOffers(tm as any, [{ ...sh, is_package: false }] as any)
-    assert.ok(offers.some(o => o.url === sh.stubhub_url), 'buildSiblingOffers has no StubHub (or Theatre Tickets Direct) case, so the link is lost')
+    assert.ok(offers.some(o => o.url === sh.stubhub_url))
   })
 })
 

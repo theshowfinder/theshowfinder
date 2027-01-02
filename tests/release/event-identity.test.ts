@@ -21,7 +21,7 @@ const richmond = venue({ id: '00000000-0000-4000-8000-0000000000d3', name: 'Rich
 
 before(async () => {
   fx = await startFixtureDb({ tables: {}, views, rpc: { refresh_event_canonical: () => 0 } })
-  Object.assign(process.env, { NEXT_PUBLIC_SUPABASE_URL: fx.url, SELLER_IMPORT: 'live', NEXT_PUBLIC_SUPABASE_ANON_KEY: 'fixture', SUPABASE_SERVICE_ROLE_KEY: 'fixture' })
+  Object.assign(process.env, { NEXT_PUBLIC_SUPABASE_URL: fx.url, SELLER_IMPORT: 'live', EVENT_MERGE: 'live', NEXT_PUBLIC_SUPABASE_ANON_KEY: 'fixture', SUPABASE_SERVICE_ROLE_KEY: 'fixture' })
   globalThis.fetch = async (input: any, init?: any) => {
     const url = String(input?.url ?? input)
     if (url.startsWith(fx.url)) return realFetch(input, init)
@@ -29,7 +29,7 @@ before(async () => {
     return new Response(page?.body ?? 'not found', { status: page?.status ?? 404 })
   }
   spektrix = await import('@/lib/spektrixImport'); feed = await import('@/lib/feedEventImport'); council = await import('@/lib/councilEvents')
-  jobs = await import('@/lib/sellerJobs'); merge = await import('@/lib/venueFamilyMerge')
+  jobs = await import('@/lib/sellerJobs'); merge = await import('@/lib/eventMerge')
   tm = await import('@/lib/ticketmaster'); admin = (await import('@/lib/supabase/admin')).createAdminClient()
 })
 after(async () => { globalThis.fetch = realFetch; await fx.close() })
@@ -115,15 +115,14 @@ test('BL-17: YONEX badminton: a tourism page that disappears does not cancel the
 
 describe('different shows are never joined by the nightly merge', () => {
   const cathedral = { venue_id: derby.id }
-  const kept = async (...rows: any[]) => { fx.db.tables.events = rows; await merge.mergeVenueFamilyDuplicates({ dryRun: false }); noGaps(); return live().length }
-  // The merge compares act names with everything after the first ":" or " - " dropped: "candlelight" = "candlelight".
-  knownFailure('BL-12', 'Queen and Adele by candlelight, one night, one building', async () => {
+  const kept = async (...rows: any[]) => { fx.db.tables.events = rows; await merge.mergeDuplicatePages(); noGaps(); return live().length }
+  test('BL-12: Queen and Adele by candlelight, one night, one building', async () => {
     assert.equal(await kept(event({ slug: 'q', title: 'Candlelight: A Tribute to Queen', ...cathedral, ticketmaster_id: 'Q' }), event({ slug: 'a', title: 'Candlelight: A Tribute to Adele', ...cathedral, ticketmaster_id: 'A', source: null })), 2)
   })
   test('Wales v England: the men\'s and the women\'s match', async () => {
     assert.equal(await kept(event({ slug: 'm', title: 'Wales v England', ...cathedral, category: 'sports', ticketmaster_id: 'M', start_date: ukTime(65, '16:40') }), event({ slug: 'w', title: 'Wales Women v England Women', ...cathedral, category: 'sports', ticketmaster_id: 'W', start_date: ukTime(100, '14:45') })), 2)
   })
-  knownFailure('BL-12', 'Twist Museum: peak, standard and flexible entry at one time', async () => {
+  test('BL-12: Twist Museum: peak, standard and flexible entry at one time', async () => {
     assert.equal(await kept(...['PEAK', 'STANDARD', 'Flexible Entry'].map((k, i) => event({ slug: `t${i}`, title: `Twist Museum - London's Home of Illusions ${k}`, ...cathedral, ticketmaster_id: `T${i}` }))), 3)
   })
 })
