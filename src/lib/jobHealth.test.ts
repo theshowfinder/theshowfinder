@@ -85,3 +85,12 @@ describe('news AI headlines', () => {
     assert.equal(collectIssues({ jobs: [], staleness: [], newsErrors: [], newsHooks: { aiHooks: 5, problems: ['X: HTTP 500'] } }).some(x => x.key === 'news-ai-hooks'), false)
   })
 })
+
+test('a run that did part of its work is neither a success nor a failure, and raises its own notice', async () => {
+  const { evaluateJobs: evaluate, collectIssues: collect } = await import('./jobHealth.ts')
+  const now = new Date('2027-01-02T12:00:00Z'), at = '2027-01-02T10:00:00Z', only = { x: { label: 'The X job', maxHoursSinceSuccess: 3 } }
+  const jobs = evaluate([{ job: 'x', started_at: at, finished_at: at, status: 'error', error: 'Partly done: 2 places not fully read' }], now, new Date('2026-12-01T00:00:00Z'), only as never)
+  assert.deepEqual([jobs[0].lastStatus, jobs[0].issue, jobs[0].failuresLast24h], ['partial', 'partial', 0])
+  const [issue] = collect({ jobs, staleness: [], newsErrors: [] })
+  assert.deepEqual([issue.severity, issue.message], ['medium', 'The X job did only part of its work on its last run: 2 places not fully read'])
+})

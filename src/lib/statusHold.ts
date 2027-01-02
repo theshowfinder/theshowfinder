@@ -22,6 +22,17 @@ const recorded = (d: HeldStatus['details']): StatusSaid | null => { const r = d?
 /** The rank of whoever made a record: the word before the slash. One we don't know is never outranked. */
 const rankOf = (by: string) => AUTHORITY[by.split('/')[0] as Source] ?? Infinity
 
+/**
+ * What Ticketmaster's feed may put over a cancellation a person recorded (details.status_said, by "person/<name>"): nothing.
+ * Its separate premium listing for a cancelled show can stay "on sale" for months (Hear'Say & Liberty X, Newcastle, 2027),
+ * and the feed replaces status and details whole. A row without such a record is the feed's, as before.
+ */
+export function keepPersonsWord<T extends { status: string; details: object | null }>(existing: { status: string; details: object | null } | null | undefined, incoming: T): T {
+  const before = recorded(existing?.details as HeldStatus['details'])
+  if (!before || !before.by.startsWith('person/')) return incoming
+  return { ...incoming, status: before.said, details: { ...(incoming.details ?? {}), status_said: before } }
+}
+
 export type StatusChange =
   | { write: null; held: false }                                   // nothing to change
   | { write: null; held: true; why: string }                       // what the source says conflicts with what we hold, which stands

@@ -82,7 +82,7 @@ export default function MorningCleanup() {
       verifyOk = verify ? (verify.status === 'done' || verify.status === 'skipped') : true
       if (sweepDone && verifyOk) {
         const mode = sweep?.mode ? ` (${sweep.mode} mode)` : ''
-        return { ok: true, detail: `lap complete${mode}; verify: ${verify ? `${verify.refreshed ?? 0} refreshed, ${verify.removed ?? 0} removed` : 'n/a'}` }
+        return { ok: true, warn: json?.success === false, detail: `${json?.success === false ? `partly done: ${json?.error ?? ''}; ` : ''}lap complete${mode}; verify: ${verify ? `${verify.refreshed ?? 0} refreshed, ${verify.removed ?? 0} removed` : 'n/a'}` }
       }
       set(key, 'run', `press ${i}: sweep ${sweep?.status ?? '?'}, verify ${verify?.status ?? 'n/a'}${verify ? ` (${verify.candidates ?? 0} candidates)` : ''}`)
     }
@@ -114,6 +114,12 @@ export default function MorningCleanup() {
         const { status, json } = await postJson('/api/admin/run-job', { job })
         const http = json?.httpStatus
         const body = json?.body
+        if (status === 200 && body?.partial) {
+          const text = describeRun(job, body)
+          set(key, 'warn', text)
+          reasons.push(`${label}${suffix}: ${text}`)
+          return body
+        }
         if (status !== 200 || (http && http >= 400) || body?.success === false) {
           const msg = `HTTP ${http ?? status}${body?.error ? `: ${String(body.error).slice(0, 200)}` : ''}`
           set(key, 'fail', msg)
@@ -121,7 +127,7 @@ export default function MorningCleanup() {
           return null
         }
         const mode = body?.mode ?? body?.sweep?.mode
-        set(key, mode === 'dry' ? 'warn' : 'ok', `${describeRun(job, body)} · ${Math.round((json?.ms ?? 0) / 1000)}s`)
+        set(key, mode === 'dry' || body?.matching?.reportOnly || body?.reportOnly ? 'warn' : 'ok', `${describeRun(job, body)} · ${Math.round((json?.ms ?? 0) / 1000)}s`)
         return body
       } catch (e) {
         set(key, 'fail', e instanceof Error ? e.message : String(e))

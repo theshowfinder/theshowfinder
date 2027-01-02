@@ -29,11 +29,11 @@ export default function PlatformTiles({ tiles }: { tiles: PlatformTile[] }) {
       const outer = await wrapper.json().catch(() => null)
       const res = { ok: wrapper.ok && (outer?.httpStatus ?? 500) < 400, status: outer?.httpStatus ?? wrapper.status }
       const json = outer?.body ?? null
-      if (!res.ok || json?.success === false) setResult(`Failed (HTTP ${res.status}): ${json?.error ?? 'no detail'}`)
+      if (!res.ok || json?.success === false) setResult(`${json?.partial ? 'Partly done' : `Failed (HTTP ${res.status})`}: ${json?.error ?? 'no detail'}`)
       else {
         const line = (name: string, s: { eligible: number; wouldImport: number; imported: number; errors: number; skipped: Record<string, number> }) =>
           `${name}: ${s.eligible} eligible${json.mode === 'live' ? `, ${s.imported} imported` : `, ${s.wouldImport} would be imported`}, skipped ${Object.entries(s.skipped).map(([k, v]) => `${v} ${k.replace(/_/g, ' ')}`).join(', ') || 'none'}${s.errors ? `, ${s.errors} errors` : ''}`
-        setResult(`${json.mode.toUpperCase()} mode${json.status === 'partial' ? ' (partial: run again for more)' : ''}\n${line('Gigsberg', json.gigsberg)}\n${line('See Tickets', json.see_tickets)}`)
+        setResult(`${json.reportOnly ? 'REPORT ONLY, nothing saved' : `${json.mode.toUpperCase()} mode`}${json.status === 'partial' ? ' (partial: run again for more)' : ''}\n${line('Gigsberg', json.gigsberg)}\n${line('See Tickets', json.see_tickets)}\n${line('StubHub', json.stubhub)}`)
       }
     } catch (e) {
       setResult(`Request failed: ${e instanceof Error ? e.message : String(e)}`)
@@ -49,7 +49,7 @@ export default function PlatformTiles({ tiles }: { tiles: PlatformTile[] }) {
     router.refresh()
   }
 
-  const mode = tiles.find(t => t.lastImport)?.lastImport?.mode ?? 'dry'
+  const state = tiles.find(t => t.lastImport)?.lastImport, mode = state?.mode ?? 'dry', reportOnly = state?.reportOnly ?? true
 
   return (
     <div>
@@ -92,10 +92,12 @@ export default function PlatformTiles({ tiles }: { tiles: PlatformTile[] }) {
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <button type="button" disabled={busy} onClick={runImport} className="font-bold text-white px-4 py-2 rounded-lg text-sm disabled:opacity-60 disabled:cursor-wait" style={{ backgroundColor: '#334155' }}>{busy ? 'Running…' : 'Run feed import now'}</button>
           <span className="text-xs font-bold text-slate-600 border border-slate-300 rounded-full px-2.5 py-1">mode: {mode.toUpperCase()}</span>
+          {reportOnly && <span className="text-xs font-extrabold text-white rounded-full px-2.5 py-1 bg-violet-600">REPORT ONLY: nothing is saved</span>}
           {mode !== 'live'
             ? <button type="button" disabled={busy} onClick={() => setMode('live')} className="text-sm font-bold text-white px-3 py-2 rounded-lg disabled:opacity-60" style={{ backgroundColor: '#B45309' }}>Go live</button>
             : <button type="button" disabled={busy} onClick={() => setMode('dry')} className="text-sm font-semibold text-slate-700 border border-slate-300 rounded-lg px-3 py-2 disabled:opacity-60">Pause (dry)</button>}
         </div>
+        {reportOnly && <p className="text-xs text-violet-800 mt-2">The import and the three matching jobs compare everything and save nothing until SELLER_IMPORT is set to live in Vercel. The mode here comes on top of that.</p>}
         {result && <pre className="mt-3 text-xs bg-slate-900 text-slate-100 rounded-xl p-4 overflow-x-auto whitespace-pre-wrap">{result}</pre>}
       </div>
     </div>

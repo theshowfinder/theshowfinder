@@ -3,6 +3,7 @@
 import { createAdminClient } from '@/lib/supabase/admin'
 import { LIVE_EVENT_STATUSES } from '@/lib/listedEvents'
 import { ukToday } from '@/lib/ukTime'
+import { sellerWritesOn } from '@/lib/sellerJobs'
 
 export type PlatformKey = 'ticketmaster' | 'gigsberg' | 'see_tickets' | 'council'
 
@@ -13,7 +14,7 @@ export interface PlatformTile {
   blurb: string
   metrics: Metric[]
   lastRefresh: string | null
-  lastImport: { mode: string; at: string | null; gigsberg?: ImportBit; see_tickets?: ImportBit } | null
+  lastImport: { mode: string; reportOnly: boolean; at: string | null; gigsberg?: ImportBit; see_tickets?: ImportBit } | null
 }
 export interface ImportBit { eligible: number; wouldImport: number; imported: number; errors: number }
 
@@ -88,7 +89,7 @@ export async function loadPlatformTiles(): Promise<PlatformTile[]> {
   ])
 
   const stats = importState?.last_stats as { at?: string; gigsberg?: ImportBit; see_tickets?: ImportBit } | null
-  const lastImport = importState ? { mode: importState.mode, at: stats?.at ?? null, gigsberg: stats?.gigsberg, see_tickets: stats?.see_tickets } : null
+  const lastImport = importState ? { mode: importState.mode, reportOnly: !sellerWritesOn(), at: stats?.at ?? null, gigsberg: stats?.gigsberg, see_tickets: stats?.see_tickets } : null
   const pct = (n: number | null, d: number | null) => (n !== null && d ? `${Math.round((n / d) * 100)}%` : undefined)
 
   return [

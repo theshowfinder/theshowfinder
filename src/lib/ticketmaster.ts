@@ -16,6 +16,7 @@ import {
 
 import { mapTicketmasterStatus, cancelledByTitle, postponedByTitle } from '@/lib/ticketmasterStatus'
 import { eveningFix, londonToUtcIso } from '@/lib/feedImportRules'
+import { keepPersonsWord } from '@/lib/statusHold'
 import { extractEventDetails, extractVenueDetails, detailsKey, type TMEventExtras, type TMVenueExtras } from '@/lib/eventDetails'
 import { canonicalVenueId } from '@/lib/venueAlias'
 import { isStockTmImage } from '@/lib/eventImages'
@@ -693,6 +694,9 @@ async function upsertEvent(
 
   // A resolved doors + start (facts check, timeResolve.ts) is not undone by Ticketmaster re-sending its one time.
   { const kept = keepResolvedTimes(existing, eventData); eventData.start_date = kept.start_date; eventData.doors_time = kept.doors_time }
+
+  // A show a person has recorded as cancelled stays cancelled, whatever one of Ticketmaster's listings still says.
+  { const kept = keepPersonsWord(existing, { status: eventData.status, details: eventData.details as object | null }); eventData.status = kept.status; eventData.details = kept.details as typeof eventData.details }
 
   // Brand-new event: skip extra time slots of the same title at the same venue
   // on the same day (timed-entry attractions list dozens per day).

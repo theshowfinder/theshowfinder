@@ -172,5 +172,14 @@ test("Hear'Say & Liberty X: the four resale copies still on sale are found, and 
   assert.deepEqual(planStatuses([ev(T, d, t, v, c, { ...off, goneFromTicketmaster: true }), copies[0]], []).filter(x => x.kind === 'take-off'), [], 'vanished is not cancelled')
   assert.deepEqual(planStatuses([tm[0], ev(T, d, t, v, c), copies[0]], []).filter(x => x.kind === 'take-off'), [], 'relisted under a new id: it is on')
   const pack = ev(`${T} - Venue Premium Tickets`, '2027-05-04', '18:00', 'Utilita Arena Newcastle', 'Newcastle'), show = ev(T, '2027-05-04', '18:00', 'Utilita Arena Newcastle', 'Newcastle', off)
-  assert.deepEqual(list(planStatuses([pack, show], [])), [['review', pack.id, show.id]], 'Newcastle: the premium tickets were still on sale')
+const [r1, ...more] = planStatuses([pack, show], [])
+  assert.deepEqual([r1.kind, r1.event, r1.into, more.length], ['cancel-package', pack.id, show.id, 0], 'Newcastle: the premium tickets were still on sale')
+  assert.match(r1.why, /whole tour was called off on 2026-11-24 \(https:/)
+  // Still only a proposal. Its own listing says it is on, so the show it belongs to is what has to say cancelled again.
+  const both = [s(pack), s(show)], ask = (who: string, says: 'live' | 'cancelled', approvedBy: string | null = 'chris') => mayApply(r1, { approvedBy, then: both, now: both, evidence: [{ offerOrEvent: who, says, by: 'ticketmaster', at }], at }).ok
+  assert.deepEqual([ask(show.id, 'cancelled'), ask(show.id, 'live'), ask(pack.id, 'cancelled'), ask(show.id, 'cancelled', null)], [true, false, false, false])
+  assert.deepEqual(planStatuses([pack, { ...show, status: 'upcoming' }], []), [], 'the show itself is on: nothing to say')
+  // Premium tickets in general: a question at most, whoever cancelled.
+  const other = ev('Some Band - Venue Premium Tickets', '2027-05-04', '18:00', 'Utilita Arena Newcastle', 'Newcastle'), gone = ev('Some Band', '2027-05-04', '18:00', 'Utilita Arena Newcastle', 'Newcastle', off)
+  assert.deepEqual(list(planStatuses([other, gone], [])), [['review', other.id, gone.id]])
 })

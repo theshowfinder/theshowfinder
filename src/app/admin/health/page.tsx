@@ -90,7 +90,7 @@ export default async function HealthPage() {
                     <td className="p-3 text-slate-600">{ago(j.lastRunAt, now)}</td>
                     <td className="p-3 text-slate-600">{ago(j.lastSuccessAt, now)}</td>
                     <td className="p-3">
-                      {j.issue ? <span className="text-red-700 font-bold">{j.issue === 'failing' ? 'Failing' : j.issue === 'overdue' ? 'Overdue' : 'No run'}</span> : j.lastStatus === 'none' ? <span className="text-slate-400">waiting</span> : <span className="text-emerald-700 font-bold">OK</span>}
+                      {j.issue === 'partial' ? <span className="text-amber-700 font-bold">Partly done</span> : j.issue ? <span className="text-red-700 font-bold">{j.issue === 'failing' ? 'Failing' : j.issue === 'overdue' ? 'Overdue' : 'No run'}</span> : j.lastStatus === 'none' ? <span className="text-slate-400">waiting</span> : <span className="text-emerald-700 font-bold">OK</span>}
                       {j.lastError && <div className="text-xs text-red-600 max-w-xs break-words">{j.lastError.slice(0, 160)}</div>}
                     </td>
                     <td className="p-3 text-slate-600">{j.failuresLast24h}</td>

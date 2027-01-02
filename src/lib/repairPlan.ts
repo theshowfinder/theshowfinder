@@ -1,5 +1,6 @@
 // Finds what past imports and merges got wrong, and says what would put it right. It only reads: the result is a list
 // for a person to approve (Stage 3, 31 Dec 2026; run with scripts/stage3/plan.ts). Pure module.
+import { officialCancellation } from './officialCancellations.ts'
 import { londonDay, londonStartMinutes, sameBuilding, comparePerformance, isFixture, isMatch, NEAR_DUPLICATE_MINUTES, ownRef, placeOn, sameSource, productOf, saysTwoShows, titleRelation, type Listing } from './performanceIdentity.ts'
 import { hasSeveral, LATE_MINUTES, placeRow, startDoubts } from './feedReconcile.ts'
 import { isNotAShow } from './feedImportRules.ts'
@@ -19,7 +20,7 @@ export interface SnapOffer { provider: 'see_tickets' | 'gigsberg' | 'stubhub'; i
   /** The feed's own words back up a start after 10.45pm ("11PM - 6AM"). */
   lateTimeBacked?: boolean
   sport?: boolean }
-export type RepairKind = 'attach-offer' | 'move-offer' | 'add-session' | 'unmerge' | 'merge' | 'check-cancellation' | 'take-off' | 'show-again' | 'second-offer' | 'review'
+export type RepairKind = 'attach-offer' | 'move-offer' | 'add-session' | 'unmerge' | 'merge' | 'check-cancellation' | 'take-off' | 'cancel-package' | 'show-again' | 'second-offer' | 'review'
 export interface Repair {
   kind: RepairKind; source: string; event?: string; offer?: string; into?: string; why: string; text: string
   /** Repairs that only make sense together share one: every copy of one performance, one session and its other offers. */
@@ -235,7 +236,10 @@ export function planStatuses(events: SnapEvent[], offers: SnapOffer[]): Repair[]
     if (!LIVE.has(e.status) || e.merged_into || productOf(e.title) !== 'package') continue
     const k = `${town(e)}|${londonDay(e.start_date)}`, fits = (s: SnapEvent) => productOf(s.title) === 'show' && sameBuilding(s.venue, e.venue) && ['equal', 'contained'].includes(titleRelation(s.title, e.title, placeOf(s.venue, e.venue)))
     const off = (sellerCancelled.get(k) ?? []).find(fits)
-    if (off && !(sellerLive.get(k) ?? []).some(fits)) out.push({ kind: 'review', source: sourceOf(e.source), event: e.id, into: off.id, why: 'a package still on sale for a show its seller cancelled', text: `${say(e)} -> ${say(off)}` })
+    const official = off && officialCancellation(e.title, e.start_date)
+    // Only with the whole tour called off in public, and the show itself cancelled by its seller. Any other package stays a question.
+    if (official && !(sellerLive.get(k) ?? []).some(fits)) out.push({ kind: 'cancel-package', source: sourceOf(e.source), event: e.id, into: off.id, why: `still on sale, though its show is cancelled and the whole tour was called off on ${official.saidOn} (${official.where})`, text: `${say(e)} -> ${say(off)}` })
+    else if (off && !(sellerLive.get(k) ?? []).some(fits)) out.push({ kind: 'review', source: sourceOf(e.source), event: e.id, into: off.id, why: 'a package still on sale for a show its seller cancelled', text: `${say(e)} -> ${say(off)}` })
   }
   for (const e of events) {
     if (AUTHORITY[sourceOf(e.source)] >= 60 || !LIVE.has(e.status) || e.merged_into) continue
@@ -303,12 +307,14 @@ export function mayApply(repair: Repair, ctx: { approvedBy: string | null; then:
     for (const k of ['status', 'start_date', 'merged_into', 'slug', 'hidden'] as const) if (k === 'start_date' ? Date.parse(is[k]) !== Date.parse(was[k]) : is[k] !== was[k]) return no(`${was.id} has changed since (${k})`)
   }
   for (const id of [repair.event, repair.into].filter(x => x && !x.startsWith('offer '))) if (!ctx.then.some(x => x.id === id)) return no(`${id} was not recorded when the plan was made`)
-  const about = repair.offer ? `${repair.source}/${repair.offer}` : repair.event
+  // A package's own listing may still say it is on: that is the fault. What is asked again is the show it belongs to.
+  const off = repair.kind === 'take-off' || repair.kind === 'cancel-package'
+  const about = repair.kind === 'cancel-package' ? repair.into : repair.offer ? `${repair.source}/${repair.offer}` : repair.event
   const said = ctx.evidence.filter(e => e.offerOrEvent === about).sort((a, b) => b.at.localeCompare(a.at))[0]
   if (!said) return no('its source has not been asked')
   if (Date.parse(ctx.at) - Date.parse(said.at) > EVIDENCE_HOURS * 3_600_000) return no('its source was asked too long ago')
   // Taking a copy off needs the seller to say cancelled, today. Everything else needs it to say the show is on.
-  if (said.says !== (repair.kind === 'take-off' ? 'cancelled' : 'live')) return no(`its source says ${said.says}`)
+  if (said.says !== (off ? 'cancelled' : 'live')) return no(`its source says ${said.says}`)
   return { ok: true }
 }
 
@@ -318,7 +324,7 @@ export const undoOf = (then: RowState[]) => then.map(({ id, status, start_date, 
 /** Order of work: pages people have lost come first, then sellers on the right page, then joins, then new pages. */
 export function priorityOf(r: Repair): number {
   switch (r.kind) {
-    case 'take-off': case 'show-again': case 'unmerge': return 1
+    case 'take-off': case 'cancel-package': case 'show-again': case 'unmerge': return 1
     case 'check-cancellation': return 2
     case 'move-offer': case 'attach-offer': return 3
     case 'merge': return /seller confirms/.test(r.why) ? 4 : 5

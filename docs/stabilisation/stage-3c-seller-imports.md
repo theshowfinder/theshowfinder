@@ -16,19 +16,29 @@ While it only reports, new seller listings get no button, StubHub "from" prices 
 | What | Limit | Beyond it |
 |---|---|---|
 | New pages in a run, all sellers together | 100 (the setting can lower it) | counted, made on later nights |
-| Existing links taken off or moved | 100 per seller | none is, and the run is marked as failed |
+| Existing links undone: catalogue links, or events whose real button would go or change | 100 per seller, each counted before the first write | nothing at all is written for that seller, and the run is marked as failed |
 | Copies of cancelled shows taken off sale | 20 | the rest next time, listed |
 | Gigsberg ticket checks | 300 | later runs |
 | Listing not seen in its feed for 60 hours | no new page | |
-| A list under 70% of what we hold | nothing in it is used | the run is marked as failed |
+| A list with under 70% of our own pages' listings, or of the listings our buttons point to | nothing in it is used: no match, button or price | the run is marked as failed |
+| A read that returns fewer rows than the table says it has | nothing is written | the run fails |
 
 ## Left alone on purpose
 - A listing already on a page it does not fit is counted (`linkedButWrong`) and left for the repair list.
-- Links set by a person, and every ticket address as the seller gave it.
+- Links set by a person, even when the listing leaves the feed.
+- Every ticket address, to the letter: one typed by hand, and the same listing under another form of its address (25 Gigsberg buttons).
+- Links to a page that is cancelled or hidden.
 - A listing missing from the feed is only counted. No page comes down for it.
 
+## Order and deadline
+Everything is worked out first. Then, in small batches, each checked against the deadline: cancelled copies off sale, moved pages, listings, buttons. A button is only written when the listing and page behind it were. What is left is counted by kind (`notWritten`) and done by the next run.
+
 ## Jobs say when they fail
-The matchers, the import, `sync-see-tickets`, `sync-stubhub`, `sync-gigsberg`, `sync-gigsberg-sweep` and `check-gigsberg-inventory` answer `success: false` with the reason when a read or write fails, a list was cut short or time ran out. Before, all of them could fail in part and answer `success: true`.
+A job answers `success: true` only when all of it was done. Otherwise it gives the reason, with `partial: true` when some of it was. This covers the matchers, the import, `sync-see-tickets`, `sync-stubhub`, `sync-gigsberg`, `sync-gigsberg-sweep` (any place not fully read) and `check-gigsberg-inventory` (any check without an answer). `job_runs` only knows ok and error, so a partial run is stored as error with "Partly done: " in front. The admin health page shows REPORT ONLY and PARTLY DONE as states of their own.
+
+## Newcastle premium tickets (Hear'Say & Liberty X, 4 May 2027)
+Ticketmaster still lists them on sale; it cancelled the show, and both acts called off the whole tour (`officialCancellations.ts` has the source). The repair plan now names this page as `cancel-package`. It is still only a proposal: a person approves it and Ticketmaster has to say "cancelled" about the show again that day. Every other package for a cancelled show stays a question.
+Ticketmaster's refresh replaces status and details, so it would have put the page back on sale. It now leaves a cancellation recorded by a person (`details.status_said.by` = `person/<name>`) alone. No row has such a record yet.
 
 ## Tests
 `tests/release/gigsberg-sync.test.ts` covers the account sync. `tests/release/seller-imports.test.ts` runs the real jobs: report-only, sessions, venues, moved dates, Newcastle premium tickets, extras, tracking, limits, and runs cut after 0 to 3 writes to each table. BL-03a, 05, 15, 16 and 21 are now ordinary tests. Left for 3D and 3E: BL-06, 09, 11, 12, 18, 19, 20.

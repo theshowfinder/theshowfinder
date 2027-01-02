@@ -3,6 +3,8 @@
 // to write history never changes what the job itself does.
 import { createAdminClient } from '@/lib/supabase/admin'
 
+import { PARTLY } from '@/lib/jobHealth'
+
 const MAX_SUMMARY_CHARS = 4000
 
 type Admin = ReturnType<typeof createAdminClient>
@@ -62,7 +64,8 @@ export function withJobRun<A extends unknown[]>(job: string, handler: (...args: 
         status: failed ? 'error' : 'ok',
         http_status: response.status,
         summary: compactSummary(body),
-        error: failed ? String((body as { error?: unknown } | null)?.error ?? `HTTP ${response.status}`).slice(0, 500) : null,
+        // The table knows only ok and error; the words say which kind it was (and summary.partial).
+        error: failed ? `${(body as { partial?: boolean } | null)?.partial ? PARTLY : ''}${String((body as { error?: unknown } | null)?.error ?? `HTTP ${response.status}`)}`.slice(0, 500) : null,
       })
       return response
     } catch (e) {

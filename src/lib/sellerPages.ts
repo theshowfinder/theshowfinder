@@ -23,6 +23,8 @@ export interface SiteEvent {
   /** Ticketmaster stopped listing it: nobody said cancelled. */
   gone: string | null
   kick: string | null; said: StatusSaid | null
+  /** The sellers' buttons on it, as they stand. */
+  see_tickets_affiliate_url?: string | null; gigsberg_affiliate_url?: string | null; stubhub_url?: string | null; stubhub_from?: number | string | null
 }
 export interface SiteVenue { id: string; name: string | null; city: string | null; postcode: string | null; lat: number | null; lng: number | null; dup: string | null; aliases?: string[] | null }
 export interface SiteData { events: SiteEvent[]; venues: SiteVenue[]; hides: string[]; canonical: Array<{ id: string; canonical_id: string; is_canonical: boolean }> }
@@ -32,6 +34,8 @@ export interface SellerRow {
   /** The seller's own kinds: See Tickets genre, Gigsberg type and sub-type, StubHub category. */
   kind?: string | null; subKind?: string | null
   seen?: string | null
+  /** StubHub: its lowest price, in dollars. */
+  price?: number | string | null
   /** The seller's text, for a start late at night. */
   text?: string | null
 }
@@ -99,7 +103,10 @@ export interface Pages {
 /** Every page we hold for a day to come, seen or not, with the seller listings that are on it today. */
 export function toPages(site: SiteData, catalogues: Partial<Record<Seller, SellerRow[]>>, book: VenueBook): Pages {
   const byId = new Map(site.events.map(e => [e.id, e])), hidden = new Set(site.hides)
-  const shown = (e: SiteEvent | undefined) => !!e && LIVE.has(e.status) && !e.merged_into && !hidden.has(e.id) && !e.is_addon
+  // Extras (parking, a T-shirt) are not performances. A page made from a seller's own listing is, whatever its title looked
+  // like: "To Touch a Pharaoh / I Am Wearing a T-Shirt" is a comedy show.
+  const isExtra = (e: SiteEvent) => !!e.is_addon && !(SELLERS as string[]).includes(e.source ?? '')
+  const shown = (e: SiteEvent | undefined) => !!e && LIVE.has(e.status) && !e.merged_into && !hidden.has(e.id) && !isExtra(e)
   // Grouped under a page that opens: a copy of it. Under one that does not, it stands for itself.
   const main = new Map(site.canonical.filter(m => !m.is_canonical && m.canonical_id !== m.id).map(m => [m.id, m.canonical_id]))
   const pageOf = (id: string | null): string | null => {
@@ -119,17 +126,17 @@ export function toPages(site: SiteData, catalogues: Partial<Record<Seller, Selle
   const pages = new Map<string, HeldPerformance>(), madeFrom = new Map<string, string>()
   const isSeller = (r: ProviderRef | null): r is ProviderRef => !!r && (SELLERS as string[]).includes(r.provider) && r.basis !== 'page'
   for (const e of site.events) {
-    if (e.is_addon || pageOf(e.id) !== e.id) continue
+    if (isExtra(e) || pageOf(e.id) !== e.id) continue
     const l = listing(e), ref = l.ref ?? null, off = isOff(e.status) ? e.status as 'cancelled' | 'postponed' : null
     // Who said it is off. Ticketmaster's own rows say so themselves, unless it only stopped listing them.
     const by: Omit<StatusClaim, 'via'> | null = e.said ? { source: e.said.by.split('/')[0] as StatusClaim['source'], from: e.said.by, said: e.said.said, since: e.said.at } : ref?.provider === 'ticketmaster' && off && !e.gone ? { source: 'ticketmaster', from: refKey(ref), said: off, since: '2000-01-01' } : null
     const claims: StatusClaim[] = by && off ? [{ ...by, via: 'feed' }] : []
-    pages.set(e.id, { ...l, id: e.id, status: hidden.has(e.id) || off && e.gone ? 'unlisted' : off ?? (e.status === 'sold_out' ? 'sold_out' : LIVE.has(e.status) ? 'live' : 'unlisted'), offers: [], claims, copies: [], startFixed: !!e.kick })
+    pages.set(e.id, { ...l, id: e.id, status: hidden.has(e.id) || off && e.gone && !e.said ? 'unlisted' : off ?? (e.status === 'sold_out' ? 'sold_out' : LIVE.has(e.status) ? 'live' : 'unlisted'), offers: [], claims, copies: [], startFixed: !!e.kick })
     if (ref) pages.get(e.id)!.offers.push({ ref, url: e.source_url ?? '' })
     if (isSeller(ref)) madeFrom.set(refKey(ref), e.id)
   }
   for (const e of site.events) {
-    if (e.is_addon || pages.has(e.id)) continue
+    if (isExtra(e) || pages.has(e.id)) continue
     const home = pages.get(pageOf(e.id) ?? '')
     if (!home) continue
     const l = listing(e), ref = l.ref ?? null

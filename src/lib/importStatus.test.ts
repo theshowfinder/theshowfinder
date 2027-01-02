@@ -82,3 +82,23 @@ describe('describeRun', () => {
     assert.match(describeRun('sync-see-tickets', { success: false, error: 'feed 500' }), /Failed: feed 500/)
   })
 })
+
+describe('report only and partly done are neither done nor failed', () => {
+  const swap = (job: string, r: ReturnType<typeof run>) => [...allOk.filter(x => x.job !== job), r]
+  test('a matcher that saves nothing says so on its card, and the morning check is not "all done"', () => {
+    for (const summary of [{ success: true, reportOnly: true, matching: 'cut short' }, { success: true, matching: { reportOnly: true, checked: 5 } }]) {
+      const cards = evaluateImports({ runs: swap('match-see-tickets', run('match-see-tickets', 1, 'ok', summary)), modes: live, proof: fresh, now }), c = card(cards, 'see_tickets')
+      assert.deepEqual([c.state, c.jobs[1].state], ['report', 'report']); assert.match(c.headline, /Report only, nothing saved: Linking to events/); assert.equal(importVerdict(cards).ok, false)
+    }
+    assert.match(describeRun('match-gigsberg', { success: true, matching: { reportOnly: true, checked: 5 } }), /REPORT ONLY, nothing saved/)
+    assert.match(describeRun('import-feed-events', { success: true, reportOnly: true, mode: 'dry' }), /REPORT ONLY/)
+  })
+  test('a sweep that missed places is partly done, and says which part', () => {
+    const c = card(evaluateImports({ runs: swap('sync-gigsberg-sweep', run('sync-gigsberg-sweep', 1, 'error', { success: false, partial: true }, 'Partly done: 2 places not fully read')), modes: live, proof: fresh, now }), 'gigsberg')
+    assert.equal(c.state, 'partial'); assert.match(c.headline, /Only partly done: UK sweep/); assert.equal(c.jobs[0].outcome, 'Partly done: 2 places not fully read')
+  })
+  test('a failure beside it still shows as a failure', () => {
+    const runs = [...swap('sync-gigsberg-sweep', run('sync-gigsberg-sweep', 1, 'error', { partial: true }, 'x')).filter(r => r.job !== 'match-gigsberg'), run('match-gigsberg', 1, 'error', { success: false }, 'over the limit')]
+    assert.equal(card(evaluateImports({ runs, modes: live, proof: fresh, now }), 'gigsberg').state, 'failed')
+  })
+})

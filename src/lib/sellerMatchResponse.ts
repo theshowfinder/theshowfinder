@@ -8,7 +8,7 @@ export async function sellerMatchResponse(seller: Seller, dryRun = false): Promi
   try {
     const { problems, lines, links: { samples, ...links }, ...run } = await matchSeller(seller, { deadlineMs: Date.now() + 200_000, dryRun })
     const ok = run.outcome === 'ok'
-    return NextResponse.json({ success: ok, ...(ok ? {} : { error: problems.slice(-3).join('; ') || 'not everything was done' }), finished: new Date().toISOString(), matching: { ...run, links }, problems, samples, ...(lines ? { lines } : {}) })
+    return NextResponse.json({ success: ok, reportOnly: run.reportOnly, ...(run.outcome === 'partial' ? { partial: true } : {}), ...(ok ? {} : { error: problems.slice(-3).join('; ') || 'not everything was done' }), finished: new Date().toISOString(), matching: { ...run, links }, problems, samples, ...(lines ? { lines } : {}) })
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     console.error(`[seller-match] ${seller} failed:`, message)

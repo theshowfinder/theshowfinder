@@ -2,6 +2,9 @@
 // listing staleness and news-feed errors, what needs a human. No '@/' imports so it runs
 // under `node --test`.
 
+/** How the record of a run that did only some of its work begins. Not a success, and not a run that did nothing. */
+export const PARTLY = 'Partly done: '
+
 /** The longest a job may go without a successful run before it counts as overdue. */
 export const JOB_EXPECTATIONS: Record<string, { label: string; maxHoursSinceSuccess: number; addedAt?: string }> = {
   'sync-ticketmaster-sweep':   { label: 'Ticketmaster national sweep',    maxHoursSinceSuccess: 16 },
@@ -54,14 +57,14 @@ export interface JobRunRow {
   error?: string | null
 }
 
-export type JobIssue = 'never_ran' | 'overdue' | 'failing' | null
+export type JobIssue = 'never_ran' | 'overdue' | 'failing' | 'partial' | null
 
 export interface JobStatus {
   job: string
   label: string
   lastRunAt: string | null
   lastSuccessAt: string | null
-  lastStatus: 'ok' | 'error' | 'running' | 'none'
+  lastStatus: 'ok' | 'partial' | 'error' | 'running' | 'none'
   lastError: string | null
   failuresLast24h: number
   hoursSinceSuccess: number | null
@@ -71,8 +74,9 @@ export interface JobStatus {
 /** A run still "running" long after the function limit (5 min) was killed, i.e. failed. */
 const STUCK_AFTER_MINUTES = 12
 
-function effectiveStatus(run: JobRunRow, now: Date): 'ok' | 'error' | 'running' {
+function effectiveStatus(run: JobRunRow, now: Date): 'ok' | 'partial' | 'error' | 'running' {
   if (run.status === 'ok') return 'ok'
+  if (run.status === 'error' && run.error?.startsWith(PARTLY)) return 'partial'
   if (run.status === 'error') return 'error'
   const ageMin = (now.getTime() - new Date(run.started_at).getTime()) / 60_000
   return ageMin > STUCK_AFTER_MINUTES ? 'error' : 'running'
@@ -97,7 +101,8 @@ export function evaluateJobs(
     const list = (byJob.get(job) ?? []).sort((a, b) => b.started_at.localeCompare(a.started_at))
     const last = list[0]
     const lastStatus = last ? effectiveStatus(last, now) : 'none'
-    const success = list.find(r => effectiveStatus(r, now) === 'ok')
+    // A run that did part of its work did run: it is not overdue as well.
+    const success = list.find(r => ['ok', 'partial'].includes(effectiveStatus(r, now)))
     const lastSuccessAt = success?.finished_at ?? success?.started_at ?? null
     const hoursSinceSuccess = lastSuccessAt ? (now.getTime() - new Date(lastSuccessAt).getTime()) / 3_600_000 : null
     const failuresLast24h = list.filter(r => effectiveStatus(r, now) === 'error' && new Date(r.started_at).getTime() >= dayAgo).length
@@ -108,6 +113,7 @@ export function evaluateJobs(
 
     let issue: JobIssue = null
     if (lastStatus === 'error') issue = 'failing'
+    else if (lastStatus === 'partial') issue = 'partial'
     else if (hoursSinceSuccess !== null && hoursSinceSuccess > exp.maxHoursSinceSuccess && graceOver) issue = 'overdue'
     else if (!last && graceOver) issue = 'never_ran'
 
@@ -117,7 +123,7 @@ export function evaluateJobs(
       lastRunAt: last?.started_at ?? null,
       lastSuccessAt,
       lastStatus,
-      lastError: lastStatus === 'error' ? (last?.error ?? 'Run did not finish (timed out?)') : null,
+      lastError: lastStatus === 'error' || lastStatus === 'partial' ? (last?.error ?? 'Run did not finish (timed out?)') : null,
       failuresLast24h,
       hoursSinceSuccess,
       issue,
@@ -192,6 +198,7 @@ export function collectIssues(input: {
 
   for (const j of input.jobs) {
     if (j.issue === 'failing') issues.push({ key: `job-failing:${j.job}`, severity: 'high', message: `${j.label} failed on its last run: ${(j.lastError ?? '').slice(0, 140)}` })
+    else if (j.issue === 'partial') issues.push({ key: `job-partial:${j.job}`, severity: 'medium', message: `${j.label} did only part of its work on its last run: ${(j.lastError ?? '').replace(PARTLY, '').slice(0, 140)}` })
     else if (j.issue === 'overdue') issues.push({ key: `job-overdue:${j.job}`, severity: 'high', message: `${j.label} has not succeeded for ${Math.round(j.hoursSinceSuccess ?? 0)} hours` })
     else if (j.issue === 'never_ran') issues.push({ key: `job-never:${j.job}`, severity: 'medium', message: `${j.label} has no recorded run` })
   }

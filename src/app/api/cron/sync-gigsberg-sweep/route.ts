@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { cookies } from 'next/headers'
 import { refreshPage } from '@/lib/refreshPage'
 import { runGigsbergSweep, verifyStaleGigsbergEvents } from '@/lib/gigsbergSweep'
+import { sweepOutcome } from '@/lib/gigsbergOutcome'
 import { withJobRun } from '@/lib/jobRuns'
 
 // A lap of the 40 UK cities is roughly a hundred API calls, so it normally finishes in one run;
@@ -24,8 +25,7 @@ async function runSweepOnce(force: boolean) {
     const sweep = await runGigsbergSweep({ deadlineMs: started + 200_000, force })
     const verify = await verifyStaleGigsbergEvents({ deadlineMs: started + 275_000 })
     if (sweep.mode === 'live' && (sweep.stats.inserted > 0 || verify.removed > 0)) refreshPage('/gigsberg')
-    const why = sweep.stats.errors ? `${sweep.stats.errors} catalogue rows not written` : sweep.stats.failedCities >= 40 ? 'no city could be read' : /^(control check|candidate query) failed/.test(verify.detail ?? '') ? verify.detail : null
-    return NextResponse.json({ success: !why, ...(why ? { error: why } : {}), started: new Date(started).toISOString(), sweep, verify })
+    return NextResponse.json({ ...sweepOutcome(sweep.stats, verify), started: new Date(started).toISOString(), sweep, verify })
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
     console.error('[gigsberg-sweep] Fatal error:', message)

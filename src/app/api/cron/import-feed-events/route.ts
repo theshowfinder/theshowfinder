@@ -17,7 +17,8 @@ async function runOnce(dryRun = false) {
     }
     // Pages made do not make up for pages that failed.
     const ok = result.status !== 'partial'
-    return NextResponse.json({ success: ok, ...(ok ? {} : { error: result.problems.slice(0, 3).join('; ') || 'not everything was done' }), ...result })
+    const made = result.gigsberg.imported + result.see_tickets.imported + result.stubhub.imported
+    return NextResponse.json({ success: ok, ...(ok ? {} : { ...(made ? { partial: true } : {}), error: result.problems.slice(0, 3).join('; ') || 'not everything was done' }), ...result })
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     console.error('[feed-import] failed:', message)

@@ -6,7 +6,7 @@ import { event, venue, ukTime, ukDay } from './support/rows.mjs'
 import { views } from './support/site-fixtures.mjs'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-let fx: any, jobs: any, feed: any, respond: any
+let fx: any, jobs: any, feed: any, respond: any, tmSync: any, admin: any
 const realFetch = globalThis.fetch
 const palladium = venue({ name: 'London Palladium', slug: 'london-palladium-london', city: 'London', postcode: 'W1F 7TF', lat: 51.5146, lng: -0.1405 })
 const richmond = venue({ name: 'Richmond Theatre', slug: 'richmond-theatre-london', city: 'London', postcode: 'TW9 1QJ', lat: 51.4622, lng: -0.3036 })
@@ -31,6 +31,7 @@ before(async () => {
   Object.assign(process.env, { NEXT_PUBLIC_SUPABASE_URL: fx.url, NEXT_PUBLIC_SUPABASE_ANON_KEY: 'fixture', SUPABASE_SERVICE_ROLE_KEY: 'fixture' })
   globalThis.fetch = async (input: any, init?: any) => String(input?.url ?? input).startsWith(fx.url) ? realFetch(input, init) : new Response('not found', { status: 404 })
   jobs = await import('@/lib/sellerJobs'); feed = await import('@/lib/feedEventImport'); respond = (await import('@/lib/sellerMatchResponse')).sellerMatchResponse
+  tmSync = await import('@/lib/ticketmaster'); admin = (await import('@/lib/supabase/admin')).createAdminClient()
 })
 after(async () => { globalThis.fetch = realFetch; await fx.close() })
 beforeEach(() => {
@@ -105,6 +106,22 @@ describe('cancelled shows stay cancelled', () => {
     assert.equal(T().events.length, 2); assert.equal(T().events[0].status, 'cancelled')
     for (const e of T().events) assert.deepEqual([e.stubhub_url, e.gigsberg_affiliate_url, e.see_tickets_affiliate_url], [null, null, null])
     for (const s of ['stubhub', 'gigsberg', 'see_tickets']) assert.equal(T()[`${s}_catalogue_events`][0].match_status, 'review', s)
+    assert.equal(T().events[1].status, 'upcoming', 'the jobs leave it on sale: taking it off is a repair a person approves (cancel-package, repairPlan.ts)')
+  })
+  test('Newcastle, once that repair is done: no seller, second night or Ticketmaster refresh brings it back', async () => {
+    const title = "Hear'Say/Liberty X - Popstars: The Originals - Venue Premium Tickets", said = { said: 'cancelled', by: 'person/chris', at: '2027-01-03T10:00:00.000Z' }
+    T().events = [tm('hs', "Hear'say & Liberty X - Popstars: the Originals", 120, '18:00', arena, { status: 'cancelled' }), tm('hsp', title, 120, '18:00', arena, { status: 'cancelled', details: { promoter: 'x', status_said: said } })]
+    T().stubhub_catalogue_events = [sh('7', "Hear'Say & Liberty X", 120, '18:00', arena.name, 'Newcastle'), sh('8', title, 120, '18:00', arena.name, 'Newcastle')]; T().gigsberg_catalogue_events = [gb(7, "Hear'Say & Liberty X", 120, '18:00', arena.name, 'Newcastle')]; T().see_tickets_catalogue_events = [st('7', title, 120, '18:00', arena.name, 'Newcastle')]
+    const day = ukDay(ukTime(120, '18:00')), listing = (id: string, name: string, code = 'onsale') => ({ id, name, url: `https://www.ticketmaster.co.uk/event/${id}`, dates: { start: { localDate: day, localTime: '18:00:00', dateTime: ukTime(120, '18:00') }, status: { code } }, _embedded: { venues: [{ id: 'KN1', name: arena.name, city: { name: 'Newcastle' }, country: { countryCode: 'GB' }, postalCode: 'NE4 7NA' }] } })
+    for (let i = 0; i < 2; i++) { const r = await tmSync.processEvent(admin, listing('HSP', title), 'concert', new Map(), new Map(), new Map()); assert.notEqual(r, 'error'); await night() }
+    assert.equal(T().events.length, 2); assert.equal(live().length, 0)
+    assert.deepEqual(T().events[1].details.status_said, said, 'and who said so is kept')
+    for (const e of T().events) assert.deepEqual([e.stubhub_url, e.gigsberg_affiliate_url, e.see_tickets_affiliate_url], [null, null, null])
+  })
+  test('without such a record Ticketmaster still decides about its own rows, premium ones too', async () => {
+    const day = ukDay(ukTime(120, '18:00')); T().events = [tm('p', 'Some Band - Venue Premium Tickets', 120, '18:00', arena, { status: 'cancelled' })]
+    await tmSync.processEvent(admin, { id: 'P', name: 'Some Band - Venue Premium Tickets', url: 'https://www.ticketmaster.co.uk/event/P', dates: { start: { localDate: day, localTime: '18:00:00', dateTime: ukTime(120, '18:00') }, status: { code: 'onsale' } }, _embedded: { venues: [{ id: 'KN1', name: arena.name, city: { name: 'Newcastle' }, country: { countryCode: 'GB' }, postalCode: 'NE4 7NA' }] } }, 'concert', new Map(), new Map(), new Map())
+    assert.equal(live().length, 1)
   })
   test('a resale copy goes off with its show, says who said so, and keeps its page', async () => {
     T().events = [tm('x', 'Off Tour', 50, '19:30', palladium, { status: 'cancelled' }), event({ slug: 'off-sh9', title: 'Off Tour', venue_id: palladium.id, start_date: ukTime(50, '19:30'), source: 'stubhub', source_url: 'https://www.stubhub.co.uk/x/event/9/', details: { keep: 1 } })]
@@ -140,11 +157,107 @@ describe('links that are right are left alone', () => {
     const was = look(); for (const s of ['stubhub', 'gigsberg', 'see_tickets']) assert.equal((await match(s)).outcome, 'ok')
     assert.equal(look(), was); assert.equal(writes(), 0)
   })
-  test('a run that would undo over 100 links undoes none, and says so', async () => {
-    const off = Array.from({ length: 101 }, (_, i) => tm(`e${i}`, `Act Number ${i}`, 30 + i, '19:30', palladium, { status: 'cancelled' })); T().events = off
-    T().stubhub_catalogue_events = off.map((e, i) => sh(`${i}`, `Act Number ${i}`, 30 + i, '19:30', undefined, undefined, { matched_event_id: e.id, match_status: 'auto_matched' }))
-    const r = await match('stubhub')
-    assert.equal(r.outcome, 'partial'); assert.match(r.problems.join(), /over the limit of 100: none was/); assert.ok(T().stubhub_catalogue_events.every((x: any) => x.matched_event_id))
+  test('an address typed by hand, and the same listing under another form of its address, stay to the letter', async () => {
+    const a = tm('a', 'First Act', 30, '19:30', palladium, { gigsberg_affiliate_url: 'https://www.gigsberg.com/en/concert-tickets/pop/first-act-tickets/show-61?aff=showfinder' })
+    const b = tm('b', 'Second Act', 31, '19:30', palladium, { gigsberg_affiliate_url: 'https://typed.in/by-hand?ref=me' }), c = tm('c', 'Third Act', 32, '19:30', palladium, { see_tickets_affiliate_url: 'https://www.seetickets.com/n/tour/third/1328' })
+    T().events = [a, b, c]; T().gigsberg_catalogue_events = [gb(61, 'First Act', 30, '19:30', undefined, undefined, { matched_event_id: a.id, match_status: 'auto_matched' }), gb(62, 'Second Act', 31, '19:30')]; T().see_tickets_catalogue_events = [st('3', 'Third Act', 32, '19:30')]
+    const was = [a.gigsberg_affiliate_url, b.gigsberg_affiliate_url, c.see_tickets_affiliate_url]
+    const r = await match('gigsberg'); await match('see_tickets')
+    assert.deepEqual([a.gigsberg_affiliate_url, b.gigsberg_affiliate_url, c.see_tickets_affiliate_url], was); assert.deepEqual([r.links.before, r.links.after, r.links.changed], [2, 2, 0])
+  })
+  test('two listings of one show are linked: the button keeps the one it has, tracking and all', async () => {
+    const e = tm('a', 'Rowan Live', 30, '19:30'); T().events = [e]
+    T().gigsberg_catalogue_events = [gb(1, 'Rowan Live', 30, '19:30', undefined, undefined, { matched_event_id: e.id, match_status: 'auto_matched' }), gb(2, 'Rowan Live', 30, '19:30', undefined, undefined, { matched_event_id: e.id, match_status: 'approved_new' })]
+    e.gigsberg_affiliate_url = T().gigsberg_catalogue_events[0].url; await match('gigsberg'); assert.equal(e.gigsberg_affiliate_url, T().gigsberg_catalogue_events[0].url)
+  })
+  test('a link to a page that is cancelled or hidden is left as it is; a comedy show with "T-Shirt" in its name keeps its own page', async () => {
+    const off = tm('a', 'Off Act', 30, '19:30', palladium, { status: 'cancelled' }), hid = tm('b', 'Hidden Act', 31, '19:30'), row = st('5', 'I Am Wearing a T-Shirt', 32, '19:30')
+    const own = event({ slug: 'shirt-5', title: 'I Am Wearing a T-Shirt', venue_id: palladium.id, start_date: ukTime(32, '19:30'), source: 'see_tickets', source_url: row.url, see_tickets_affiliate_url: row.url, is_addon: true })
+    T().events = [off, hid, own]; T().listing_hides = [{ event_id: hid.id }]
+    T().see_tickets_catalogue_events = [st('1', 'Off Act', 30, '19:30', undefined, undefined, { matched_event_id: off.id, match_status: 'auto_matched' }), st('2', 'Hidden Act', 31, '19:30', undefined, undefined, { matched_event_id: hid.id, match_status: 'auto_matched' }), { ...row, matched_event_id: own.id, match_status: 'approved_new' }]
+    hid.see_tickets_affiliate_url = T().see_tickets_catalogue_events[1].url
+    const r = await match('see_tickets'); assert.deepEqual([r.outcome, r.relinked, writes()], ['ok', 0, 0]); assert.equal((await load()).see_tickets.imported, 0)
+  })
+  test("a person's link outlasts the listing leaving the feed, and is never matched again", async () => {
+    const e = tm('a', 'Some Act', 30, '19:30'), row = sh('1', 'Quite Another Name', 30, '19:30', undefined, undefined, { matched_event_id: e.id, match_status: 'approved_existing', match_reason: 'by hand', gone_at: new Date().toISOString() })
+    e.stubhub_url = row.url; e.stubhub_from = 50; T().events = [e]; T().stubhub_catalogue_events = [row, sh('2', 'A Show', 40, '19:30', undefined, undefined, { match_status: 'approved_existing', matched_event_id: '00000000-0000-4000-8000-00000000dead' })]
+    await match('stubhub'); assert.deepEqual([e.stubhub_url, e.stubhub_from, writes()], [row.url, 50, 0])
+  })
+})
+
+describe('what a run would undo is known before it starts', () => {
+  const many = (n: number, o = {}) => { T().events = Array.from({ length: n }, (_, i) => tm(`e${i}`, `Act Number ${i}`, 30 + i, '19:30', palladium, { stubhub_url: sh(`${i}`, '', 1, '19:30').url, stubhub_from: 63, ...o })); return T().events as any[] }
+  const buttons = () => T().events.map((e: any) => [e.stubhub_url, e.stubhub_from])
+  // Every listing gone from the feed: no catalogue link is touched, only the buttons people see.
+  const dropped = (n: number) => { const es = many(n); T().stubhub_catalogue_events = es.map((e, i) => sh(`${i}`, `Act Number ${i}`, 30 + i, '19:30', undefined, undefined, { matched_event_id: e.id, match_status: 'auto_matched', gone_at: new Date().toISOString() })) }
+  test('101 real buttons would go, no catalogue link: every one stays, prices too, and it is a failed run', async () => {
+    dropped(101); T().events.push(tm('new', 'Brand New', 200, '19:30')); T().stubhub_catalogue_events.push(sh('n', 'Brand New', 200, '19:30'))
+    const was = buttons(), r = await match('stubhub')
+    assert.equal(r.outcome, 'failed'); assert.match(r.problems.join(), /0 existing links and 101 ticket buttons .* over the limit of 100: nothing was changed/)
+    assert.deepEqual(buttons(), was); assert.equal(writes(), 0); assert.deepEqual([r.links.before, r.links.after], [101, 101])
+    const j = await (await respond('stubhub')).json(); assert.deepEqual([j.success, j.partial, /101 ticket buttons/.test(j.error)], [false, undefined, true]); assert.equal(writes(), 0)
+  })
+  test('100 is within the limit', async () => {
+    dropped(100); const r = await match('stubhub')
+    assert.deepEqual([r.outcome, r.links.cleared, r.links.after], ['ok', 100, 0]); assert.ok(T().events.every((e: any) => e.stubhub_url === null && e.stubhub_from === null))
+  })
+  test('101 buttons would change to another listing: none does', async () => {
+    const es = many(101); T().stubhub_catalogue_events = es.flatMap((e, i) => [sh(`${i}`, 'x', 30 + i, '19:30', undefined, undefined, { gone_at: new Date().toISOString() }), sh(`9${i}`, `Act Number ${i}`, 30 + i, '19:30', undefined, undefined, { matched_event_id: e.id, match_status: 'auto_matched' })])
+    const was = buttons(), r = await match('stubhub'); assert.equal(r.outcome, 'failed'); assert.deepEqual(buttons(), was); assert.equal(writes(), 0)
+  })
+  test('101 listings on pages for extras (camping, a T-shirt) would come off: links and buttons all stay', async () => {
+    const es = many(101, { is_addon: true }); T().stubhub_catalogue_events = es.map((e, i) => sh(`${i}`, `Act Number ${i}`, 30 + i, '19:30', undefined, undefined, { matched_event_id: e.id, match_status: 'auto_matched' }))
+    const was = buttons(), r = await match('stubhub')
+    assert.equal(r.outcome, 'failed'); assert.match(r.problems.join(), /^101 existing links and 101 ticket buttons/m); assert.deepEqual(buttons(), was); assert.equal(writes(), 0)
+  })
+  // The rows that are there carry a new price, and one points elsewhere: none of it may be used.
+  test('a list that lost most of the listings our buttons point to changes no match, button or price', async () => {
+    const es = many(40); T().stubhub_catalogue_events = es.slice(0, 10).map((e, i) => sh(`${i}`, `Act Number ${i}`, 30 + i, '19:30', undefined, undefined, { matched_event_id: e.id, match_status: 'auto_matched', min_price_usd: 500 }))
+    T().stubhub_catalogue_events.push(sh('77', 'Act Number 20', 50, '19:30'))
+    const was = [buttons(), look()], r = await match('stubhub')
+    assert.equal(r.outcome, 'failed'); assert.match(r.problems.join(), /only 10 of the 40 listings our buttons point to/); assert.deepEqual([buttons(), look()], was); assert.equal(writes(), 0)
+  })
+  test('a list that lost most of the listings our own pages were made from changes nothing either', async () => {
+    T().events = Array.from({ length: 40 }, (_, i) => event({ slug: `own-sh${i}`, title: `Act Number ${i}`, venue_id: palladium.id, start_date: ukTime(30 + i, '19:30'), source: 'stubhub', source_url: sh(`${i}`, '', 1, '19:30').url, stubhub_url: i < 12 ? sh(`${i}`, '', 1, '19:30').url : null, stubhub_from: 63 }))
+    T().stubhub_catalogue_events = T().events.slice(0, 12).map((e: any, i: number) => sh(`${i}`, `Act Number ${i}`, 30 + i, '19:30', undefined, undefined, { matched_event_id: e.id, match_status: 'approved_new', min_price_usd: 500 }))
+    const was = [buttons(), look()], r = await match('stubhub'); assert.equal(r.outcome, 'failed'); assert.match(r.problems.join(), /treated as broken/); assert.deepEqual([buttons(), look()], was); assert.equal(writes(), 0)
+  })
+  for (const table of ['stubhub_catalogue_events', 'events', 'venues']) test(`one row of ${table} is never handed over: the count gives it away, nothing is written`, async () => {
+    const es = many(3); T().stubhub_catalogue_events = es.map((e, i) => sh(`${i}`, `Act Number ${i}`, 30 + i, '19:30', undefined, undefined, { matched_event_id: e.id, match_status: 'auto_matched', min_price_usd: 500 })); fx.db.fail.add(`${table}:lost`)
+    await assert.rejects(jobs.matchSeller('stubhub'), /read only/); assert.equal((await respond('stubhub')).status, 500); assert.equal(writes(), 0)
+  })
+})
+
+describe('the deadline holds for every kind of write', () => {
+  const past = () => ({ deadlineMs: Date.now() - 1 })
+  test('no catalogue change is waiting, a cancellation is: it is not written, the run is partly done, the next one does it', async () => {
+    const own = event({ slug: 'off-sh9', title: 'Off Tour', venue_id: palladium.id, start_date: ukTime(50, '19:30'), source: 'stubhub', source_url: sh('9', '', 1, '19:30').url, stubhub_url: sh('9', '', 1, '19:30').url, stubhub_from: 63 })
+    T().events = [tm('x', 'Off Tour', 50, '19:30', palladium, { status: 'cancelled' }), own]; T().stubhub_catalogue_events = [sh('9', 'Off Tour', 50, '19:30', undefined, undefined, { matched_event_id: own.id, match_status: 'approved_new' })]
+    const r = await match('stubhub', past())
+    assert.deepEqual([r.outcome, r.incomplete, r.notWritten, own.status, writes()], ['partial', true, { listings: 0, pages: 0, cancellations: 1, buttons: 0 }, 'upcoming', 0])
+    const n = await match('stubhub'); assert.deepEqual([n.outcome, own.status], ['ok', 'cancelled'])
+  })
+  test('only a moved page is waiting', async () => {
+    const row = sh('5', 'Mover', 25, '19:30'), own = event({ slug: 'own-sh5', title: 'Mover', venue_id: palladium.id, start_date: ukTime(20, '19:30'), source: 'stubhub', source_url: row.url, stubhub_url: row.url, stubhub_from: 63 })
+    T().events = [own]; T().stubhub_catalogue_events = [{ ...row, matched_event_id: own.id, match_status: 'approved_new' }]
+    const r = await match('stubhub', past())
+    assert.deepEqual([r.outcome, r.notWritten.listings, r.notWritten.pages, writes()], ['partial', 0, 1, 0]); await match('stubhub'); assert.equal(Date.parse(own.start_date), Date.parse(ukTime(25, '19:30')))
+  })
+  test('only buttons are waiting', async () => {
+    const e = tm('a', 'First Act', 30, '19:30'); T().events = [e]; T().stubhub_catalogue_events = [sh('1', 'First Act', 30, '19:30', undefined, undefined, { matched_event_id: e.id, match_status: 'auto_matched' })]
+    const r = await match('stubhub', past()); assert.deepEqual([r.outcome, r.notWritten, e.stubhub_url], ['partial', { listings: 0, pages: 0, cancellations: 0, buttons: 1 }, null])
+    const j = await (await respond('stubhub')).json(); assert.equal(j.success, true); assert.ok(e.stubhub_url)
+  })
+  test('time runs out between two kinds: what was written stands, nothing half-done is shown, and the next run finishes', async () => {
+    const a = tm('a', 'First Act', 30, '19:30'), b = tm('b', 'Second Act', 31, '19:30'); T().events = [a, b]; T().stubhub_catalogue_events = [sh('1', 'First Act', 30, '19:30'), sh('2', 'Second Act', 31, '19:30')]
+    const clock = Date.now, end = clock() + 60_000; Date.now = () => clock() + (fx.db.writes.length ? 120_000 : 0)
+    let r: any; try { r = await match('stubhub', { deadlineMs: end }) } finally { Date.now = clock }
+    assert.deepEqual([r.outcome, r.notWritten, a.stubhub_url, b.stubhub_url], ['partial', { listings: 0, pages: 0, cancellations: 0, buttons: 2 }, null, null])
+    assert.ok(T().stubhub_catalogue_events.every((x: any) => x.match_status === 'auto_matched')); assert.equal((await match('stubhub')).outcome, 'ok'); assert.ok(a.stubhub_url && b.stubhub_url)
+  })
+  test('a listing that could not be written gets no button', async () => {
+    const e = tm('a', 'First Act', 30, '19:30'); T().events = [e]; T().stubhub_catalogue_events = [sh('1', 'First Act', 30, '19:30')]; fx.db.fail.add('stubhub_catalogue_events:write=0')
+    const r = await match('stubhub'); assert.deepEqual([r.outcome, r.errors, e.stubhub_url, r.notWritten.buttons], ['partial', 1, null, 1])
   })
 })
 

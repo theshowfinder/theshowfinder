@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { refreshPage } from '@/lib/refreshPage'
 import { checkGigsbergInventoryBatch } from '@/lib/gigsbergInventory'
+import { inventoryOutcome } from '@/lib/gigsbergOutcome'
 import { withJobRun } from '@/lib/jobRuns'
 
 export const maxDuration = 300
@@ -18,9 +19,7 @@ async function handleGet(request: Request) {
     const result = await checkGigsbergInventoryBatch({ limit })
     refreshPage('/gigsberg')
     refreshPage('/')
-    // A few checks that time out are normal; a run that mostly could not ask has not done its job.
-    const why = result.writeErrors ? `${result.writeErrors} results not written` : result.failed > result.checked / 2 ? `${result.failed} of ${result.checked} checks failed` : null
-    return NextResponse.json({ success: !why, ...(why ? { error: why } : {}), ...result })
+    return NextResponse.json({ ...inventoryOutcome(result), ...result })
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     return NextResponse.json({ success: false, error: message }, { status: 500 })

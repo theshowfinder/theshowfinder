@@ -21,7 +21,7 @@ async function runJob(job: string): Promise<StepResult> {
     const http = json?.httpStatus
     const body = json?.body
     if (status !== 200 || (http && http >= 400) || body?.success === false) {
-      return { ok: false, text: `Failed (HTTP ${http ?? status})${body?.error ? `: ${String(body.error).slice(0, 200)}` : json?.error ? `: ${json.error}` : ''}` }
+      return { ok: false, text: body?.partial ? describeRun(job, body) : `Failed (HTTP ${http ?? status})${body?.error ? `: ${String(body.error).slice(0, 200)}` : json?.error ? `: ${json.error}` : ''}` }
     }
     return { ok: true, text: describeRun(job, body) }
   } catch (e) {
@@ -37,8 +37,10 @@ async function runMatching(job: string, maxParts = 12): Promise<StepResult> {
       const { status, json } = await postJson('/api/admin/run-job', { job })
       const http = json?.httpStatus
       const body = json?.body
-      if (status !== 200 || (http && http >= 400) || body?.success === false) {
-        return { ok: false, text: `Failed on part ${part} (HTTP ${http ?? status})${body?.error ? `: ${String(body.error).slice(0, 200)}` : json?.error ? `: ${json.error}` : ''}${totalChecked ? ` · ${totalChecked} rows done before that` : ''}` }
+      // Stopped at the time limit with the rest still to do: carry on. Anything else that went wrong ends it.
+      const more = body?.matching?.incomplete && !body.matching.errors
+      if (status !== 200 || (http && http >= 400) || body?.success === false && !more) {
+        return { ok: false, text: body?.partial ? describeRun(job, body) : `Failed on part ${part} (HTTP ${http ?? status})${body?.error ? `: ${String(body.error).slice(0, 200)}` : json?.error ? `: ${json.error}` : ''}${totalChecked ? ` · ${totalChecked} rows done before that` : ''}` }
       }
       totalChecked += body?.matching?.checked ?? 0
       if (!body?.matching?.incomplete) return { ok: true, text: `${describeRun(job, body)}${part > 1 ? ` (${part} parts)` : ''}` }
@@ -66,7 +68,7 @@ async function runSweep(job: string, endpoint: string, forceFirst: boolean, maxP
       if (sweep?.status === 'disabled') return { ok: false, text: 'The sweep is switched off.' }
       const sweepDone = sweep?.status === 'complete' || sweep?.status === 'idle'
       const verifyDone = verify ? verify.status === 'done' || verify.status === 'skipped' : true
-      if (sweepDone && verifyDone) return { ok: true, text: describeRun(job, last) }
+      if (sweepDone && verifyDone) return { ok: json?.success !== false, text: describeRun(job, last) }
     } catch (e) {
       return { ok: false, text: `Request failed: ${e instanceof Error ? e.message : String(e)}` }
     }
@@ -101,13 +103,15 @@ const GO_LIVE_WARNING: Record<string, string> = {
 
 const STATE_STYLE: Record<ImportCard['state'], { box: string; badge: string; label: string }> = {
   done:    { box: 'border-emerald-300 bg-emerald-50', badge: 'bg-emerald-600 text-white', label: 'DONE' },
+  report:  { box: 'border-violet-300 bg-violet-50',   badge: 'bg-violet-600 text-white',  label: 'REPORT ONLY' },
+  partial: { box: 'border-amber-300 bg-amber-50',     badge: 'bg-amber-600 text-white',   label: 'PARTLY DONE' },
   failed:  { box: 'border-red-300 bg-red-50',         badge: 'bg-red-600 text-white',     label: 'FAILED' },
   stale:   { box: 'border-amber-300 bg-amber-50',     badge: 'bg-amber-500 text-white',   label: 'NOT DONE' },
   running: { box: 'border-blue-300 bg-blue-50',       badge: 'bg-blue-600 text-white',    label: 'RUNNING' },
   off:     { box: 'border-slate-300 bg-slate-100',    badge: 'bg-slate-500 text-white',   label: 'OFF' },
 }
-const JOB_ICON = { ok: '✓', failed: '✗', overdue: '!', never: '○', running: '◔' } as const
-const JOB_COLOUR = { ok: 'text-emerald-600', failed: 'text-red-600', overdue: 'text-amber-600', never: 'text-slate-400', running: 'text-blue-600' } as const
+const JOB_ICON = { ok: '✓', report: '✎', partial: '◐', failed: '✗', overdue: '!', never: '○', running: '◔' } as const
+const JOB_COLOUR = { ok: 'text-emerald-600', report: 'text-violet-600', partial: 'text-amber-600', failed: 'text-red-600', overdue: 'text-amber-600', never: 'text-slate-400', running: 'text-blue-600' } as const
 
 function ago(iso: string | null): string {
   if (!iso) return 'never'

@@ -72,19 +72,22 @@ export interface RunRow {
 const STUCK_AFTER_MINUTES = 12
 const DATA_STALE_AFTER_HOURS = 26
 
-type RunState = 'ok' | 'error' | 'running'
+type RunState = 'ok' | 'report' | 'partial' | 'error' | 'running'
+const summaryOf = (r: RunRow): Rec => (isRec(r.summary) ? r.summary : {})
+/** Everything was compared and nothing saved: the seller jobs, until they are switched on. */
+const onlyReported = (body: Rec): boolean => body.reportOnly === true || (isRec(body.matching) && body.matching.reportOnly === true)
 function runState(r: RunRow, now: Date): RunState {
-  if (r.status === 'ok') return 'ok'
-  if (r.status === 'error') return 'error'
+  if (r.status === 'ok') return onlyReported(summaryOf(r)) ? 'report' : 'ok'
+  if (r.status === 'error') return summaryOf(r).partial === true ? 'partial' : 'error'
   return (now.getTime() - new Date(r.started_at).getTime()) / 60_000 > STUCK_AFTER_MINUTES ? 'error' : 'running'
 }
 
-export type CardState = 'done' | 'failed' | 'stale' | 'running' | 'off'
+export type CardState = 'done' | 'report' | 'partial' | 'failed' | 'stale' | 'running' | 'off'
 
 export interface JobLine {
   job: string
   label: string
-  state: 'ok' | 'failed' | 'overdue' | 'never' | 'running'
+  state: 'ok' | 'report' | 'partial' | 'failed' | 'overdue' | 'never' | 'running'
   lastRunAt: string | null
   lastOkAt: string | null
   /** Plain-English outcome of the most recent run. */
@@ -128,10 +131,12 @@ export function evaluateImports({ runs, modes, proof, now }: ImportInputs): Impo
       if (!last) state = 'never'
       else if (lastS === 'running') state = 'running'
       else if (lastS === 'error') state = 'failed'
+      else if (lastS === 'partial' || lastS === 'report') state = lastS
       else if (hoursSinceOk !== null && hoursSinceOk > j.maxHours) state = 'overdue'
       else state = 'ok'
       const outcome = !last ? 'No run recorded yet'
         : lastS === 'error' ? `Failed: ${String(last.error ?? 'did not finish (timed out?)').slice(0, 200)}`
+        : lastS === 'partial' ? `Partly done: ${String(last.error ?? 'some of it was not').replace(/^Partly done: /, '').slice(0, 200)}`
         : lastS === 'running' ? 'Running now'
         : describeRun(j.job, last.summary)
       return { job: j.job, label: j.label, state, lastRunAt: last?.started_at ?? null, lastOkAt, outcome }
@@ -150,6 +155,8 @@ export function evaluateImports({ runs, modes, proof, now }: ImportInputs): Impo
     if (mode === 'off') { state = 'off'; headline = 'Switched off' }
     else if (jobs.some(j => j.state === 'running')) { state = 'running'; headline = 'Running now' }
     else if (jobs.some(j => j.state === 'failed')) { state = 'failed'; headline = `Failed: ${jobs.filter(j => j.state === 'failed').map(j => j.label).join(', ')}` }
+    else if (jobs.some(j => j.state === 'partial')) { state = 'partial'; headline = `Only partly done: ${jobs.filter(j => j.state === 'partial').map(j => j.label).join(', ')}` }
+    else if (jobs.some(j => j.state === 'report')) { state = 'report'; headline = `Report only, nothing saved: ${jobs.filter(j => j.state === 'report').map(j => j.label).join(', ')}` }
     else if (jobs.some(j => j.state === 'overdue' || j.state === 'never') || dataStale || (def.importNeedsLive && mode !== null && mode !== 'live')) {
       state = 'stale'
       headline = def.importNeedsLive && mode !== null && mode !== 'live' ? 'Not importing (dry mode)'
@@ -177,7 +184,7 @@ const fmt = (n: number | null) => (n === null ? '?' : n.toLocaleString('en-GB'))
 /** `body` is the JSON a cron route returns (also what job_runs.summary stores). */
 export function describeRun(job: string, body: unknown): string {
   if (!isRec(body)) return 'Finished'
-  if (body.success === false) return `Failed: ${String(body.error ?? 'unknown error').slice(0, 200)}`
+  if (body.success === false) return `${body.partial === true ? 'Partly done' : 'Failed'}: ${String(body.error ?? 'unknown error').slice(0, 200)}`
   try {
     switch (job) {
       case 'sync-ticketmaster-sweep': {
@@ -202,7 +209,7 @@ export function describeRun(job: string, body: unknown): string {
       case 'match-stubhub':
       case 'match-gigsberg': {
         const m = isRec(body.matching) ? body.matching : body
-        return `${m.reportOnly ? 'REPORT ONLY, not saved: ' : ''}${fmt(num(m.checked))} checked, ${fmt(num(m.autoMatched))} newly linked, ${fmt(num(m.review))} to review, ${fmt(num(m.noMatch))} no match${num(m.errors) ? `, ${fmt(num(m.errors))} errors` : ''}${m.incomplete ? ' (stopped at the time limit: run again to finish the rest)' : ''}`
+        return `${m.reportOnly ? 'REPORT ONLY, nothing saved. Would be: ' : ''}${fmt(num(m.checked))} checked, ${fmt(num(m.autoMatched))} newly linked, ${fmt(num(m.review))} to review, ${fmt(num(m.noMatch))} no match${num(m.errors) ? `, ${fmt(num(m.errors))} errors` : ''}${m.incomplete ? ' (stopped at the time limit: run again to finish the rest)' : ''}`
       }
       case 'sync-gigsberg-sweep': {
         const sweep = isRec(body.sweep) ? body.sweep : {}
@@ -212,7 +219,7 @@ export function describeRun(job: string, body: unknown): string {
         return mode === 'live' ? `${core} (saved)` : `${core} (${mode.toUpperCase()}: not saved)`
       }
       case 'sync-gigsberg':
-        return `${fmt(num(body.listingsFetched))} listings, ${fmt(num(body.matched))} matched to events, ${fmt(num(body.unmatched))} unmatched`
+        return `${body.reportOnly ? 'REPORT ONLY (sold listings still come off): ' : ''}${fmt(num(body.listingsFetched))} listings, ${fmt(num(body.matched))} matched to events, ${fmt(num(body.unmatched))} unmatched`
       case 'sync-council-events': {
         const sources = Array.isArray(body.sources) ? body.sources.filter(isRec) : []
         const found = sources.reduce((n, s) => n + (num(s.found) ?? 0), 0)
@@ -230,7 +237,7 @@ export function describeRun(job: string, body: unknown): string {
         const mode = String(body.mode ?? '?')
         const h = isRec(body.stubhub) ? body.stubhub : {}
         if (mode === 'live') return `Gigsberg ${fmt(num(g.imported))} added, See Tickets ${fmt(num(t.imported))} added, StubHub ${fmt(num(h.imported))} added (saved)`
-        return `${mode.toUpperCase()}: not saved. Would add ${fmt(num(g.wouldImport))} Gigsberg, ${fmt(num(t.wouldImport))} See Tickets and ${fmt(num(h.wouldImport))} StubHub shows`
+        return `${body.reportOnly ? 'REPORT ONLY' : mode.toUpperCase()}: not saved. Would add ${fmt(num(g.wouldImport))} Gigsberg, ${fmt(num(t.wouldImport))} See Tickets and ${fmt(num(h.wouldImport))} StubHub shows`
       }
       default:
         return 'Finished OK'

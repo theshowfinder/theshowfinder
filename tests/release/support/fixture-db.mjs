@@ -172,6 +172,7 @@ export async function startFixtureDb({ tables, views = {}, rpc = {}, port = 0 })
           source.sort((a, b) => a[col] == null || b[col] == null ? ((a[col] == null) === (b[col] == null) ? 0 : (a[col] == null) === nullsFirst ? -1 : 1) : (desc ? -1 : 1) * compare(a[col], b[col]))
         }
         const shaped = source.map(r => shape(name, r, select, relFilters)).filter(Boolean)
+        if (db.fail.has(`${name}:lost`) && req.method === 'GET') shaped.pop()   // a row the count knows of is never handed over
         if (db.fail.has(`${name}:multiple`)) shaped.push(...shaped)   // every row twice
         const offset = Number(url.searchParams.get('offset') ?? 0), limit = Math.min(Number(url.searchParams.get('limit') ?? 1000), 1000)
         const page = shaped.slice(offset, offset + limit)
