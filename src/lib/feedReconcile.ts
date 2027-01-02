@@ -2,15 +2,27 @@
 // independent review). Pure module. Every importer is to go through this, so that: the seller's id decides update or
 // insert; one offer belongs to exactly one performance; a read speaks only for the source and productions it really
 // covered; and running it again, or again after stopping half-way, changes nothing more.
-import { comparePerformance, isFixture, isMatch, londonDay, londonStartMinutes, NEAR_DUPLICATE_MINUTES, placeOn, refKey, sameBuilding, saysTwoShows, titleRelation, type Listing, type Provider, type ProviderRef } from './performanceIdentity.ts'
+import { comparePerformance, isFixture, isMatch, londonDay, londonStartMinutes, NEAR_DUPLICATE_MINUTES, placeOn, productOf, refKey, sameBuilding, saysTwoShows, titleRelation, type Listing, type Placed, type Provider, type ProviderRef } from './performanceIdentity.ts'
+import { multiDayStem } from './multiDay.ts'
 import { AUTHORITY, decideStatus, type Said, type StatusClaim } from './sourceAuthority.ts'
 
 type Stated = 'live' | 'sold_out' | 'cancelled' | 'postponed'
 /** production: the source's own id for the show or run, so one show's failed read is not mistaken for an empty one. */
-export interface FeedRow extends Listing { ref: ProviderRef; url: string; production?: string; said?: Stated; sourceAt?: string }
+export interface FeedRow extends Listing { ref: ProviderRef; url: string; production?: string; said?: Stated; sourceAt?: string
+  /** Why this row must never get a page of its own (a walking tour, no venue, last seen days ago). It may still be attached. */
+  noPage?: string
+  /** Whether its building is one we know the position of. False: a show with its name elsewhere in town may be this one,
+   *  under another name for the building. Left out: buildings are told apart by name alone. */
+  placeKnown?: boolean
+  /** Why its start is in doubt (none given, or one this late with nothing to back it up): a person decides about a new page. */
+  doubt?: string | null }
 export interface Offer { ref: ProviderRef; url: string; production?: string }
 /** A page we hold. `offers`: the seller ids already on it. */
-export interface HeldPerformance extends Listing { id: string; offers: Offer[]; status: Stated | 'unlisted' | 'unknown'; claims?: StatusClaim[]; review?: boolean }
+export interface HeldPerformance extends Listing { id: string; offers: Offer[]; status: Stated | 'unlisted' | 'unknown'; claims?: StatusClaim[]; review?: boolean
+  /** Our other listings folded into or grouped under this page: how they name the performance helps to find it. */
+  copies?: Listing[]
+  /** The start was set by hand, or is the league's own kick-off: no seller moves it. */
+  startFixed?: boolean }
 export interface FeedRead {
   provider: Provider
   /** The one client this read is about. Rows of any other are refused. */
@@ -21,6 +33,8 @@ export interface FeedRead {
   /** What could not be read. production null: the failure could hide anything, so nothing is known to be missing. */
   failed: Array<{ production: string | null; why: string }>
   via: 'direct' | 'feed'
+  /** days: a page made from this source follows it to another day, and keeps its title and its time otherwise. */
+  follows?: 'all' | 'days'
 }
 export type Change =
   | { kind: 'update'; id: string; row: FeedRow; fields: Array<'title' | 'start' | 'url'> }
@@ -30,6 +44,8 @@ export type Change =
   /** Another page holds the same performance, and a higher source spoke about it there: this copy takes that over. */
   | { kind: 'follow'; id: string; of: string; claim: StatusClaim; why: string }
   | { kind: 'say'; id: string; ref: ProviderRef; said: Stated | 'absent'; sourceAt?: string }
+  /** No page, and it must not get one. */
+  | { kind: 'skip'; row: FeedRow; why: string }
 export interface FeedPlan {
   changes: Change[]
   unchanged: number
@@ -56,14 +72,83 @@ export function hasSeveral(row: Listing, sameDay: Listing[]): boolean {
   return false
 }
 
+const SHOWN = new Set(['live', 'sold_out'])
+const pagesNear = (row: FeedRow, byDay: Map<string, HeldPerformance[]>, days: number) => Array.from({ length: days * 2 + 1 }, (_, i) => byDay.get(londonDay(new Date(Date.parse(row.start) + (i - days) * 86_400_000).toISOString())) ?? []).flat()
+/** A day ticket for an event whose days share one page on purpose ("Ashes 2nd Test - Day 3", multiDay.ts). */
+function sameEventOtherDay(row: FeedRow, byDay: Map<string, HeldPerformance[]>): HeldPerformance | undefined {
+  const stem = multiDayStem(row.title)
+  return stem === null ? undefined : pagesNear(row, byDay, 10).find(h => SHOWN.has(h.status) && sameBuilding(row.venue, h.venue) && [h.title, ...(h.copies ?? []).map(c => c.title)].some(t => ['equal', 'contained'].includes(titleRelation(stem, multiDayStem(t) ?? t, placeOf(row.venue, h.venue)))))
+}
+/**
+ * Something else is on in that very building at about that time. Two rooms, or the same show under another name ("Roni Size"
+ * and "New Forms 30th Anniversary"; "The Space Explorers Academy" and "Science Museum: The Live Stage Show"): not ours to
+ * guess. Resale sites rename more, and give doors times.
+ */
+function sameSlot(row: FeedRow, sameDay: HeldPerformance[]): HeldPerformance | undefined {
+  const at = londonStartMinutes(row.start), near = AUTHORITY[row.ref.provider] < AUTHORITY.see_tickets ? 90 : 45
+  return sameDay.find(h => {
+    const m = londonStartMinutes(h.start)
+    if (!SHOWN.has(h.status) || at === null || m === null || productOf(h.title) !== 'show' || !['venue', 'name'].includes(sameBuilding(row.venue, h.venue) ?? '')) return false
+    const gap = Math.abs(at - m)
+    return gap <= near || gap <= 180 && isMatch(row) && isFixture(h.title, true) || gap < 75 && titleRelation(row.title, h.title, placeOf(row.venue, h.venue)) === 'equal'
+  })
+}
 /** The same two sides at the same ground within 5 days: nearly always one match that moved. */
 function sameMatchNearby(row: FeedRow, byDay: Map<string, HeldPerformance[]>): HeldPerformance | null {
-  for (let d = -5; d <= 5; d++) {
-    const day = londonDay(new Date(Date.parse(row.start) + d * 86_400_000).toISOString())
-    const hit = (byDay.get(day) ?? []).find(h => isFixture(h.title, true) && !saysTwoShows(row.title, h.title) && ['equal', 'contained'].includes(titleRelation(row.title, h.title, `${row.venue.city} ${row.venue.name}`)) && sameBuilding(row.venue, h.venue))
-    if (hit) return hit
+  return pagesNear(row, byDay, 5).find(h => isFixture(h.title, true) && !saysTwoShows(row.title, h.title) && ['equal', 'contained'].includes(titleRelation(row.title, h.title, `${row.venue.city} ${row.venue.name}`)) && sameBuilding(row.venue, h.venue)) ?? null
+}
+
+const townOf = (v: Listing['venue']) => (v.city ?? '').trim().toLowerCase()
+const placeOf = (...v: Array<Listing['venue']>) => v.map(x => `${x.city ?? ''} ${x.name ?? ''}`).join(' ')
+const located = (v: Listing['venue']) => !!v.postcode || v.lat != null
+/**
+ * Where a row belongs among these pages: its one possible page, a question, or nowhere. `apart`: whether the building of a
+ * page is surely another one than the row's.
+ */
+export function placeRow<T extends Listing>(row: Listing, pages: T[], several: boolean, apart: (page: T) => boolean = () => false): Placed<T> {
+  const p = placeOn(row, pages, { several }), at = londonStartMinutes(row.start)
+  if (p.verdict !== 'none') return p
+  // The same show in the same town at about the same time, under a venue name we can't tie to ours: most likely the page
+  // we want. Never a reason for a second one.
+  const town = pages.filter(x => { const m = londonStartMinutes(x.start); return townOf(x.venue) === townOf(row.venue) && (m === null || at === null || Math.abs(at - m) <= 90) && !sameBuilding(row.venue, x.venue) && !apart(x) && ['equal', 'contained'].includes(titleRelation(row.title, x.title, placeOf(row.venue, x.venue))) })
+  return town.length ? { page: null, verdict: 'uncertain', why: 'the same show in the same town, at a venue named differently', ids: town } : p
+}
+
+/** A start from here on is a club night or a feed's filler: it needs something else that says so. */
+export const LATE_MINUTES = 22 * 60 + 45
+/** What is doubtful about a start. A venue whose other nights say "11PM - 6AM" is a club; elsewhere 23:00 is a question. */
+export function startDoubts(rows: Array<{ start: string; venue: Listing['venue']; lateTimeBacked?: boolean }>): (r: { start: string; venue: Listing['venue']; lateTimeBacked?: boolean }) => string | null {
+  const word = (v: Listing['venue']) => `${v.name}|${v.city}`.toLowerCase(), late = new Set(rows.filter(r => r.lateTimeBacked).map(r => word(r.venue)))
+  return r => { const at = londonStartMinutes(r.start); return at === null ? 'the feed gives no start time' : at >= LATE_MINUTES && !r.lateTimeBacked && !late.has(word(r.venue)) ? 'a start this late, and nothing in the feed\'s text backs it up' : null }
+}
+
+type Found = { page: HeldPerformance; why: string } | { ask: string; ids: HeldPerformance[] } | null
+/**
+ * The page for a row that has none yet. Pages people can see come first, then listings folded into them, then what we hold
+ * but do not show. A cancelled performance still answers for itself: no offer is put on it and no second page is made.
+ */
+function findPage(row: FeedRow, sameDay: HeldPerformance[], several: boolean): Found {
+  const shown = sameDay.filter(h => SHOWN.has(h.status)), off = sameDay.filter(h => !SHOWN.has(h.status))
+  const apart = (h: HeldPerformance) => row.placeKnown === undefined || row.placeKnown && located(h.venue)
+  const dead = placeRow(row, off, several, apart), isNow = (h: HeldPerformance) => `we hold this performance as ${h.status}`
+  const p = placeRow(row, shown, several, apart)
+  if (p.page) {
+    // The page found may itself be a copy its seller's cancellation has not reached. A seller that closes one listing and
+    // opens another for the night is different: then a source as high as the one that cancelled lists it.
+    const rank = (h: HeldPerformance) => h.ref ? AUTHORITY[h.ref.provider] : 0, over = dead.page && isOff(dead.page.status) && rank(dead.page) > rank(p.page) ? dead.page : null
+    return over ? { ask: isNow(over), ids: [over, p.page] } : { page: p.page, why: p.why }
   }
-  return null
+  if (p.verdict === 'uncertain') return { ask: p.why, ids: p.ids }
+  const copies = shown.flatMap(h => (h.copies ?? []).map(c => ({ ...c, of: h }))), c = copies.length ? placeOn(row, copies, { several }) : null
+  if (c && c.verdict !== 'none') {
+    const homes = [...new Set(c.ids.map(x => x.of))], fits = comparePerformance({ ...row, ref: null }, { ...homes[0], ref: null }, { several: true })
+    if (c.verdict === 'same' || homes.length === 1 && c.ids.every(x => comparePerformance(row, x, { several }).verdict === 'same')) {
+      if (!/^another (day|performance|kind|building)|say two shows/.test(fits.why)) return { page: homes[0], why: `${c.why}, as a listing folded into this page` }
+      return { ask: `folded into a page it does not fit: ${fits.why}`, ids: homes }
+    }
+    return { ask: c.why, ids: homes }
+  }
+  return dead.verdict !== 'none' ? { ask: isNow(dead.ids[0]), ids: dead.ids } : null
 }
 
 /** What this very offer last said, ignoring reads that failed. */
@@ -82,7 +167,7 @@ export function applyChanges(held: HeldPerformance[], changes: Change[], at: str
     h.status = d.status; h.review = d.review
   }
   for (const c of changes) {
-    if (c.kind === 'review') continue
+    if (c.kind === 'review' || c.kind === 'skip') continue
     if (c.kind === 'follow') { const h = out.get(c.id)!; h.claims.push(c.claim); const d = decideStatus(h.claims); h.status = d.status; h.review = d.review; continue }
     if (c.kind === 'say') { says(c.id, c.ref, c.said, c.sourceAt); continue }
     const offer: Offer = { ref: c.row.ref, url: c.row.url, ...(c.row.production ? { production: c.row.production } : {}) }
@@ -109,7 +194,8 @@ function tooSmall(read: FeedRead, own: FeedRow[], held: HeldPerformance[], mineO
   return due.length > 20 && present < due.length * MIN_FEED_SHARE ? `only ${present} of ${due.length} held offers are in the read` : null
 }
 
-const isOff = (s: string) => s === 'cancelled' || s === 'postponed'
+/** Somebody said it is off: cancelled or postponed. Not merely unlisted. */
+export const isOff = (s: string) => s === 'cancelled' || s === 'postponed'
 /**
  * The same performance on another of our pages, cancelled there by a higher source (or put back after that). A resale
  * feed that still carries the show is no reason for its own copy to stay on sale: Hear'Say & Liberty X, 2027, was
@@ -128,6 +214,8 @@ function sister(mine: HeldPerformance, sameDay: HeldPerformance[]): { change?: C
   // A seller sometimes cancels one listing and opens another for the same night: then the show is on.
   if (!off || same.some(h => !isOff(h.status) && h.offers.some(o => AUTHORITY[o.ref.provider] > rank))) return {}
   const c = last(off)
+  // A promoter can move a show from one ticket seller to another, and a listings page is not a seller's: both are asked about.
+  if (c && isOff(c.said) && (rank >= AUTHORITY.see_tickets || mine.ref?.provider === 'council')) return { ask: { ids: [mine.id, off.id], why: `${c.source} ${c.said} this performance on another page; ${mine.ref?.provider === 'council' ? 'a listings site' : 'another ticket seller'} still has it` } }
   return c && isOff(c.said) ? { change: { kind: 'follow', id: mine.id, of: off.id, claim: c, why: `${c.source} ${c.said} this performance on another page` } }
     : { ask: { ids: [mine.id, off.id], why: `another page holds this performance as ${off.status}, with no record of who said so` } }
 }
@@ -178,7 +266,14 @@ export function reconcileFeed(read: FeedRead, held: HeldPerformance[]): FeedPlan
       const offer = mine.offers.find(o => refKey(o.ref) === refKey(row.ref))!
       // Only the page's own source moves its title and date; another seller's offer just has to still fit.
       const isOwn = !!mine.ref && refKey(mine.ref) === refKey(row.ref)
-      const fields = [...(isOwn && mine.title !== row.title ? ['title' as const] : []), ...(isOwn && Date.parse(mine.start) !== Date.parse(row.start) ? ['start' as const] : []), ...(offer.url !== row.url ? ['url' as const] : [])]
+      const moves = isOwn && Date.parse(mine.start) !== Date.parse(row.start) && (read.follows !== 'days' || londonDay(mine.start) !== londonDay(row.start))
+      if (moves && read.follows === 'days') {
+        // The day changes for everyone who sells from this page, so it must be this seller's to change.
+        const day = byDay.get(londonDay(row.start)) ?? [], there = placeRow(row, day.filter(h => h !== mine), true, () => true)
+        const no = mine.startFixed ? 'its start was set by hand or by the league' : mine.offers.some(o => !mineOnly(o.ref)) ? 'another seller sells from it on the old day' : there.verdict !== 'none' ? 'the new day already has a page for it' : isOff(mine.status) ? `it is ${mine.status}` : null
+        if (no) { plan.changes.push({ kind: 'review', row, ids: [mine.id, ...there.ids.map(h => h.id)], why: `its seller moved it from ${londonDay(mine.start)} to ${londonDay(row.start)}, but ${no}` }); continue }
+      }
+      const fields = [...(isOwn && read.follows !== 'days' && mine.title !== row.title ? ['title' as const] : []), ...(moves ? ['start' as const] : []), ...(offer.url !== row.url ? ['url' as const] : [])]
       if (!isOwn) {
         const v = comparePerformance({ ...row, ref: null }, { ...mine, ref: null }, { several: true })
         // The building is not asked again: sellers name one hall many ways and this link was accepted once.
@@ -191,20 +286,31 @@ export function reconcileFeed(read: FeedRead, held: HeldPerformance[]): FeedPlan
     if (said === 'cancelled') { plan.unchanged++; continue }   // never held, and off: nothing to list
     const sameDay = byDay.get(londonDay(row.start)) ?? []
     const several = hasSeveral(row, [...sameDay, ...(rowsByDay.get(londonDay(row.start)) ?? []).filter(r => r !== row)])
-    const p = placeOn(row, sameDay, { several })
     const ask = (why: string, pages: HeldPerformance[]) => plan.changes.push({ kind: 'review', row, ids: pages.map(x => x.id), why })
-    // A page that is off still answers for its performance: the offer is not attached and no second page is made.
-    const off = p.ids.find(x => ['cancelled', 'postponed', 'unlisted', 'unknown'].includes(x.status))
-    if (off && p.verdict !== 'none') { ask(`we hold this performance as ${off.status}`, [off]); continue }
-    if (p.page && taken.has(p.page.id)) { ask('this seller already has an offer on that page', [p.page]); continue }
-    if (p.page) { taken.add(p.page.id); plan.changes.push({ kind: 'attach', id: p.page.id, row, why: p.why }); continue }
-    if (p.verdict === 'uncertain') { ask(p.why, p.ids); continue }
+    const at = findPage(row, sameDay, several)
+    if (at && 'ask' in at) { ask(at.ask, at.ids); continue }
+    if (at && taken.has(at.page.id)) { ask('this seller already has an offer on that page', [at.page]); continue }
+    if (at) { taken.add(at.page.id); plan.changes.push({ kind: 'attach', id: at.page.id, row, why: at.why }); continue }
+    const day1 = sameEventOtherDay(row, byDay)
+    if (day1) { ask(`a day of an event that has one page, on ${londonDay(day1.start)}`, [day1]); continue }
+    if (row.noPage) { plan.changes.push({ kind: 'skip', row, why: row.noPage }); continue }
     const moved = isMatch(row) ? sameMatchNearby(row, byDay) : null
     if (moved) { ask(`the same match is listed on ${londonDay(moved.start)}: moved, or another match?`, [moved]); continue }
+    const busy = sameSlot(row, sameDay)
+    if (busy) { ask('another show is listed in that building at that time: another room, or this one under another name?', [busy]); continue }
+    if (row.doubt) { ask(`no page for it yet, but ${row.doubt}`, []); continue }
     plan.changes.push({ kind: 'create', row })
     const day = londonDay(row.start), made: HeldPerformance = { ...row, id: `new:${refKey(row.ref)}`, offers: [{ ref: row.ref, url: row.url }], status: said }
     if (byDay.has(day)) byDay.get(day)!.push(made); else byDay.set(day, [made])
     taken.add(made.id)
+  }
+
+  // A copy its own seller no longer lists is still on sale here. It follows a cancellation all the same (StubHub had dropped
+  // the Hear'Say dates weeks before anyone noticed).
+  const listed = new Set(rows.map(r => refKey(r.ref)))
+  for (const h of held) if (h.ref && mineOnly(h.ref) && SHOWN.has(h.status) && !listed.has(refKey(h.ref))) {
+    const s = sister(h, byDay.get(londonDay(h.start)) ?? [])
+    if (s.change) plan.changes.push(s.change)
   }
 
   // Silence. Only about offers of THIS source, in productions this read asked for and got.
@@ -223,8 +329,8 @@ export function reconcileFeed(read: FeedRead, held: HeldPerformance[]): FeedPlan
 /** What a job must record about a run. "ok" is only for a full read with every change written. */
 export interface RunRecord { provider: Provider; source: string; read: 'complete' | 'partial' | 'failed'; rows: number; readFailures: FeedRead['failed']; planned: number; written: number; writeFailures: Array<{ id: string; why: string }>; notAttempted: number; forReview: number; outcome: 'ok' | 'partial' | 'failed' }
 export function recordRun(read: FeedRead, plan: FeedPlan, wrote: { written: number; failed: Array<{ id: string; why: string }> }): RunRecord {
-  const planned = plan.changes.filter(c => c.kind !== 'review').length, notAttempted = planned - wrote.written - wrote.failed.length
+  const planned = plan.changes.filter(c => c.kind !== 'review' && c.kind !== 'skip').length, notAttempted = planned - wrote.written - wrote.failed.length
   const state = plan.rejected || (read.failed.some(f => f.production === null) && !read.rows.length) ? 'failed' : read.failed.length ? 'partial' : 'complete'
-  return { provider: read.provider, source: read.source, read: state, rows: read.rows.length, readFailures: read.failed, planned, written: wrote.written, writeFailures: wrote.failed, notAttempted, forReview: plan.changes.length - planned,
+  return { provider: read.provider, source: read.source, read: state, rows: read.rows.length, readFailures: read.failed, planned, written: wrote.written, writeFailures: wrote.failed, notAttempted, forReview: plan.changes.filter(c => c.kind === 'review').length,
     outcome: state === 'failed' ? 'failed' : state === 'complete' && !wrote.failed.length && notAttempted === 0 ? 'ok' : 'partial' }
 }

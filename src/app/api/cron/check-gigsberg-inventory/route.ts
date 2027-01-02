@@ -18,7 +18,9 @@ async function handleGet(request: Request) {
     const result = await checkGigsbergInventoryBatch({ limit })
     refreshPage('/gigsberg')
     refreshPage('/')
-    return NextResponse.json({ success: true, ...result })
+    // A few checks that time out are normal; a run that mostly could not ask has not done its job.
+    const why = result.writeErrors ? `${result.writeErrors} results not written` : result.failed > result.checked / 2 ? `${result.failed} of ${result.checked} checks failed` : null
+    return NextResponse.json({ success: !why, ...(why ? { error: why } : {}), ...result })
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     return NextResponse.json({ success: false, error: message }, { status: 500 })

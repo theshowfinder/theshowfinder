@@ -19,7 +19,8 @@ async function handleGet(request: Request) {
   try {
     const result = await syncGigsbergTickets()
     return NextResponse.json({
-      success: true,
+      success: result.errors === 0,
+      ...(result.errors ? { error: `${result.errors} link(s) not written` } : {}),
       started,
       finished: new Date().toISOString(),
       ...result,

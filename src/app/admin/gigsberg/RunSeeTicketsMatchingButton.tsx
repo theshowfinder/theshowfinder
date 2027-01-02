@@ -10,38 +10,20 @@ function SubmitButton({ pending, onClick }: { pending: boolean; onClick: () => v
   )
 }
 
-export default function RunSeeTicketsMatchingButton({ action: _action }: { action: () => void }) {
+export default function RunSeeTicketsMatchingButton() {
   const [pending, setPending] = useState(false)
   const [message, setMessage] = useState('')
 
   async function run() {
     setPending(true)
-    setMessage('Starting…')
-    let cursor: string | undefined
-    let checked = 0
-    let autoMatched = 0
-    let review = 0
-    let noMatch = 0
-    let errors = 0
+    setMessage('Comparing every listing…')
     try {
-      do {
-        const response = await fetch('/api/cron/match-see-tickets', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ cursor, limit: 500 }),
-        })
-        const data = await response.json()
-        if (!response.ok || !data.success) throw new Error(data.error || 'Matching failed')
-        const result = data.matching
-        checked += result.checked || 0
-        autoMatched += result.autoMatched || 0
-        review += result.review || 0
-        noMatch += result.noMatch || 0
-        errors += result.errors || 0
-        cursor = result.nextCursor || undefined
-        setMessage(`${checked} checked…`)
-        if (!result.hasMore) break
-      } while (cursor)
-      window.location.href = `/admin/gigsberg?seeMatchChecked=${checked}&seeMatched=${autoMatched}&seeReview=${review}&seeNoMatch=${noMatch}&seeMatchErrors=${errors}`
+      const response = await fetch('/api/cron/match-see-tickets', { method: 'POST' })
+      const data = await response.json()
+      if (!response.ok || !data.success) throw new Error(data.error || 'Matching failed')
+      const m = data.matching
+      if (m.reportOnly) { setMessage(`Report only, nothing saved: ${m.autoMatched} would be linked, ${m.review} for review, ${m.noMatch} with no page`); setPending(false); return }
+      window.location.href = `/admin/gigsberg?seeMatchChecked=${m.checked}&seeMatched=${m.autoMatched}&seeReview=${m.review}&seeNoMatch=${m.noMatch}&seeMatchErrors=${m.errors}`
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Matching failed')
       setPending(false)
@@ -51,7 +33,7 @@ export default function RunSeeTicketsMatchingButton({ action: _action }: { actio
   return (
     <div className="flex flex-col items-end gap-1">
       <SubmitButton pending={pending} onClick={run} />
-      <span className="text-xs text-slate-400">{message || 'Runs safely in small batches.'}</span>
+      <span className="text-xs text-slate-400">{message || 'Takes about ten seconds.'}</span>
     </div>
   )
 }

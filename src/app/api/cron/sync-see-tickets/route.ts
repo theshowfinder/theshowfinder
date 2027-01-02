@@ -12,7 +12,8 @@ async function handleGet(request: Request) {
   }
   try {
     const result = await syncSeeTicketsCatalogue()
-    return NextResponse.json({ success: true, finished: new Date().toISOString(), ...result, matching: { queued: true } })
+    const ok = result.errors === 0
+    return NextResponse.json({ success: ok, ...(ok ? {} : { error: `${result.errors} feed rows not written` }), finished: new Date().toISOString(), ...result, matching: { queued: true } })
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     console.error('[sync] See Tickets catalogue failed:', message)

@@ -1,22 +1,22 @@
 import { NextResponse } from 'next/server'
 import { requireAdmin } from '@/lib/admin-auth'
-import { matchGigsbergCatalogue } from '@/lib/gigsbergMatching'
+import { matchSeller } from '@/lib/sellerJobs'
 
 export const maxDuration = 300
 export const dynamic = 'force-dynamic'
 
-export async function GET(request: Request) {
+export async function GET() {
   await requireAdmin()
 
   try {
-    const fullRescan = new URL(request.url).searchParams.get('full') === '1'
-    const result = await matchGigsbergCatalogue(fullRescan)
+    const result = await matchSeller('gigsberg', { deadlineMs: Date.now() + 200_000 })
     const url = new URL('/admin/gigsberg/matches', process.env.NEXT_PUBLIC_SITE_URL ?? 'https://www.theshowfinder.com')
     url.searchParams.set('checked', String(result.checked))
     url.searchParams.set('matched', String(result.autoMatched))
     url.searchParams.set('review', String(result.review))
     url.searchParams.set('noMatch', String(result.noMatch))
     url.searchParams.set('errors', String(result.errors))
+    if (result.outcome !== 'ok') url.searchParams.set('error', result.problems.slice(-2).join('; ').slice(0, 300))
     if (result.incomplete) url.searchParams.set('incomplete', '1')
     return NextResponse.redirect(url)
   } catch (error) {

@@ -10,7 +10,7 @@ import RunMatchingButton from './RunMatchingButton'
 import RunCatalogueImportButton from './RunCatalogueImportButton'
 import RunSeeTicketsImportButton from './RunSeeTicketsImportButton'
 import RunSeeTicketsMatchingButton from './RunSeeTicketsMatchingButton'
-import { manualGigsbergCityImportAction, runSeeTicketsCatalogueSyncAction, runSeeTicketsMatchingAction } from './actions'
+import { manualGigsbergCityImportAction, runSeeTicketsCatalogueSyncAction } from './actions'
 import {
   getGigsbergAffiliateOrders,
   searchGigsbergAffiliateEvents,
@@ -181,7 +181,7 @@ export default async function GigsbergAdminPage({
           </div>
           <RunCatalogueImportButton />
           <RunSeeTicketsImportButton action={runSeeTicketsCatalogueSyncAction} />
-          <RunSeeTicketsMatchingButton action={runSeeTicketsMatchingAction} />
+          <RunSeeTicketsMatchingButton />
           <RunMatchingButton />
           <Link href="/admin/see-tickets" className="text-blue-600 font-semibold text-sm hover:underline">See Tickets inventory →</Link>
           <Link href="/admin/gigsberg/matches" className="text-blue-600 font-semibold text-sm hover:underline">Review catalogue →</Link>

@@ -20,6 +20,7 @@ before(async () => {
   process.env.NEXT_PUBLIC_SUPABASE_URL = fx.url
   process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = 'fixture'
   process.env.SUPABASE_SERVICE_ROLE_KEY = 'fixture'
+  process.env.SELLER_IMPORT = 'live'
   globalThis.fetch = async (input: any, init?: any) => {
     const url = String(input?.url ?? input)
     if (url.startsWith(fx.url)) return realFetch(input, init)
@@ -65,7 +66,7 @@ describe('two genuine performances of one show on one day', () => {
     assert.deepEqual(live().map((e: any) => e.tickets_url).sort(), [matinee.tickets_url, evening.tickets_url])
   })
 
-  knownFailure('BL-05', 'a matinee and an evening sold only by See Tickets both get a page', async () => {
+  test('BL-05: a matinee and an evening sold only by See Tickets both get a page', async () => {
     fx.db.tables.see_tickets_catalogue_events = [seeRow({ id: 'st-mat', event_time: '14:30', url: 'https://www.seetickets.com/tour/st-mat' }), seeRow({ id: 'st-eve', url: 'https://www.seetickets.com/tour/st-eve' })]
     const r = await runImport()
     assert.equal(r.see_tickets.errors, 0)
@@ -123,7 +124,7 @@ describe('a cancelled show listed again by a secondary feed', () => {
     assert.equal(live().length, 1)
   })
 
-  knownFailure('BL-03a', 'StubHub does not bring back a show Ticketmaster cancelled', async () => {
+  test('BL-03a: StubHub does not bring back a show Ticketmaster cancelled', async () => {
     fx.db.tables.events = [{ ...cancelled }]
     fx.db.tables.stubhub_catalogue_events = [stubRow({})]
     const r = await runImport()
@@ -142,11 +143,11 @@ describe('a cancelled show listed again by a secondary feed', () => {
     ])
     fx.db.tables.stubhub_catalogue_events = tourDates.map(([city, name, id], i) => stubRow({ id, name: `Hear'Say & Liberty X ${city}`, parent_name: "Hear'Say", venue: name, city, event_date: ukDay(at(i)), event_time: '18:30', url: `https://www.stubhub.co.uk/hear-say-${city}/event/${id}/` }))
   }
-  knownFailure('BL-03a', "Hear'Say & Liberty X: StubHub does not bring back a tour Ticketmaster cancelled", async () => {
+  test("BL-03a: Hear'Say & Liberty X: StubHub does not bring back a tour Ticketmaster cancelled", async () => {
     tour(false); const r = await runImport(); assert.equal(r.stubhub.errors, 0); assert.equal(live().length, 0, `${live().length} of 4 cancelled dates are on sale again`)
   })
-  knownFailure('BL-21', "Hear'Say & Liberty X: StubHub copies already on sale go off with the tour", async () => {
-    tour(true); await runImport(); assert.equal(live().length, 0, `${live().length} of 4 copies are still on sale`)
+  test("BL-21: Hear'Say & Liberty X: StubHub copies already on sale go off with the tour", async () => {
+    tour(true); await (await import('@/lib/sellerJobs')).matchSeller('stubhub'); await runImport(); assert.equal(live().length, 0, `${live().length} of 4 copies are still on sale`)
   })
 
   test('BL-03b: a tourism site does not switch our cancelled copy back to upcoming', async () => {

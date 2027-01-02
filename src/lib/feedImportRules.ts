@@ -16,9 +16,6 @@ export interface FeedRow {
   genre?: string | null
 }
 
-/** An event already on the site, reduced to what duplicate detection needs. */
-export interface KnownEvent { title: string; date: string; city: string; venue: string }
-
 export function normalize(value: string | null | undefined): string {
   return (value ?? '').toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim()
 }
@@ -39,7 +36,7 @@ export function overlap(left: string | null | undefined, right: string | null | 
   return shared / Math.max(a.size, b.size)
 }
 
-export type SkipReason = 'no_venue_or_city' | 'no_link' | 'package' | 'not_a_show' | 'not_in_future' | 'duplicate' | 'bad_name' | 'venue_busy'
+export type SkipReason = 'no_venue_or_city' | 'no_link' | 'package' | 'not_a_show' | 'not_in_future' | 'bad_name'
 
 // Things the feeds sell that are not a show anyone would look for on the site: walking tours, attractions and film
 // screenings (See Tickets genres ATTRACTIONS / CINEMA), pub quizzes, wedding / antiques / trade fairs, festival
@@ -64,32 +61,16 @@ export function isNotAShow(row: Pick<FeedRow, 'name' | 'genre'>): boolean {
 }
 
 /**
- * Why this feed row must NOT become a new event, or null if it may.
- * `sameDay` = events already on the site on the row's date (including ones created earlier in this run).
+ * Why this feed row must not get a page of its own, whatever we hold, or null if it may. Whether we hold the show already
+ * is not decided here: that is feedReconcile.ts, for every importer.
  */
-export function skipReason(row: FeedRow, sameDay: KnownEvent[], today: string): SkipReason | null {
+export function notListable(row: FeedRow, today: string): SkipReason | null {
   if (!row.name || normalize(row.name).length < 3) return 'bad_name'
   if (!row.venue?.trim() || !row.city?.trim()) return 'no_venue_or_city'
   if (!row.url) return 'no_link'
   if (isPackageOrClassTitle(row.name)) return 'package'
   if (isNotAShow(row)) return 'not_a_show'
   if (!row.event_date || row.event_date <= today) return 'not_in_future'
-  const city = normalize(row.city)
-  for (const e of sameDay) {
-    // A "Venue Premium Tickets" / VIP / lounge listing is not the show (13 Dec 2026: André Rieu at Wembley, Newcastle
-    // and Leeds had only Ticketmaster's premium listing, so Gigsberg's real show was skipped as a duplicate and the
-    // site had no proper page). The nightly merge folds the premium listing into the new page.
-    if (isPackageOrClassTitle(e.title)) continue
-    const sameCity = normalize(e.city) === city
-    const titleHit = (() => {
-      const a = normalize(row.name), b = normalize(e.title)
-      return Boolean(a && b && (a === b || a.includes(b) || b.includes(a))) || overlap(row.name, e.title) >= 0.35
-    })()
-    const venueHit = comparableVenue(row.venue) !== '' && (comparableVenue(row.venue) === comparableVenue(e.venue) || overlap(row.venue, e.venue) >= 0.5)
-    // Same title anywhere on that day in that city, or the same venue with any title overlap, is the same show.
-    if (sameCity && (titleHit || (venueHit && overlap(row.name, e.title) > 0))) return 'duplicate'
-    // Same venue on the same day but a different-looking title: a second show in one room, allowed.
-  }
   return null
 }
 
@@ -286,19 +267,6 @@ export function postcodeFrom(address: string | null | undefined): string | null 
   const m = /\b([A-Z]{1,2}\d[A-Z\d]?)\s*([\dO])([A-Z]{2})\b/i.exec(address ?? '')
   if (!m) return null
   return `${m[1]} ${m[2].replace(/O/i, '0')}${m[3]}`.toUpperCase()
-}
-
-/**
- * Another show (not a premium package) is already listed at this venue on this day. For a concert / comedy / theatre
- * row that is usually the same show under Ticketmaster's tour name ("Sex Pistols feat. Frank Carter" vs "Anarchy in
- * the U.K Tour", "Rory" vs "RØRY"), so it is left for the matcher instead of getting a second page. Sport is exempt:
- * a fixture is rarely on Ticketmaster, and a stadium does not host two matches a day.
- */
-export function venueBusy(row: FeedRow, sameDay: KnownEvent[]): boolean {
-  const city = normalize(row.city), venue = comparableVenue(row.venue)
-  if (!venue) return false
-  return sameDay.some(e => normalize(e.city) === city && !isPackageOrClassTitle(e.title)
-    && (comparableVenue(e.venue) === venue || overlap(row.venue, e.venue) >= 0.5))
 }
 
 // Comparable key for a name or a Gigsberg photo file name: accents dropped, letters and digits only,

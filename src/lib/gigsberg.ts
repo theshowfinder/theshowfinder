@@ -1,4 +1,7 @@
 import { createAdminClient } from '@/lib/supabase/admin'
+import { LIVE_EVENT_STATUSES } from '@/lib/listedEvents'
+import { londonDay } from '@/lib/performanceIdentity'
+import { sellerWritesOn } from '@/lib/sellerJobs'
 
 type DbClient = ReturnType<typeof createAdminClient>
 
@@ -22,24 +25,9 @@ interface GigsbergListingSearchResponse {
   nextPage: string | null
 }
 
-interface GigsbergEvent {
-  id: number
-  name: string
-  subTypeId: number
-  date: string
-  time: string
-  performer1: string | null
-  performer2: string | null
-  venue: string
-  tour: string | null
-  city: string
-  categories: unknown
-}
-
 // ── Config ──────────────────────────────────────────────────────────────────
 
 const GIGSBERG_BASE   = 'https://api.gigsberg.com/v1'
-const EVENT_CONCURRENCY = 10  // concurrent GET /event/{id} requests
 const RATE_LIMIT_MS     = 150
 
 function sleep(ms: number) {
@@ -110,31 +98,6 @@ async function fetchAllListings(jwt: string): Promise<GigsbergListing[]> {
   return all
 }
 
-// ── Event details ───────────────────────────────────────────────────────────
-
-async function fetchGigsbergEvent(jwt: string, eventId: number): Promise<GigsbergEvent | null> {
-  const res = await fetch(`${GIGSBERG_BASE}/event/${eventId}`, {
-    headers: { 'Authorization': `Bearer ${jwt}` },
-    cache: 'no-store',
-  })
-  if (!res.ok) {
-    console.error(`[gigsberg] event/${eventId} failed: HTTP ${res.status}`)
-    return null
-  }
-  return res.json() as Promise<GigsbergEvent>
-}
-
-async function fetchGigsbergEvents(jwt: string, eventIds: number[]): Promise<Map<number, GigsbergEvent>> {
-  const events = new Map<number, GigsbergEvent>()
-  for (let i = 0; i < eventIds.length; i += EVENT_CONCURRENCY) {
-    const chunk = eventIds.slice(i, i + EVENT_CONCURRENCY)
-    const results = await Promise.all(chunk.map(id => fetchGigsbergEvent(jwt, id)))
-    results.forEach((ev, idx) => { if (ev) events.set(chunk[idx], ev) })
-    if (i + EVENT_CONCURRENCY < eventIds.length) await sleep(RATE_LIMIT_MS)
-  }
-  return events
-}
-
 // Slug text is ignored by Gigsberg's public ticket pages — only the trailing
 // show-{id} matters — so this generic form works for every event without
 // needing the event's real slug.
@@ -142,108 +105,34 @@ function buildTicketUrl(eventId: number): string {
   return `https://gigsberg.com/tickets/tickets/tickets-tickets/show-${eventId}`
 }
 
-// ── Matching helpers ─────────────────────────────────────────────────────────
+// ── Which page a listing is for ──────────────────────────────────────────────
 
-function normalizeText(s: string | null | undefined): string {
-  return (s ?? '')
-    .toLowerCase()
-    .normalize('NFKD')
-    .replace(/[̀-ͯ]/g, '')  // strip diacritics
-    .replace(/[^a-z0-9\s]/g, '')      // strip punctuation
-    .replace(/\s+/g, ' ')
-    .trim()
-}
+interface CatalogueLink { id: string; name: string; venue: string | null; event_date: string; matched_event_id: string | null; match_status: string }
+type Place = { kind: 'matched'; eventId: string } | { kind: 'not_in_catalogue' | 'no_page' | 'another_day'; row?: CatalogueLink }
 
-// Compares calendar date only — takes the literal YYYY-MM-DD prefix rather
-// than parsing into a Date object, so no timezone conversion can shift the
-// day. Both Gigsberg's `date` and our `start_date` are ISO-ish strings.
-function dateOnly(value: string | null | undefined): string | null {
-  if (!value) return null
-  const m = /^(\d{4}-\d{2}-\d{2})/.exec(value.trim())
-  return m ? m[1] : null
-}
-
-interface EventCandidate {
-  id: string
-  slug: string
-  artistNorms: Set<string>
-}
-
-interface EventJoinRow {
-  id: string
-  slug: string
-  start_date: string
-  venue: { name: string } | null
-  artists: Array<{ artist: { name: string } | null }> | null
-}
-
-// Indexes our own upcoming events by `${dateOnly}|${venueNorm}` so each
-// Gigsberg event only has to check a small bucket of candidates instead of
-// scanning the whole table.
-async function buildEventIndex(db: DbClient): Promise<Map<string, EventCandidate[]>> {
-  const index = new Map<string, EventCandidate[]>()
-  const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
-  const PAGE = 1000
-  let from = 0
-
-  for (;;) {
-    const { data, error } = await db
-      .from('events')
-      .select('id, slug, start_date, venue:venues(name), artists:event_artists(artist:artists(name))')
-      .gte('start_date', cutoff)
-      .range(from, from + PAGE - 1) as unknown as { data: EventJoinRow[] | null; error: { message: string } | null }
-
-    if (error) throw new Error(`events fetch failed: ${error.message}`)
-    const rows = data ?? []
-
-    for (const row of rows) {
-      const venueName = row.venue?.name
-      const d = dateOnly(row.start_date)
-      if (!venueName || !d) continue
-
-      const artistNorms = new Set(
-        (row.artists ?? [])
-          .map(a => normalizeText(a.artist?.name))
-          .filter(Boolean)
-      )
-      const key = `${d}|${normalizeText(venueName)}`
-      const arr = index.get(key) ?? []
-      arr.push({ id: row.id, slug: row.slug, artistNorms })
-      index.set(key, arr)
-    }
-
-    if (rows.length < PAGE) break
-    from += PAGE
+/**
+ * The same Gigsberg event is in the Gigsberg catalogue, and the shared rules have already said which page it is
+ * (sellerJobs.ts). Nothing is matched here a second time.
+ */
+async function placeListings(db: DbClient, ids: number[]): Promise<Map<number, Place>> {
+  const rows = new Map<number, CatalogueLink>(), starts = new Map<string, string>(), out = new Map<number, Place>()
+  for (let i = 0; i < ids.length; i += 200) {
+    const { data, error } = await db.from('gigsberg_catalogue_events').select('id, name, venue, event_date, matched_event_id, match_status').in('id', ids.slice(i, i + 200)) as unknown as { data: CatalogueLink[] | null; error: { message: string } | null }
+    if (error) throw new Error(`Gigsberg catalogue not read: ${error.message}`)
+    for (const r of data ?? []) rows.set(Number(r.id), r)
   }
-
-  return index
-}
-
-type MatchOutcome =
-  | { kind: 'matched'; eventId: string; slug: string }
-  | { kind: 'no_candidates' }
-  | { kind: 'no_artist_match'; candidateCount: number }
-  | { kind: 'multiple_matches'; candidateIds: string[] }
-
-function matchGigsbergEvent(ev: GigsbergEvent, index: Map<string, EventCandidate[]>): MatchOutcome {
-  const d = dateOnly(ev.date)
-  if (!d) return { kind: 'no_candidates' }
-
-  const key = `${d}|${normalizeText(ev.venue)}`
-  const candidates = index.get(key) ?? []
-  if (candidates.length === 0) return { kind: 'no_candidates' }
-
-  const performerNorms = [ev.performer1, ev.performer2]
-    .filter((p): p is string => Boolean(p))
-    .map(normalizeText)
-
-  const matched = candidates.filter(c =>
-    performerNorms.some(p => c.artistNorms.has(p))
-  )
-
-  if (matched.length === 0) return { kind: 'no_artist_match', candidateCount: candidates.length }
-  if (matched.length > 1) return { kind: 'multiple_matches', candidateIds: matched.map(m => m.id) }
-  return { kind: 'matched', eventId: matched[0].id, slug: matched[0].slug }
+  const linked = (r: CatalogueLink) => !!r.matched_event_id && ['auto_matched', 'approved_existing', 'approved_new'].includes(r.match_status)
+  const pages = [...new Set([...rows.values()].filter(linked).map(r => r.matched_event_id!))]
+  for (let i = 0; i < pages.length; i += 200) {
+    const { data, error } = await db.from('events').select('id, start_date').in('id', pages.slice(i, i + 200)).in('status', LIVE_EVENT_STATUSES) as unknown as { data: Array<{ id: string; start_date: string }> | null; error: { message: string } | null }
+    if (error) throw new Error(`events fetch failed: ${error.message}`)
+    for (const e of data ?? []) starts.set(e.id, e.start_date)
+  }
+  for (const id of ids) {
+    const row = rows.get(id), start = starts.get(row?.matched_event_id ?? '')
+    out.set(id, !row ? { kind: 'not_in_catalogue' } : !linked(row) || !start ? { kind: 'no_page', row } : londonDay(start) !== row.event_date ? { kind: 'another_day', row } : { kind: 'matched', eventId: row.matched_event_id! })
+  }
+  return out
 }
 
 // ── Sync logging (mirrors the sync_log/sync_state pattern used by the
@@ -299,14 +188,11 @@ export interface GigsbergSyncResult {
   unmatched:        number
   cleared:          number
   unmatchedSample:  Array<{ gigsbergEventId: number; name: string; venue: string; date: string; reason: string }>
-  // Counts by reason across ALL unmatched events, not just the capped sample —
-  // lets the caller see e.g. "mostly past-dated listings" vs "mostly venue-name
-  // mismatches" at a glance.
-  unmatchedByReason: { no_candidates: number; no_artist_match: number; multiple_matches: number; fetch_failed: number }
-  // How many unmatched events had a start_date already in the past — a big
-  // share here means the Gigsberg account has stale/never-delisted inventory
-  // for events that already happened, separate from any matching issue.
-  unmatchedPastDated: number
+  // Counts by reason across ALL unmatched events, not just the capped sample.
+  unmatchedByReason: { not_in_catalogue: number; no_page: number; another_day: number }
+  /** True until the seller imports are switched on: links that no longer sell come off, none is put on or moved. */
+  reportOnly:       boolean
+  errors:           number
   durationMs:       number
 }
 
@@ -331,115 +217,52 @@ export async function syncGigsbergTickets(): Promise<GigsbergSyncResult> {
     const sellableEventIds = [...new Set(sellable.map(l => l.event_id))]
     console.log(`[gigsberg] ${sellable.length} sellable listing(s) across ${sellableEventIds.length} unique event(s)`)
 
-    console.log('[gigsberg] Fetching event details…')
-    const gigsbergEvents = await fetchGigsbergEvents(jwt, sellableEventIds)
+    const { data: linksNow, error: linksErr } = await db.from('gigsberg_event_links').select('event_id, gigsberg_event_id') as unknown as { data: Array<{ event_id: string; gigsberg_event_id: string }> | null; error: { message: string } | null }
+    if (linksErr) throw new Error(`gigsberg_event_links not read: ${linksErr.message}`)
+    const existing = linksNow ?? []
+    // An account that sold everything overnight is possible; an empty answer is far more often a broken one.
+    if (!sellableEventIds.length && existing.length > 5) throw new Error(`Gigsberg returned no sellable listing while ${existing.length} events carry one: nothing changed`)
 
-    console.log('[gigsberg] Building match index from our events…')
-    const index = await buildEventIndex(db)
+    const reportOnly = !sellerWritesOn(), places = await placeListings(db, sellableEventIds)
+    let matched = 0, updated = 0, unmatched = 0, cleared = 0, errors = 0
+    const unmatchedByReason: GigsbergSyncResult['unmatchedByReason'] = { not_in_catalogue: 0, no_page: 0, another_day: 0 }
+    const unmatchedSample: GigsbergSyncResult['unmatchedSample'] = []
+    const fail = (what: string, message: string) => { errors++; console.error(`[gigsberg] ${what}: ${message}`) }
 
-    let matched = 0, updated = 0, unmatched = 0, unmatchedPastDated = 0
-    const unmatchedByReason = { no_candidates: 0, no_artist_match: 0, multiple_matches: 0, fetch_failed: 0 }
-    // Stratified per reason (capped per bucket) rather than first-N overall,
-    // so a run dominated by one reason doesn't crowd the others out of the sample.
-    const sampleBuckets: Record<keyof typeof unmatchedByReason, GigsbergSyncResult['unmatchedSample']> = {
-      no_candidates: [], no_artist_match: [], multiple_matches: [], fetch_failed: [],
-    }
-    const SAMPLE_PER_REASON = 8
-    const matchedLinks: Array<{ eventId: string; gigsbergEventId: number; url: string }> = []
-    const todayStr = dateOnly(new Date().toISOString())!
-
-    for (const eventId of sellableEventIds) {
-      const ev = gigsbergEvents.get(eventId)
-      if (!ev) {
-        unmatched++
-        unmatchedByReason.fetch_failed++
-        if (sampleBuckets.fetch_failed.length < SAMPLE_PER_REASON) {
-          sampleBuckets.fetch_failed.push({ gigsbergEventId: eventId, name: '(fetch failed)', venue: '', date: '', reason: 'event detail fetch failed' })
-        }
-        continue
-      }
-
-      const outcome = matchGigsbergEvent(ev, index)
-      if (outcome.kind === 'matched') {
-        matched++
-        matchedLinks.push({ eventId: outcome.eventId, gigsbergEventId: eventId, url: buildTicketUrl(eventId) })
-      } else {
-        unmatched++
-        unmatchedByReason[outcome.kind]++
-        const evDate = dateOnly(ev.date)
-        if (evDate && evDate < todayStr) unmatchedPastDated++
-        const bucket = sampleBuckets[outcome.kind]
-        if (bucket.length < SAMPLE_PER_REASON) {
-          const reason =
-            outcome.kind === 'no_candidates'    ? 'no event at that venue on that date' :
-            outcome.kind === 'no_artist_match'  ? `venue+date matched ${outcome.candidateCount} event(s), but no artist matched` :
-            `matched ${outcome.candidateIds.length} events — ambiguous, skipped`
-          bucket.push({ gigsbergEventId: eventId, name: ev.name, venue: ev.venue, date: ev.date, reason })
-        }
-      }
+    // ── Links that must come off: no longer sold, or the catalogue has the listing on another page ──
+    const linkOn = new Map(existing.map(l => [l.event_id, l.gigsberg_event_id]))
+    for (const link of existing) {
+      const place = places.get(Number(link.gigsberg_event_id))
+      const elsewhere = place?.kind === 'matched' && place.eventId !== link.event_id
+      if (place && (!elsewhere || reportOnly)) continue
+      const { error: clearErr } = await db.from('events').update({ gigsberg_url: null }).eq('id', link.event_id)
+      if (clearErr) { fail(`gigsberg_url not cleared on event ${link.event_id}`, clearErr.message); continue }
+      const { error: dropErr } = await db.from('gigsberg_event_links').delete().eq('event_id', link.event_id)
+      if (dropErr) { fail(`link record of event ${link.event_id} not removed`, dropErr.message); continue }
+      linkOn.delete(link.event_id)
+      cleared++
     }
 
-    const unmatchedSample: GigsbergSyncResult['unmatchedSample'] = [
-      ...sampleBuckets.no_artist_match,
-      ...sampleBuckets.multiple_matches,
-      ...sampleBuckets.fetch_failed,
-      ...sampleBuckets.no_candidates,
-    ]
-
-    // ── Apply confirmed matches ────────────────────────────────────────────
-    console.log(`[gigsberg] Applying ${matchedLinks.length} confirmed match(es)…`)
-    for (const link of matchedLinks) {
-      const { error: evErr } = await db
-        .from('events')
-        // This is a provider listing, not a TheShowFinder-owned checkout.
-        // Keep it in the provider-specific column so the public event page
-        // can wrap it with GIGSBERG_AFFILIATE_TEMPLATE.
-        .update({ gigsberg_url: link.url })
-        .eq('id', link.eventId)
-      if (evErr) {
-        console.error(`[gigsberg] failed to set gigsberg_url on event ${link.eventId}: ${evErr.message}`)
+    // ── Links that are right, one per page: the one it has, else the lowest id ──
+    for (const id of [...sellableEventIds].sort((a, b) => a - b)) {
+      const place = places.get(id)!
+      if (place.kind !== 'matched') {
+        unmatched++; unmatchedByReason[place.kind]++
+        if (unmatchedSample.length < 20) unmatchedSample.push({ gigsbergEventId: id, name: place.row?.name ?? '', venue: place.row?.venue ?? '', date: place.row?.event_date ?? '', reason: place.kind })
         continue
       }
+      matched++
+      const has = linkOn.get(place.eventId)
+      if (reportOnly || (has && has !== String(id))) continue
+      const url = buildTicketUrl(id)
+      // This is a provider listing, not a TheShowFinder-owned checkout. Keep it in the provider-specific column so the
+      // public event page can wrap it with GIGSBERG_AFFILIATE_TEMPLATE.
+      const { error: evErr } = await db.from('events').update({ gigsberg_url: url }).eq('id', place.eventId)
+      if (evErr) { fail(`gigsberg_url not set on event ${place.eventId}`, evErr.message); continue }
+      const { error: linkErr } = await db.from('gigsberg_event_links').upsert({ event_id: place.eventId, gigsberg_event_id: String(id), ticket_url: url, updated_at: new Date().toISOString() }, { onConflict: 'event_id' })
+      if (linkErr) { fail(`link record of event ${place.eventId} not written`, linkErr.message); continue }
+      linkOn.set(place.eventId, String(id))
       updated++
-
-      const { error: linkErr } = await db
-        .from('gigsberg_event_links')
-        .upsert({
-          event_id:          link.eventId,
-          gigsberg_event_id: String(link.gigsbergEventId),
-          ticket_url:        link.url,
-          updated_at:        new Date().toISOString(),
-        }, { onConflict: 'event_id' })
-      if (linkErr) {
-        console.error(`[gigsberg] failed to upsert gigsberg_event_links for event ${link.eventId}: ${linkErr.message}`)
-      }
-    }
-
-    // ── Clear gigsberg_url for links whose listing is no longer sellable ─
-    console.log('[gigsberg] Checking previously-linked events for delisted/sold-out listings…')
-    const sellableIdStrings = new Set(sellableEventIds.map(String))
-    const { data: existingLinks, error: linksErr } = await db
-      .from('gigsberg_event_links')
-      .select('event_id, gigsberg_event_id')
-
-    let cleared = 0
-    if (linksErr) {
-      console.error(`[gigsberg] failed to read gigsberg_event_links: ${linksErr.message}`)
-    } else {
-      for (const row of (existingLinks ?? []) as Array<{ event_id: string; gigsberg_event_id: string }>) {
-        if (sellableIdStrings.has(row.gigsberg_event_id)) continue  // still sellable — leave it set
-
-        const { error: clearErr } = await db
-          .from('events')
-          .update({ gigsberg_url: null })
-          .eq('id', row.event_id)
-        if (clearErr) {
-          console.error(`[gigsberg] failed to clear gigsberg_url on event ${row.event_id}: ${clearErr.message}`)
-          continue
-        }
-        await db.from('gigsberg_event_links').delete().eq('event_id', row.event_id)
-        cleared++
-      }
     }
 
     const durationMs = Date.now() - t0
@@ -453,7 +276,8 @@ export async function syncGigsbergTickets(): Promise<GigsbergSyncResult> {
       eventsUpdated:    updated,
       eventsUnmatched:  unmatched,
       eventsCleared:    cleared,
-      status:           'ok',
+      status:           errors ? 'error' : 'ok',
+      ...(errors ? { error: `${errors} link(s) not written` } : {}),
     })
     await updateSyncState(db, {
       status:                'idle',
@@ -471,7 +295,8 @@ export async function syncGigsbergTickets(): Promise<GigsbergSyncResult> {
       cleared,
       unmatchedSample,
       unmatchedByReason,
-      unmatchedPastDated,
+      reportOnly,
+      errors,
       durationMs,
     }
   } catch (err) {

@@ -1,7 +1,7 @@
 // Finds what past imports and merges got wrong, and says what would put it right. It only reads: the result is a list
 // for a person to approve (Stage 3, 31 Dec 2026; run with scripts/stage3/plan.ts). Pure module.
 import { londonDay, londonStartMinutes, sameBuilding, comparePerformance, isFixture, isMatch, NEAR_DUPLICATE_MINUTES, ownRef, placeOn, sameSource, productOf, saysTwoShows, titleRelation, type Listing } from './performanceIdentity.ts'
-import { hasSeveral } from './feedReconcile.ts'
+import { hasSeveral, LATE_MINUTES, placeRow, startDoubts } from './feedReconcile.ts'
 import { isNotAShow } from './feedImportRules.ts'
 import { isPackageOrClassTitle } from './eventTitles.ts'
 import { AUTHORITY, type Source } from './sourceAuthority.ts'
@@ -45,17 +45,9 @@ const placeOf = (...v: VenueLike[]) => v.map(x => `${x.city ?? ''} ${x.name ?? '
 
 /** Where one seller's row belongs: its one possible page, a question, or nowhere yet. */
 export function placeOffer(o: SnapOffer, sameDay: SnapEvent[], several: boolean): { page: SnapEvent | null; verdict: 'same' | 'uncertain' | 'none'; why: string; ids: SnapEvent[] } {
-  const row = offerListing(o), at = londonStartMinutes(o.start), pages = sameDay.map(e => ({ ...listing(e), e }))
-  const p = placeOn(row, pages, { several })
-  if (p.verdict !== 'none') return { page: p.page?.e ?? null, verdict: p.verdict, why: p.why, ids: p.ids.map(x => x.e) }
-  // The same show in the same town at about the same time, under a venue name we can't tie to ours: most likely the page
-  // we want. Never a reason for a second one.
-  const town = pages.filter(x => { const m = londonStartMinutes(x.start); return townOf(x.venue) === townOf(row.venue) && (m === null || at === null || Math.abs(at - m) <= 90) && !sameBuilding(row.venue, x.venue) && ['equal', 'contained'].includes(titleRelation(o.name, x.title, placeOf(row.venue, x.venue))) })
-  return town.length ? { page: null, verdict: 'uncertain', why: 'the same show in the same town, at a venue named differently', ids: town.map(x => x.e) } : { page: null, verdict: 'none', why: 'no page for this performance', ids: [] }
+  const p = placeRow(offerListing(o), sameDay.map(e => ({ ...listing(e), e })), several)
+  return { page: p.page?.e ?? null, verdict: p.verdict, why: p.why, ids: p.ids.map(x => x.e) }
 }
-
-/** A start from here on is a club night or a feed's filler: it needs something else that says so. */
-const LATE_MINUTES = 22 * 60 + 45
 
 /** Seller rows on the wrong performance, and performances sold but not listed. */
 export function planOffers(offers: SnapOffer[], events: SnapEvent[], hides: Set<string> = new Set()): Repair[] {
@@ -68,8 +60,7 @@ export function planOffers(offers: SnapOffer[], events: SnapEvent[], hides: Set<
   for (const o of offers) { const k = `${londonDay(o.start)}|${townOf(o.venue)}`; const l = offerDays.get(k); if (l) l.push(o); else offerDays.set(k, [o]) }
   const resolve = (id: string | null) => { let e = id ? byId.get(id) : undefined; for (let i = 0; e?.merged_into && i < 5; i++) e = byId.get(e.merged_into); return e }
   const adds: Array<{ o: SnapOffer; repair: Repair }> = []
-  // A venue whose other nights say "11PM - 6AM" is a club; one whose nights never do is not, and 23:00 there is a question.
-  const venueWord = (o: SnapOffer) => `${o.venue.name}|${o.venue.city}`.toLowerCase(), lateVenues = new Set(offers.filter(o => o.lateTimeBacked).map(venueWord))
+  const doubtOf = startDoubts(offers)
   for (const o of offers) {
     if (o.state === 'rejected' || productOf(o.name) === 'package') continue   // transport, parking, VIP...: never a performance
     const now = resolve(o.eventId)
@@ -101,7 +92,7 @@ export function planOffers(offers: SnapOffer[], events: SnapEvent[], hides: Set<
     else if (p.verdict === 'none' && now && londonDay(now.start_date) === day && !saysTwoShows(o.name, now.title) && !hasSeveral(row, others.filter(x => x.provider === o.provider).map(offerListing))) out.push({ kind: 'review', source: o.provider, offer: o.id, event: now.id, why: 'another time than the page; this seller lists one performance', text: `${text} -> on ${say(now)}` })
     else if (p.verdict === 'none' && now && [offerListing(o), listing(now)].some(isMatch) && isFixture(o.name, true) && isFixture(now.title, true) && !saysTwoShows(o.name, now.title)) out.push({ kind: 'review', source: o.provider, offer: o.id, event: now.id, why: 'a match on another day: it moved, and one of us is out of date', text: `${text} -> on ${say(now)}` })
     else if (p.verdict === 'none' && o.inventory !== 'no_inventory' && !isNotAShow(o) && !isPackageOrClassTitle(o.name) && productOf(o.name) === 'show') {
-      const at = londonStartMinutes(o.start), doubt = at === null ? 'the feed gives no start time' : at >= LATE_MINUTES && !o.lateTimeBacked && !lateVenues.has(venueWord(o)) ? 'a start this late, and nothing in the feed\'s text backs it up' : null
+      const doubt = doubtOf(o)
       if (doubt) out.push({ kind: 'review', source: o.provider, offer: o.id, event: now?.id, why: `missing session, but ${doubt}`, text })
       else adds.push({ o, repair: { kind: 'add-session', source: o.provider, offer: o.id, event: now?.id, why: was, text } })
     }

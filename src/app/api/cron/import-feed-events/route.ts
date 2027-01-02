@@ -7,15 +7,17 @@ import { withJobRun } from '@/lib/jobRuns'
 export const maxDuration = 300
 export const dynamic = 'force-dynamic'
 
-async function runOnce() {
+async function runOnce(dryRun = false) {
   try {
-    const result = await importFeedEvents({ deadlineMs: Date.now() + 240_000 })
+    const result = await importFeedEvents({ deadlineMs: Date.now() + 240_000, dryRun })
     if (result.mode === 'live' && (result.gigsberg.imported > 0 || result.see_tickets.imported > 0 || result.stubhub.imported > 0)) {
       // New shows have no cached page yet; existing pages whose links changed are rebuilt by refresh-listings
       // (src/lib/changedPages.ts). Only the city lists need refreshing now.
       refreshPage('/cities', 'layout')
     }
-    return NextResponse.json({ success: result.gigsberg.errors + result.see_tickets.errors + result.stubhub.errors === 0 || result.gigsberg.imported + result.see_tickets.imported + result.stubhub.imported > 0 || result.mode !== 'live', ...result })
+    // Pages made do not make up for pages that failed.
+    const ok = result.status !== 'partial'
+    return NextResponse.json({ success: ok, ...(ok ? {} : { error: result.problems.slice(0, 3).join('; ') || 'not everything was done' }), ...result })
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     console.error('[feed-import] failed:', message)
@@ -28,7 +30,8 @@ async function handleGet(request: Request) {
   if (!cronSecret || request.headers.get('authorization') !== `Bearer ${cronSecret}`) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
-  return runOnce()
+  // ?dry=1 reports without writing, whatever the switches say.
+  return runOnce(new URL(request.url).searchParams.get('dry') === '1')
 }
 
 export async function POST() {

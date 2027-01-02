@@ -24,7 +24,8 @@ async function runSweepOnce(force: boolean) {
     const sweep = await runGigsbergSweep({ deadlineMs: started + 200_000, force })
     const verify = await verifyStaleGigsbergEvents({ deadlineMs: started + 275_000 })
     if (sweep.mode === 'live' && (sweep.stats.inserted > 0 || verify.removed > 0)) refreshPage('/gigsberg')
-    return NextResponse.json({ success: sweep.stats.failedCities < 40, started: new Date(started).toISOString(), sweep, verify })
+    const why = sweep.stats.errors ? `${sweep.stats.errors} catalogue rows not written` : sweep.stats.failedCities >= 40 ? 'no city could be read' : /^(control check|candidate query) failed/.test(verify.detail ?? '') ? verify.detail : null
+    return NextResponse.json({ success: !why, ...(why ? { error: why } : {}), started: new Date(started).toISOString(), sweep, verify })
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
     console.error('[gigsberg-sweep] Fatal error:', message)

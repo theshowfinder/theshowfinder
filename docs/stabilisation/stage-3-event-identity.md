@@ -173,7 +173,7 @@ Nothing here has been applied **or approved**. The full list, one line per repai
 - **New rule:** a copy of a performance follows a higher source's cancellation recorded on another page. It keeps its page, its link and the record of who cancelled it. It comes back only if that source puts the show back. Resale copies of shows that are on are untouched, and so is a copy when Ticketmaster has relisted the night under a new id.
 - **On all 50,114 future events the plan finds exactly these four.** It also asks about Newcastle (4 May), where Ticketmaster's separate premium tickets are still on sale for the cancelled show.
 - StubHub dropped all five of its dates from its feed on 4 December. Nothing acted on that. 3C has to.
-- The same tour is run through the real feed import. It fails today (BL-03a, BL-21) and must pass before 3C is released.
+- The same tour is run through the real feed import. It failed until Stage 3C (BL-03a, BL-21) and passes there.
 
 Read before approving:
 - The 1,224 questions still need sorting; many repeat one pattern (tour names, doors times). About 150 are new: pairs of pages from one seller with the same start, which the old plan did not mention.
@@ -237,7 +237,7 @@ It needs RLS with no public access, and `import_runs` (source, complete, rows re
 
 ```
 node --import ./tests/release/support/app-imports.mjs scripts/stage3/plan.ts <folder> <out.json>
-node --import ./tests/release/support/app-imports.mjs scripts/stage3/replay.ts <folder>
+node --import ./tests/release/support/app-imports.mjs scripts/stage3/seller-replay.ts <folder> [report.json]   # needs catalogues.json too (Stage 3C)
 node --import ./tests/release/support/app-imports.mjs scripts/stage3/identifiers.ts <folder>
 ```
 

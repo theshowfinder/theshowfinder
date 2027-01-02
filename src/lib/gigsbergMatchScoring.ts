@@ -1,5 +1,5 @@
 // Pure scoring and decision rules for matching a Gigsberg catalogue row to a
-// Showfinder event. Split out of gigsbergMatching.ts (which talks to
+// Showfinder event. Split out of the Gigsberg matcher (which talks to
 // Supabase through the '@/' alias) so the rules that decide which affiliate
 // links go live can be unit tested. The rules themselves are unchanged from
 // the original matcher; only where candidates come from changed (see

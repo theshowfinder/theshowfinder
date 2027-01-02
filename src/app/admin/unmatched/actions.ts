@@ -5,7 +5,7 @@ import { redirect } from 'next/navigation'
 import { revalidatePath } from 'next/cache'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { createEventFromCatalogue } from '@/lib/feedEventImport'
-import { poundsFrom } from '@/lib/stubhubCatalogue'
+import { poundsFrom } from '@/lib/stubhubPrice'
 
 async function checkAuth() {
   const store = await cookies()

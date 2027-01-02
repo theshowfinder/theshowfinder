@@ -8,7 +8,6 @@ import { requireAdmin } from '@/lib/admin-auth'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { syncGigsbergCatalogue } from '@/lib/gigsbergCatalogue'
 import { syncSeeTicketsCatalogue } from '@/lib/seeTicketsCatalogue'
-import { matchSeeTicketsCatalogue } from '@/lib/seeTicketsMatching'
 import { CITIES } from '@/lib/cities'
 import { searchGigsbergAffiliateListings } from '@/lib/gigsbergAffiliate'
 import { fallbackEventImage, inferEventCategory } from '@/lib/eventImages'
@@ -46,19 +45,6 @@ export async function runSeeTicketsCatalogueSyncAction() {
   }
   revalidatePath('/admin/gigsberg')
   redirect(`/admin/gigsberg?seeFetched=${result.fetched}&seeEligible=${result.eligible}&seeInserted=${result.inserted}&seeUpdated=${result.updated}&seeErrors=${result.errors}&seeDatePopulated=${result.datePopulated}&seeSampleDates=${encodeURIComponent(result.sampleDates.join(' | '))}&seeSampleKeys=${encodeURIComponent(result.sampleKeys.join(', '))}`)
-}
-
-export async function runSeeTicketsMatchingAction() {
-  await requireAdmin()
-  let result
-  try {
-    result = await matchSeeTicketsCatalogue()
-  } catch (error) {
-    const message = error instanceof Error ? error.message : 'The See Tickets matching run failed.'
-    redirect(`/admin/gigsberg?seeError=${encodeURIComponent(message)}`)
-  }
-  revalidatePath('/admin/gigsberg')
-  redirect(`/admin/gigsberg?seeMatchChecked=${result.checked}&seeMatched=${result.autoMatched}&seeReview=${result.review}&seeNoMatch=${result.noMatch}&seeMatchErrors=${result.errors}`)
 }
 
 export async function manualGigsbergCityImportAction(formData: FormData) {
@@ -162,7 +148,7 @@ export async function rejectGigsbergMatchAction(formData: FormData) {
   const catalogueId = Number(formData.get('catalogue_id'))
   if (!Number.isFinite(catalogueId)) throw new Error('Missing Gigsberg catalogue record')
   const { db } = await getCatalogueRow(catalogueId)
-  // 'rejected' is never re-matched (gigsbergMatching only reads pending/review/no_match), never imported by the
+  // 'rejected' is never re-matched (sellerJobs.ts leaves it alone), never imported by the
   // automatic feed import (it only takes no_match rows), and catalogue syncs never reset it (they do not write
   // match_status). Undo with restoreGigsbergMatchAction.
   const { error } = await db.from('gigsberg_catalogue_events').update({

@@ -264,3 +264,22 @@ describe("acceptance: Hear'Say & Liberty X, the cancelled 2027 tour", () => {
     assert.deepEqual(kinds(reconcileFeed('stubhub', feed(copy('stubhub')), held)), Array(4).fill('review'))
   })
 })
+
+// Everything already listed is looked at before a new page is made (2 Jan 2027, from the live sellers' lists).
+describe('a new page is a question when something like it is there already', () => {
+  const made = (r: FeedRow, ...held: FeedRow[]) => kinds(reconcileFeed(r.ref.provider, feed([r]), held.map(h => page(h))))
+  test('another day of an event that has one page', () => {
+    const day1 = row('ticketmaster', 'A1', 'Ashes 1st Test - Day 1', '2027-06-18', '11:00', 'Edgbaston', 'Birmingham')
+    assert.deepEqual(made(row('stubhub', 'A3', 'Ashes 1st Test - Day 3', '2027-06-20', '11:00', 'Edgbaston', 'Birmingham'), day1), ['review'])
+    assert.deepEqual(made(row('stubhub', 'L3', 'Ashes 2nd Test - Day 3', '2027-07-02', '11:00', "Lord's", 'London'), day1), ['create'])
+  })
+  test('the same night under another name, in that very building', () => {
+    const punk = row('ticketmaster', 'P', 'Anarchy in the U.K Tour - Celebrating 50 Years of Punk', '2027-12-04', '19:00', 'O2 Academy Leeds', 'Leeds')
+    assert.deepEqual(made(row('gigsberg', 'P2', 'Sex Pistols feat. Frank Carter', '2027-12-04', '19:00', 'O2 Academy Leeds', 'Leeds'), punk), ['review'])
+    assert.deepEqual(made(row('gigsberg', 'P3', 'Sex Pistols feat. Frank Carter', '2027-12-04', '19:00', 'Brudenell Social Club', 'Leeds'), punk), ['create'])
+    assert.deepEqual(made(row('gigsberg', 'P4', 'Late Night Karaoke Club', '2027-12-04', '23:00', 'O2 Academy Leeds', 'Leeds'), punk), ['create'], 'hours later: another event')
+  })
+  test('only its premium tickets are listed: the show still gets its page', () => {
+    assert.deepEqual(made(row('gigsberg', 'J', 'Joe Lycett', '2027-10-29', '18:00', 'York Barbican', 'York'), row('ticketmaster', 'JP', 'Joe Lycett - Venue Premium Tickets', '2027-10-29', '18:00', 'York Barbican', 'York')), ['create'])
+  })
+})

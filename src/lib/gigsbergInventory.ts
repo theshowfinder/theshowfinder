@@ -28,6 +28,7 @@ export interface InventoryBatchResult {
   available: number
   noInventory: number
   failed: number
+  writeErrors: number
 }
 
 export async function checkGigsbergInventoryBatch(
@@ -49,7 +50,7 @@ export async function checkGigsbergInventoryBatch(
   if (error) throw new Error(error.message)
 
   const rows = data ?? []
-  const result: InventoryBatchResult = { checked: 0, available: 0, noInventory: 0, failed: 0 }
+  const result: InventoryBatchResult = { checked: 0, available: 0, noInventory: 0, failed: 0, writeErrors: 0 }
 
   for (let i = 0; i < rows.length; i += concurrency) {
     await Promise.all(rows.slice(i, i + concurrency).map(async row => {
@@ -70,13 +71,14 @@ export async function checkGigsbergInventoryBatch(
 
       // Record the attempt on the catalogue row either way (so a failing row moves to the back
       // of the queue). The event keeps its last good status when the check itself failed.
-      await db.from('gigsberg_catalogue_events')
+      const noted = async (q: PromiseLike<{ error: { message: string } | null }>) => { const { error } = await q; if (error) { result.writeErrors++; console.error('[gigsberg-inventory] not written for', row.id, error.message) } }
+      await noted(db.from('gigsberg_catalogue_events')
         .update({ inventory_status: status, inventory_checked_at: checkedAt })
-        .eq('id', row.id)
+        .eq('id', row.id))
       if (status !== 'check_failed') {
-        await db.from('events')
+        await noted(db.from('events')
           .update({ gigsberg_inventory_status: status, gigsberg_inventory_checked_at: checkedAt })
-          .eq('id', row.matched_event_id)
+          .eq('id', row.matched_event_id))
       }
     }))
     if (i + concurrency < rows.length) await sleep(gapMs)

@@ -199,9 +199,10 @@ export function describeRun(job: string, body: unknown): string {
         return parts.join(', ')
       }
       case 'match-see-tickets':
+      case 'match-stubhub':
       case 'match-gigsberg': {
         const m = isRec(body.matching) ? body.matching : body
-        return `${fmt(num(m.checked))} checked, ${fmt(num(m.autoMatched))} newly linked, ${fmt(num(m.review))} to review, ${fmt(num(m.noMatch))} no match${num(m.errors) ? `, ${fmt(num(m.errors))} errors` : ''}${m.incomplete ? ' (stopped at the time limit: run again to finish the rest)' : ''}`
+        return `${m.reportOnly ? 'REPORT ONLY, not saved: ' : ''}${fmt(num(m.checked))} checked, ${fmt(num(m.autoMatched))} newly linked, ${fmt(num(m.review))} to review, ${fmt(num(m.noMatch))} no match${num(m.errors) ? `, ${fmt(num(m.errors))} errors` : ''}${m.incomplete ? ' (stopped at the time limit: run again to finish the rest)' : ''}`
       }
       case 'sync-gigsberg-sweep': {
         const sweep = isRec(body.sweep) ? body.sweep : {}
@@ -227,8 +228,9 @@ export function describeRun(job: string, body: unknown): string {
         const g = isRec(body.gigsberg) ? body.gigsberg : {}
         const t = isRec(body.see_tickets) ? body.see_tickets : {}
         const mode = String(body.mode ?? '?')
-        if (mode === 'live') return `Gigsberg ${fmt(num(g.imported))} added, See Tickets ${fmt(num(t.imported))} added (saved)`
-        return `${mode.toUpperCase()}: not saved. Would add ${fmt(num(g.wouldImport))} Gigsberg and ${fmt(num(t.wouldImport))} See Tickets shows`
+        const h = isRec(body.stubhub) ? body.stubhub : {}
+        if (mode === 'live') return `Gigsberg ${fmt(num(g.imported))} added, See Tickets ${fmt(num(t.imported))} added, StubHub ${fmt(num(h.imported))} added (saved)`
+        return `${mode.toUpperCase()}: not saved. Would add ${fmt(num(g.wouldImport))} Gigsberg, ${fmt(num(t.wouldImport))} See Tickets and ${fmt(num(h.wouldImport))} StubHub shows`
       }
       default:
         return 'Finished OK'

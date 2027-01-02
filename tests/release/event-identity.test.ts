@@ -9,7 +9,7 @@ import { views } from './support/site-fixtures.mjs'
 import { knownFailure } from './support/known-failure.ts'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-let fx: any, spektrix: any, feed: any, council: any, stubhub: any, seeTickets: any, merge: any, tm: any, admin: any
+let fx: any, spektrix: any, feed: any, council: any, jobs: any, merge: any, tm: any, admin: any
 const outside = new Map<string, { status: number; body: string }>()
 const realFetch = globalThis.fetch
 const LIVE = ['upcoming', 'on_sale', 'sold_out']
@@ -21,7 +21,7 @@ const richmond = venue({ id: '00000000-0000-4000-8000-0000000000d3', name: 'Rich
 
 before(async () => {
   fx = await startFixtureDb({ tables: {}, views, rpc: { refresh_event_canonical: () => 0 } })
-  Object.assign(process.env, { NEXT_PUBLIC_SUPABASE_URL: fx.url, NEXT_PUBLIC_SUPABASE_ANON_KEY: 'fixture', SUPABASE_SERVICE_ROLE_KEY: 'fixture' })
+  Object.assign(process.env, { NEXT_PUBLIC_SUPABASE_URL: fx.url, SELLER_IMPORT: 'live', NEXT_PUBLIC_SUPABASE_ANON_KEY: 'fixture', SUPABASE_SERVICE_ROLE_KEY: 'fixture' })
   globalThis.fetch = async (input: any, init?: any) => {
     const url = String(input?.url ?? input)
     if (url.startsWith(fx.url)) return realFetch(input, init)
@@ -29,7 +29,7 @@ before(async () => {
     return new Response(page?.body ?? 'not found', { status: page?.status ?? 404 })
   }
   spektrix = await import('@/lib/spektrixImport'); feed = await import('@/lib/feedEventImport'); council = await import('@/lib/councilEvents')
-  stubhub = await import('@/lib/stubhubCatalogue'); seeTickets = await import('@/lib/seeTicketsMatching'); merge = await import('@/lib/venueFamilyMerge')
+  jobs = await import('@/lib/sellerJobs'); merge = await import('@/lib/venueFamilyMerge')
   tm = await import('@/lib/ticketmaster'); admin = (await import('@/lib/supabase/admin')).createAdminClient()
 })
 after(async () => { globalThis.fetch = realFetch; await fx.close() })
@@ -82,14 +82,14 @@ describe('Cinderella, London Palladium (StubHub)', () => {
   const row = (id: string, time: string) => ({ id, name: T, event_date: day, event_time: time, venue: 'London Palladium', city: 'London', url: `https://www.stubhub.co.uk/cinderella-london-tickets/event/${id}/`, parent_name: 'Cinderella', category: 'theater', labels: ['Theater'], image_url: null, min_price_usd: 80, gone_at: null, matched_event_id: null, match_status: 'no_match', updated_at: new Date().toISOString() })
   const matinee = () => event({ slug: 'cinderella-mat', title: T, venue_id: palladium.id, start_date: ukTime(20, '14:30'), source: 'stubhub', source_url: row('901001', '').url, stubhub_url: row('901001', '').url, category: 'theatre' })
 
-  knownFailure('BL-15', 'the evening\'s ticket link is not put on the matinee page', async () => {
+  test('BL-15: the evening\'s ticket link is not put on the matinee page', async () => {
     fx.db.tables.events = [matinee()]
     fx.db.tables.stubhub_catalogue_events = [row('901002', '19:30')]
-    await stubhub.matchStubHubCatalogue({ full: true })
+    await jobs.matchSeller('stubhub')
     noGaps()
     assert.notEqual(fx.db.tables.stubhub_catalogue_events[0].match_status, 'auto_matched', 'five hours apart costs only 0.1 of the score, so the 19:30 row is matched to the 14:30 page and never gets its own')
   })
-  knownFailure('BL-16', 'a Cinderella in another London theatre does not stop the Palladium\'s being listed', async () => {
+  test('BL-16: a Cinderella in another London theatre does not stop the Palladium\'s being listed', async () => {
     fx.db.tables.events = [event({ slug: 'cinderella-richmond', title: T, venue_id: richmond.id, start_date: ukTime(20, '14:30'), ticketmaster_id: 'R1', tickets_url: 'https://www.ticketmaster.co.uk/event/R1' })]
     fx.db.tables.stubhub_catalogue_events = [row('901001', '14:30')]
     const r = await feed.importFeedEvents({ deadlineMs: Date.now() + 30_000 }); noGaps()
@@ -98,10 +98,10 @@ describe('Cinderella, London Palladium (StubHub)', () => {
   })
 })
 
-knownFailure('BL-15', 'See Tickets: the evening\'s link is not put on the matinee page', async () => {
+test('BL-15: See Tickets: the evening\'s link is not put on the matinee page', async () => {
   fx.db.tables.events = [event({ slug: 'auton-mat', title: 'Rob Auton', venue_id: derby.id, start_date: ukTime(40, '15:30'), ticketmaster_id: 'A1', tickets_url: 'https://www.ticketmaster.co.uk/event/A1' })]
   fx.db.tables.see_tickets_catalogue_events = [{ id: 'st-eve', name: 'Rob Auton', event_date: ukDay(ukTime(40, '20:00')), event_time: '20:00', venue: 'Derby Theatre', city: 'Derby', primary_artist: 'Rob Auton', second_artist: null, url: 'https://www.seetickets.com/tour/st-eve', gone_at: null, matched_event_id: null, match_status: 'no_match', updated_at: new Date().toISOString() }]
-  await seeTickets.matchSeeTicketsCatalogue(true)
+  await jobs.matchSeller('see_tickets')
   noGaps()
   assert.notEqual(fx.db.tables.see_tickets_catalogue_events[0].match_status, 'auto_matched', 'the time gap is not a reason to refuse')
 })

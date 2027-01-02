@@ -1,37 +1,19 @@
 import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
-import { skipReason, londonToUtcIso, isNotAShow, resolveFeedCity, feedCategory, cleanFeedDescription, feedPriceFrom, postcodeFrom, venueBusy, gigsbergImageIsFor, type FeedRow, type KnownEvent } from './feedImportRules.ts'
+import { notListable, londonToUtcIso, isNotAShow, resolveFeedCity, feedCategory, cleanFeedDescription, feedPriceFrom, postcodeFrom, gigsbergImageIsFor, type FeedRow } from './feedImportRules.ts'
 
 const today = '2026-10-20'
 const row = (over: Partial<FeedRow> = {}): FeedRow => ({ id: 1, name: 'Black Stone Cherry', event_date: '2026-11-20', venue: 'Rock City Nottingham', city: 'Nottingham', url: 'https://x/1', ...over })
-const known = (over: Partial<KnownEvent> = {}): KnownEvent => ({ title: 'Some Other Band', date: '2026-11-20', city: 'Nottingham', venue: 'Rock City', ...over })
 
-describe('skipReason', () => {
-  test('a real show with nothing like it on the day may be imported', () => {
-    assert.equal(skipReason(row(), [], today), null)
-    assert.equal(skipReason(row(), [known()], today), null)   // another band in the same room is fine
-  })
-  test('the same show under a sponsor-style title is a duplicate (Cremonini case)', () => {
-    const r = row({ name: 'Cesare Cremonini', venue: "O2 Shepherd's Bush Empire", city: 'London' })
-    const e = known({ title: 'Mastercard Presents: Cremonini - Amateur Live (One Night in London)', city: 'London', venue: 'O2 Shepherds Bush Empire' })
-    assert.equal(skipReason(r, [e], today), 'duplicate')
-  })
-  test('same title at a different venue in the same city is still a duplicate; another city is not', () => {
-    assert.equal(skipReason(row(), [known({ title: 'Black Stone Cherry', venue: 'Rock City' })], today), 'duplicate')
-    assert.equal(skipReason(row(), [known({ title: 'Black Stone Cherry', city: 'Leeds', venue: 'O2 Academy' })], today), null)
-  })
-  test('a premium-only Ticketmaster listing does not block the real show (André Rieu, Wembley, 13 Dec 2026)', () => {
-    const r = row({ name: 'André Rieu', venue: 'OVO Arena Wembley', city: 'London' })
-    assert.equal(skipReason(r, [known({ title: 'Andre Rieu - Venue Premium Tickets', city: 'London', venue: 'OVO Arena Wembley' })], today), null)
-    assert.equal(skipReason(r, [known({ title: 'Andre Rieu', city: 'London', venue: 'OVO Arena Wembley' })], today), 'duplicate')
-  })
-  test('packages, past shows, missing venue/city/link and junk names are never imported', () => {
-    assert.equal(skipReason(row({ name: 'Gladiators Live - Venue Premium Tickets' }), [], today), 'package')
-    assert.equal(skipReason(row({ event_date: '2026-10-20' }), [], today), 'not_in_future')
-    assert.equal(skipReason(row({ venue: ' ' }), [], today), 'no_venue_or_city')
-    assert.equal(skipReason(row({ city: null }), [], today), 'no_venue_or_city')
-    assert.equal(skipReason(row({ url: null }), [], today), 'no_link')
-    assert.equal(skipReason(row({ name: '??' }), [], today), 'bad_name')
+describe('notListable', () => {
+  test('a real show may have a page; packages, past shows, missing venue/city/link and junk names may not', () => {
+    assert.equal(notListable(row(), today), null)
+    assert.equal(notListable(row({ name: 'Gladiators Live - Venue Premium Tickets' }), today), 'package')
+    assert.equal(notListable(row({ event_date: '2026-10-20' }), today), 'not_in_future')
+    assert.equal(notListable(row({ venue: ' ' }), today), 'no_venue_or_city')
+    assert.equal(notListable(row({ city: null }), today), 'no_venue_or_city')
+    assert.equal(notListable(row({ url: null }), today), 'no_link')
+    assert.equal(notListable(row({ name: '??' }), today), 'bad_name')
   })
 })
 
@@ -54,7 +36,7 @@ describe('not a show (live feed examples, 22 Oct 2026)', () => {
     no('Test Event 1')
     no('ONLY FOR TEST') // a Gigsberg test listing at Wembley Stadium
     no('The Whole Me Global Conference 2027')
-    assert.equal(skipReason(row({ name: 'HUGE POP QUIZ' }), [], today), 'not_a_show')
+    assert.equal(notListable(row({ name: 'HUGE POP QUIZ' }), today), 'not_a_show')
   })
   test('real shows stay in, including ones whose names look close', () => {
     yes('Hermanos Gutiérrez', 'NAGIOS_CHECK2') // mislabelled genre, real gig
@@ -188,19 +170,6 @@ describe('title-based category guess (fallback when a feed label says nothing)',
     assert.equal(inferEventCategory('Zippos Circus'), 'family')
     assert.equal(inferEventCategory('York LesBiQueer Collective: The Circus Of Fools!'), 'concert')
     assert.equal(inferEventCategory('Circus of Horrors: Adults Only'), 'concert')
-  })
-})
-
-describe('venueBusy', () => {
-  const row = (name: string, venue: string, city: string) => ({ name, venue, city, event_date: '2026-12-04', url: 'https://gigsberg.com/x' }) as FeedRow
-  test('a show Ticketmaster lists under its tour name at the same venue that day is left for matching', () => {
-    assert.equal(venueBusy(row('Sex Pistols feat. Frank Carter', 'O2 Academy Leeds', 'Leeds'), [{ title: 'Anarchy in the U.K Tour - Celebrating 50 Years of Punk', date: '2026-12-04', city: 'Leeds', venue: 'O2 Academy Leeds' }]), true)
-  })
-  test('only a premium package at the venue does not block the show', () => {
-    assert.equal(venueBusy(row('EsDeeKid', 'OVO Arena Wembley', 'London'), [{ title: 'Esdee Kid - Venue Premium Tickets', date: '2026-12-04', city: 'London', venue: 'OVO Arena Wembley' }]), false)
-  })
-  test('a show at another venue in the same town does not block it', () => {
-    assert.equal(venueBusy(row('Rory', 'O2 Academy Brixton', 'London'), [{ title: 'Something Else', date: '2026-12-04', city: 'London', venue: 'Roundhouse' }]), false)
   })
 })
 
